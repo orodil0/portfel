@@ -1,0 +1,67 @@
+/** Zysk zrealizowany (pozycje zamknięte) i wpływ kursów walut na wartość portfela. */
+import type { FX } from './fx'
+import type { Holding, TaxEngine } from './tax'
+
+export interface Closed {
+  key: string; account: string; label: string; symbol: string; name: string
+  quantity: number; revenue: number; cost: number; income: number; incomePct: number | null
+  dividends: number; first: string; last: string; sales: number
+  /** Część papierów nadal jest w portfelu. */
+  partial: boolean
+}
+
+/** Zysk zrealizowany na sprzedaży (po prowizjach, w zł po kursach NBP), zgrupowany po rachunku i walorze. Dywidendy osobno. */
+export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean, held: Set<string>): Closed[] {
+  const m = new Map<string, Closed>()
+  for (const s of engine.sales) {
+    if (!keep(s.account)) continue
+    const key = `${s.account}§${s.symbol}`
+    const c = m.get(key) ?? { key, account: s.account, label: engine.label(s.account), symbol: s.symbol, name: engine.names.get(s.symbol) ?? s.symbol,
+      quantity: 0, revenue: 0, cost: 0, income: 0, incomePct: null, dividends: 0, first: s.firstLot ?? s.date, last: s.date, sales: 0, partial: held.has(key) }
+    c.quantity += s.quantity; c.revenue += s.revenue; c.cost += s.cost; c.income += s.income; c.sales++
+    if ((s.firstLot ?? s.date) < c.first) c.first = s.firstLot ?? s.date
+    if (s.date > c.last) c.last = s.date
+    m.set(key, c)
+  }
+  for (const e of engine.cash) {
+    if (!keep(e.account) || !e.symbol || (e.type !== 'DIVIDEND' && e.type !== 'WHT')) continue
+    const c = m.get(`${e.account}§${e.symbol}`)
+    if (c) c.dividends += e.pln
+  }
+  return [...m.values()].map(c => ({ ...c, incomePct: c.cost > 0 ? (c.income / c.cost) * 100 : null })).sort((a, b) => b.last.localeCompare(a.last))
+}
+
+export interface CurrencyRow {
+  currency: string
+  /** Wartość w zł narażona na kurs tej waluty (ekspozycja ekonomiczna: np. ETF na S&P 500 kupiony w zł to nadal USD). */
+  value: number
+  share: number
+  /** Zmiana wartości portfela, gdy kurs waluty do złotego zmieni się o −10%. */
+  minus10: number
+  /** Wpływ zmiany kursu od zakupu na pozycje kupione w tej walucie (cena w walucie bez zmian, inny kurs). null – brak takich pozycji. */
+  sinceBuy: number | null
+}
+
+/**
+ * Ekspozycja walutowa i wpływ kursu.
+ * - wartość: pozycje według waluty ekspozycji z klasyfikacji + wolne środki według waluty,
+ * - wpływ od zakupu: dla pozycji notowanych w walucie obcej = koszt w walucie × (kurs dziś − kurs zakupu).
+ */
+export function currencyExposure(engine: TaxEngine, holdings: (Holding & { exposure: string })[], cash: { currency: string; pln: number }[], fx: FX, keep: (a: string) => boolean, today = new Date().toISOString()): CurrencyRow[] {
+  const val = new Map<string, number>(), since = new Map<string, number>()
+  const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
+  for (const h of holdings) if (keep(h.account) && h.value !== null) add(val, h.exposure || 'PLN', h.value)
+  for (const c of cash) add(val, c.currency, c.pln)
+  for (const [key, lots] of engine.lots) {
+    if (!keep(key.split('§')[0])) continue
+    for (const l of lots) {
+      if (l.currency === 'PLN' || l.qty <= 0) continue
+      let now: number
+      try { now = fx.rate(l.currency, today, false) } catch { continue }
+      add(since, l.currency, l.qty * l.unitCcy * now - l.qty * l.unitPln)
+    }
+  }
+  const total = [...val.values()].reduce((s, v) => s + v, 0)
+  return [...val].map(([currency, value]) => ({ currency, value, share: total ? (value / total) * 100 : 0, minus10: currency === 'PLN' ? 0 : -0.1 * value,
+    sinceBuy: since.has(currency) ? since.get(currency)! : null })).sort((a, b) => b.value - a.value)
+}

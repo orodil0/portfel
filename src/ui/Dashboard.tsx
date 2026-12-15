@@ -1,7 +1,8 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Model } from '../model'
-import { performance } from '../core/performance'
+import type { Performance } from '../core/performance'
+import { assets } from '../core/view'
 import { periodGain, pointAt, sampleDates, twr, valueSeries } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
@@ -29,10 +30,10 @@ const spark = (pts: Point[], w = 60, h = 22) => {
   return pts.map((p, i) => `${i ? 'L' : 'M'}${((i * w) / (pts.length - 1)).toFixed(1)} ${(3 + (h - 6) * (1 - (p.value - lo) / (hi - lo || 1))).toFixed(1)}`).join(' ')
 }
 
-function useMarket(m: Model, bench: BenchId) {
+function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
   const [data, setData] = useState<{ prices: Map<string, Series>; bench: Series | null } | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const symbols = useMemo(() => [...new Set(m.tx.map(t => t.symbol).filter(Boolean) as string[])], [m.tx])
+  const symbols = useMemo(() => [...new Set(m.tx.filter(t => keep(t.account)).map(t => t.symbol).filter(Boolean) as string[])].sort(), [m.tx, keep])
   useEffect(() => {
     let live = true
     setErr(null)
@@ -40,7 +41,7 @@ function useMarket(m: Model, bench: BenchId) {
       const prices = new Map<string, Series>()
       for (const s of symbols) { const x = await seriesFor(s); if (x) prices.set(s, x) }
       const first = [...prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] ?? new Date().toISOString().slice(0, 10)
-      const b = bench === 'HICP' ? await loadInflation(first) : await loadSeries(bench)
+      const b = bench === 'HICP' ? await loadInflation() : await loadSeries(bench)
       if (bench === 'SP500') await m.fx.ensure('USD', first, new Date().toISOString())
       if (live) setData({ prices, bench: b })
     })().catch(e => live && setErr(String(e?.message ?? e)))
@@ -49,17 +50,24 @@ function useMarket(m: Model, bench: BenchId) {
   return { data, err }
 }
 
-export function Dashboard({ m }: { m: Model }) {
+/**
+ * @param summary widok sumaryczny (wszystkie rachunki) – tylko w nim pokazujemy benchmark i podatek.
+ * @param keep które rachunki wchodzą do widoku.
+ */
+export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sections, extra }: { m: Model; keep: (a: string) => boolean; summary: boolean; perf: Performance; bondsTogether: boolean; onBonds: (together: boolean) => void
+  /** Widoczne sekcje w kolejności wybranej przez użytkownika. */ sections: string[]; extra: Record<string, ReactNode> }) {
   const [bench, setBench] = useState<BenchId>('SP500')
   const [period, setPeriod] = useState<PeriodId>('3M')
-  const { data, err } = useMarket(m, bench)
-  const perf = performance(m.engine, m.tx, m.holdings, m.fx, () => true)
+  const [mapMode, setMapMode] = useState<'buy' | 'period'>('buy')
+  const { data, err } = useMarket(m, bench, keep)
+  const holdings = m.holdings.filter(h => keep(h.account))
+  const hasTx = m.tx.some(t => keep(t.account))
   const meta = BENCH.find(b => b.id === bench)!
   const today = new Date().toISOString().slice(0, 10)
 
   // --- wynik okresu (TWR) i benchmark
   let from = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = ''
-  const firstTx = m.tx.map(t => t.date.slice(0, 10)).sort()[0] ?? today
+  const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
   if (data && coverage) {
     const earliest = firstTx > coverage ? firstTx : coverage
@@ -70,12 +78,16 @@ export function Dashboard({ m }: { m: Model }) {
     const dates = sampleDates(from, today, days && days <= 182 ? 1 : 3)
     const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
     try {
-      const vs = valueSeries(m.tx, () => true, priceAt, m.fx, dates, true)
+      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary)
       mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost
     } catch (e: any) { note = String(e?.message ?? e) }
-    const b = data.bench
+    const b = summary ? data.bench : null
     if (b?.points.length) try {
-      if (bench === 'HICP') bl = dates.map(d => ({ date: d, value: cumulativeInflation(b.points, from, d) })).filter(p => !isNaN(p.value))
+      if (bench === 'HICP') {
+        bl = dates.map(d => ({ date: d, value: cumulativeInflation(b.points, from, d) })).filter(p => !isNaN(p.value))
+        const last = b.points.at(-1)!.date
+        if (last < today.slice(0, 7)) note += ` Inflacja (HICP, Eurostat) znana do ${last}; za późniejsze miesiące przyjęto brak zmian cen.`
+      }
       else {
         const fx = (d: string) => (meta.fx === 'PLN' ? 1 : m.fx.rate(meta.fx, d, false))
         const v0 = pointAt(b.points, from, 10)
@@ -88,7 +100,7 @@ export function Dashboard({ m }: { m: Model }) {
 
   // --- pozycje: wynik w okresie z notowań (cena w zł na początku i dziś)
   const bySym = new Map<string, { symbol: string; name: string; value: number }>()
-  for (const h of m.holdings) if (h.value !== null) { const g = bySym.get(h.symbol) ?? { symbol: h.symbol, name: h.name ?? h.symbol, value: 0 }; g.value += h.value; bySym.set(h.symbol, g) }
+  for (const h of holdings) if (h.value !== null) { const g = bySym.get(h.symbol) ?? { symbol: h.symbol, name: h.name ?? h.symbol, value: 0 }; g.value += h.value; bySym.set(h.symbol, g) }
   const pos = [...bySym.values()].map(g => {
     const s = data?.prices.get(g.symbol)
     let ret: number | null = null, line: Point[] = []
@@ -104,56 +116,77 @@ export function Dashboard({ m }: { m: Model }) {
 
   // --- podatek i możliwa oszczędność (jak w zakładce Optymalizuj)
   const year = +today.slice(0, 4), pit = m.engine.pit38(year)
-  const lossesNow = -m.holdings.filter(h => h.wrapper === 'Zwykły' && (h.gain ?? 0) < 0).reduce((s, h) => s + h.gain!, 0)
+  const lossesNow = -holdings.filter(h => !h.fromReport && h.wrapper === 'Zwykły' && (h.gain ?? 0) < 0).reduce((s, h) => s + h.gain!, 0)
   const save = Math.min(lossesNow, Math.max(0, pit.income - pit.lossDeduction)) * 0.19
 
-  // --- mapa
-  const shown = pos.slice(0, 14)
-  const rest = pos.slice(14).reduce((s, p) => s + p.value, 0)
-  const tiles = [...shown.map(p => ({ name: p.symbol, value: p.value, ret: p.ret })), ...(rest > 0 ? [{ name: `Pozostałe (${pos.length - 14})`, value: rest, ret: null as number | null }] : [])]
+  // --- mapa: pole = wartość, kolor = wynik na aktywie od zakupu (albo zmiana ceny w okresie)
+  const retOf = new Map(pos.map(p => [p.symbol, p.ret]))
+  const list = assets(holdings.filter(h => h.value !== null), bondsTogether)
+  const shown = list.slice(0, 14)
+  const restList = list.slice(14)
+  const sumGain = (xs: typeof list) => xs.some(a => a.gain === null) ? null : xs.reduce((s, a) => s + a.gain!, 0)
+  const sumCost = (xs: typeof list) => xs.reduce((s, a) => s + a.cost, 0)
+  const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', ') })),
+    ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '' } })()] : [])]
   const rects = squarify(tiles.map(t => t.value))
-  const maxAbs = Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
+  const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
+  const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
 
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
+  const parts: Record<string, ReactNode> = {
+    tiles: (<div key="tiles" className="tiles">
+        {summary ? <>
+          <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
+          <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
+        </> : <>
+          <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(hasTx ? perf.result : null)}>{!hasTx ? '—' : zl(perf.result)}</b><span>{!hasTx ? 'brak danych o wpłatach' : 'bez wpłat i wypłat'}</span></section>
+          <section className="kpi"><span>Wolne środki</span><b className="num">{zl(cashTotal)}</b><span>{perf.cash.map(c => c.currency).filter((c, i, a) => a.indexOf(c) === i).join(', ') || 'brak'}</span></section>
+        </>}
+        <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}</span>
+          {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
+        <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}</span>
+          {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
+      </div>),
+    trend: (<div key="trend" className="card">
+        <div className="row"><h3>{summary ? 'Trend vs benchmark' : 'Trend portfela'}</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}</div>
+        {summary && <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
+        {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--muted)', points: bl, dash: true }] : [])]} />
+          : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
+        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
+          {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
+      </div>),
+    map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
+        <div className="seg" role="group" aria-label="Kolor mapy">
+          <button className={mapMode === 'buy' ? 'on' : ''} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
+          <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Zmiana ceny w okresie {period}</button>
+          <button className={bondsTogether ? 'on' : ''} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
+        </div>
+        <div className="treemap" role="img" aria-label={`Pozycje według wartości; kolor to ${mapMode === 'buy' ? 'wynik od zakupu' : 'zmiana ceny w okresie'}`}>
+          {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / cap); return (
+            <div key={t.name} className={'tile ' + (t.ret === null ? 'none' : t.ret >= 0 ? 'up' : 'down') + (k > 0.45 ? ' strong' : '')}
+              style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
+              title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}` : ''}, ${pc(t.ret)}`}>
+              <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}</div>) })}
+        </div>
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${period}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+    leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
+        {rows.map(r => { const rel = !summary || bv === null ? null : r.ret! - bv; return (
+          <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
+            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
+            <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
+            <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
+      </div></div>),
+  }
   return (
     <>
       <div className="hero">
         <div className="small">Wartość portfela</div>
         <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)}>{pc(my)}</span></div>
-        <div className="small">{data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+        <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
+        <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
-      <div className="tiles">
-        <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
-        <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
-        <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}</span>
-          {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
-        <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}</span>
-          {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
-      </div>
-      <div className="card">
-        <div className="row"><h3>Trend vs benchmark</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}</div>
-        <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>
-        {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--muted)', points: bl, dash: true }] : [])]} />
-          : <p className="small muted">{data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
-        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają, więc da się go porównać z indeksem. {note}
-          {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
-      </div>
-      {tiles.length > 0 && <div className="card"><h3>Mapa wyników</h3>
-        <div className="treemap" role="img" aria-label="Pozycje według wartości; kolor to wynik w okresie">
-          {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / maxAbs); return (
-            <div key={t.name} className={'tile ' + (t.ret === null ? 'none' : t.ret >= 0 ? 'up' : 'down') + (k > 0.45 ? ' strong' : '')}
-              style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }} title={`${t.name}: ${zl(t.value)}, ${pc(t.ret)}`}>
-              <b>{t.name}</b><span className="num">{pc(t.ret)}</span></div>) })}
-        </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = wynik ceny w wybranym okresie (szary: brak notowań).</p></div>}
-      {rows.length > 0 && <div className="card"><h3>Liderzy i maruderzy</h3><div className="list">
-        {rows.map(r => { const rel = bv === null ? null : r.ret! - bv; return (
-          <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
-            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
-            <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
-            <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
-      </div></div>}
+      {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
     </>
   )
 }

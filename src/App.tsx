@@ -8,6 +8,10 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
+import { assets, scopeKeep, scopeOptions } from './core/view'
+import { closedPositions, currencyExposure } from './core/exposure'
+import { CLS_VERIFIED, classify, type Cls } from './core/classify'
+import type { Performance } from './core/performance'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
@@ -219,54 +223,187 @@ const groupSum = <T,>(xs: T[], k: (x: T) => string, v: (x: T) => number): [strin
   const m = new Map<string, number>(); for (const x of xs) m.set(k(x), (m.get(k(x)) ?? 0) + v(x)); return [...m]
 }
 
+function useStored(key: string, def: string): [string, (v: string) => void] {
+  const [v, setV] = useState(() => localStorage.getItem(key) ?? def)
+  return [v, (x: string) => { localStorage.setItem(key, x); setV(x) }]
+}
+
+/** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
+const SECTIONS: [string, string][] = [
+  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['map', 'Mapa wyników'],
+  ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['result', 'Wynik od początku'],
+  ['leaders', 'Liderzy i maruderzy'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
+]
+type Layout = { id: string; on: boolean }[]
+const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
+/** Zapisany układ + sekcje dodane w nowszej wersji (na końcu, włączone). */
+export const mergeLayout = (saved: Layout | null): Layout => {
+  const known = new Set(SECTIONS.map(([id]) => id))
+  const base = (saved ?? []).filter(x => known.has(x.id))
+  return [...base, ...DEFAULT_LAYOUT.filter(d => !base.some(b => b.id === d.id))]
+}
+
+function LayoutEditor({ layout, onDone }: { layout: Layout; onDone: () => void }) {
+  const save = (l: Layout) => setMeta('layout', l)
+  const move = (i: number, d: number) => { const l = [...layout]; const j = i + d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; save(l) }
+  return (
+    <div className="card"><div className="row"><h3>Układ pulpitu</h3><button onClick={onDone}>Gotowe</button></div>
+      <p className="small muted">Zaznacz sekcje, które chcesz widzieć, i ustaw ich kolejność. Zapisuje się od razu na tym urządzeniu.</p>
+      <div className="list">{layout.map((x, i) => (
+        <div key={x.id} className="row">
+          <label className="check"><input type="checkbox" checked={x.on} onChange={e => save(layout.map(y => y.id === x.id ? { ...y, on: e.target.checked } : y))} />
+            <span style={{ color: 'var(--text)' }}>{SECTIONS.find(s => s[0] === x.id)?.[1]}</span></label>
+          <span><button aria-label="W górę" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>{' '}<button aria-label="W dół" disabled={i === layout.length - 1} onClick={() => move(i, 1)}>↓</button></span>
+        </div>))}</div>
+      <button onClick={() => save(DEFAULT_LAYOUT)}>Przywróć domyślny układ</button>
+    </div>)
+}
+
 function Portfolio({ m }: { m: Model }) {
-  const hv = m.holdings.filter(h => h.value !== null)
-  const missing = reconcile(m).filter(r => r.diff > 1e-9)
+  const [scopeRaw, setScope] = useStored('portfel:widok', '*')
+  const options = scopeOptions(m.accounts.values())
+  const scope = options.some(o => o.value === scopeRaw) ? scopeRaw : '*'
+  const keep = useMemo(() => scopeKeep(scope, m.accounts), [scope, m.accounts])
+  const bondsApart = useLive(() => getMeta('bondsApart', false)) ?? false
+  const layout = mergeLayout(useLive(() => getMeta<Layout | null>('layout', null)) ?? null)
+  const [editing, setEditing] = useState(false)
+  const setBonds = (together: boolean) => setMeta('bondsApart', !together)
+  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports)
+  const hs = m.holdings.filter(h => keep(h.account))
+  const hv = hs.filter(h => h.value !== null)
+  const missing = reconcile(m).filter(r => r.diff > 1e-9 && keep(r.account))
+  // do struktury portfela wliczamy wolne środki
+  const items = [...hv.map(h => ({ cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
+    ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
+  const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
+  const extra = {
+    result: <Result m={m} p={p} />,
+    open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
+    closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
+    stocks: <><div className="grid">
+      <Bars title="Rynek / indeks" rows={groupSum(equity, h => h.market ?? 'Nieznany', h => h.value!)} />
+      <Bars title="Branża" rows={groupSum(equity, h => h.sector ?? 'Nieznana', h => h.value!)} />
+      </div><p className="small muted">Ekspozycja akcji i ETF-ów: bez obligacji skarbowych i gotówki. Rynek i branżę rozpoznajemy z wbudowanej listy (skład WIG20 według stanu z {CLS_VERIFIED}); ETF liczony jako indeks, który naśladuje. Popraw w Więcej › Klasyfikacja walorów.</p></>,
+    fx: <FxExposure m={m} keep={keep} cash={p.cash} />,
+    structure: <div className="grid">
+      <Bars title="Klasa aktywów" rows={groupSum(items, x => x.cls, x => x.value)} />
+      <Bars title="Opakowanie" rows={groupSum(items, x => x.wrapper, x => x.value)} />
+      <Bars title="Region" rows={groupSum(items, x => x.region, x => x.value)} />
+      <Bars title="Rachunek" rows={groupSum(items, x => x.label, x => x.value)} />
+    </div>,
+  }
   return (
     <>
+      <div className="card viewbar"><label>Widok
+        <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+        <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span>
+        <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
+      {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
       {missing.length > 0 && <OpeningBanner m={m} />}
-      <Dashboard m={m} />
-      <Result m={m} />
-      <div className="grid">
-        <Bars title="Klasa aktywów" rows={groupSum(hv, h => h.assetClass, h => h.value!)} />
-        <Bars title="Opakowanie" rows={groupSum(hv, h => h.wrapper, h => h.value!)} />
-        <Bars title="Region" rows={groupSum(hv, h => h.region, h => h.value!)} />
-        <Bars title="Ekspozycja walutowa" rows={groupSum(hv, h => h.exposure, h => h.value!)} />
-        <Bars title="Rachunek" rows={groupSum(hv, h => h.label, h => h.value!)} />
-      </div>
-      <div className="card">
-        <h3>Pozycje</h3>
-        <div className="list">
-          {m.holdings.map(h => (
-            <div key={h.account + h.symbol} className="row">
-              <div><b>{h.symbol}</b><div className="muted small">{h.label} · {h.wrapper} · {qty(h.quantity)} szt.</div></div>
-              <div className="right"><b>{zl(h.value)}</b><div className={'small ' + sign(h.gain)}>{zl(h.gain)} ({pct(h.gainPct)})</div></div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
+        sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
   )
 }
 
-function Result({ m }: { m: Model }) {
-  const [f, setF] = useState('*')
-  const keep = (a: string) => f === '*' || (f.startsWith('w:') ? m.engine.wrapper(a) === f.slice(2) : a === f)
-  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep)
-  const wrappers = [...new Set([...m.accounts.values()].map(a => a.wrapper))]
-  const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
+function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Model['holdings']; cash: Performance['cash']; bondsApart: boolean; setBonds: (together: boolean) => void }) {
+  const rows = assets(hs, !bondsApart, true)
+  const known = rows.filter(a => a.gain !== null)
+  const tot = { value: rows.reduce((s, a) => s + (a.value ?? 0), 0), cost: known.reduce((s, a) => s + a.cost, 0), gain: known.reduce((s, a) => s + a.gain!, 0) }
   return (
-    <div className="card"><div className="row"><h3>Wynik od początku</h3>
-      <select value={f} onChange={e => setF(e.target.value)}><option value="*">Wszystkie rachunki</option>
-        {wrappers.length > 1 && wrappers.map(w => <option key={w} value={'w:' + w}>Tylko {w}</option>)}
-        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></div>
+    <div className="card">
+      <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
+        <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
+      <div className="scroll"><table className="t">
+        <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
+        <tbody>
+          {rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
+            <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}</td>
+              <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
+              <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
+              <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
+              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{h.fromReport ? 'koszt nieznany' : 'brak ceny'}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}</div></>}</td></tr>) })}
+          {cash.map(c => (
+            <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
+              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
+              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td className="r">{zl(c.pln)}</td><td></td></tr>))}
+        </tbody>
+        <tfoot><tr><th>Razem</th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
+          <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
+      </table></div>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>
+    </div>)
+}
+
+function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boolean; hs: Model['holdings'] }) {
+  const [all, setAll] = useState(false)
+  const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${h.symbol}`)))
+  const shown = all ? rows : rows.slice(0, 15)
+  const sum = (k: 'revenue' | 'cost' | 'income' | 'dividends') => rows.reduce((s, r) => s + r[k], 0)
+  return (
+    <div className="card">
+      <h3>Zamknięte pozycje <span className="muted small">– zysk zrealizowany</span></h3>
+      {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku.</p> : <>
+        <div className="scroll"><table className="t">
+          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk zrealizowany</th><th className="r">Dywidendy</th></tr></thead>
+          <tbody>{shown.map(r => (
+            <tr key={r.key}><td><b>{r.symbol}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
+              <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
+              <td className="r">{qty(r.quantity)}<div className="muted small">{r.sales} {r.sales === 1 ? 'sprzedaż' : 'sprzedaży'}</div></td>
+              <td className="r">{zl(r.revenue)}</td><td className="r">{zl(r.cost)}</td>
+              <td className={'r ' + sign(r.income)}>{zl(r.income)}<div className="small">{pct(r.incomePct)}</div></td>
+              <td className="r">{r.dividends ? zl(r.dividends) : ''}</td></tr>))}</tbody>
+          <tfoot><tr><th>Razem ({rows.length})</th><th></th><th></th><th></th><th className="r">{zl(sum('revenue'))}</th><th className="r">{zl(sum('cost'))}</th>
+            <th className={'r ' + sign(sum('income'))}>{zl(sum('income'))}</th><th className="r">{zl(sum('dividends'))}</th></tr></tfoot>
+        </table></div>
+        {rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? 'Pokaż mniej' : `Pokaż wszystkie (${rows.length})`}</button>}
+      </>}
+      <p className="small muted">Zysk zrealizowany = przychód ze sprzedaży − koszt FIFO z prowizjami, w zł po kursach NBP z dnia przed transakcją – tak jak w PIT-38. Dywidendy netto (po podatku u źródła) pokazane osobno.</p>
+    </div>)
+}
+
+function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean; cash: Performance['cash'] }) {
+  const [shock, setShock] = useState(-10)
+  const rows = currencyExposure(m.engine, m.holdings, cash, m.fx, keep)
+  const foreign = rows.filter(r => r.currency !== 'PLN')
+  const total = rows.reduce((s, r) => s + r.value, 0)
+  const hit = foreign.reduce((s, r) => s + r.value * shock / 100, 0)
+  const since = foreign.reduce((s, r) => s + (r.sinceBuy ?? 0), 0)
+  return (
+    <div className="card">
+      <h3>Waluty i wpływ kursów</h3>
+      <div className="scroll"><table className="t">
+        <thead><tr><th>Waluta</th><th className="r">Wartość</th><th className="r">Udział</th><th className="r">Gdy kurs zmieni się o {shock > 0 ? '+' : ''}{shock}%</th><th className="r">Wpływ kursu od zakupu</th></tr></thead>
+        <tbody>{rows.map(r => (
+          <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(1).replace('.', ',')}%</td>
+            <td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td>
+            <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
+        <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(hit)}>{zl(hit)}</th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
+      </table></div>
+      <label>Scenariusz: zmiana kursów walut obcych do złotego ({shock > 0 ? '+' : ''}{shock}%)
+        <input type="range" min={-30} max={30} step={5} value={shock} onChange={e => setShock(+e.target.value)} /></label>
+      <p className="small muted">Wartość według ekspozycji ekonomicznej: ETF na S&P 500 kupiony za złote to nadal ekspozycja na USD. Scenariusz zakłada, że ceny w walutach się nie zmieniają.
+        „Wpływ kursu od zakupu” liczymy dla pozycji kupionych w walucie obcej: koszt w walucie × (kurs dziś − kurs z dnia zakupu). Dla wolnych środków w walutach go nie liczymy.</p>
+    </div>)
+}
+
+function Result({ m, p }: { m: Model; p: Performance }) {
+  const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
+  const tracked = p.endValue - p.untracked
+  if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
+    <div className="card"><h3>Wynik od początku</h3>
+      <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji, żeby go policzyć.</p>
+    </div>)
+  return (
+    <div className="card"><h3>Wynik od początku</h3>
       <div className="kpis">
         <div className="kpi"><span>Wpłacono netto</span><b>{zl(p.netInvested)}</b></div>
-        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(p.endValue)}</b></div>
+        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
         <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wpłat</span></div>
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
+      {p.untracked > 0 && <p className="small warn">Bez historii operacji (brak danych o wpłatach): {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')} – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Zaimportuj historię operacji, żeby je policzyć.</p>}
       <details className="small"><summary>Skąd ten wynik</summary>
         {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
         {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
@@ -277,8 +414,6 @@ function Result({ m }: { m: Model }) {
         {row('Dywidendy', p.parts.dividends)}{row('Odsetki', p.parts.interest)}
         {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
         {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
-        <hr />
-        {p.cash.map(c => <div key={c.currency} className="row muted"><span>Gotówka {c.currency}</span><span>{n2(c.amount)} ≈ {zl(c.pln)}</span></div>)}
       </details>
       {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Ustaw ceny w zakładce Więcej.</p>}
       <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
@@ -349,7 +484,7 @@ function TaxView({ m }: { m: Model }) {
 /* ------------------------------------------------------------------ optymalizacja */
 function Optimize({ m }: { m: Model }) {
   const p = m.engine.pit38(YEAR)
-  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null).sort((a, b) => a.gain! - b.gain!)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
   const losses = taxed.filter(h => h.gain! < 0)
   const room = Math.max(0, p.income - p.lossDeduction)
   const usable = Math.min(-losses.reduce((s, h) => s + h.gain!, 0), room)
@@ -451,7 +586,7 @@ function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind
 
 function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
   const ov = useOkiOverrides()
-  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
   const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0), [years, setYears] = useState(20)
   const [ret, setRet] = useState(6), [div, setDiv] = useState(0), [qual, setQual] = useState(false)
@@ -654,6 +789,30 @@ function FxCard() {
   )
 }
 
+/** Ręczna klasyfikacja walorów: rynek/indeks, branża, klasa, region i waluta ekspozycji. */
+function ClassCard({ m }: { m: Model }) {
+  const ov = useLive(() => getMeta<Record<string, Partial<Cls>>>('classOverrides', {})) ?? {}
+  const syms = [...new Map(m.holdings.map(h => [h.symbol, h])).values()].sort((a, b) => a.symbol.localeCompare(b.symbol))
+  const opts = (k: keyof Cls) => [...new Set(m.holdings.map(h => h[k]).filter(Boolean) as string[])].sort()
+  const set = (symbol: string, k: keyof Cls, v: string) => {
+    const cur = { ...ov[symbol] }
+    if (v.trim()) cur[k] = v.trim(); else delete cur[k]
+    setMeta('classOverrides', { ...ov, [symbol]: cur })
+  }
+  const fields: [keyof Cls, string][] = [['market', 'Rynek / indeks'], ['sector', 'Branża'], ['assetClass', 'Klasa'], ['exposure', 'Waluta ekspozycji']]
+  return (
+    <div className="card"><details><summary><b>Klasyfikacja walorów</b> <span className="small muted">rynek, branża, klasa, waluta – do ekspozycji na pulpicie</span></summary>
+      {fields.map(([k]) => <datalist key={k} id={'dl-' + k}>{opts(k).map(o => <option key={o} value={o} />)}</datalist>)}
+      <div className="scroll"><table className="t small"><thead><tr><th>Walor</th>{fields.map(([k, l]) => <th key={k} className="l">{l}</th>)}<th></th></tr></thead>
+        <tbody>{syms.map(h => { const auto = classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN'); return (
+          <tr key={h.symbol}><td><b>{h.symbol}</b></td>
+            {fields.map(([k]) => <td key={k} className="l"><input list={'dl-' + k} defaultValue={ov[h.symbol]?.[k] ?? ''} placeholder={auto[k] ?? ''}
+              onBlur={e => set(h.symbol, k, e.target.value)} /></td>)}
+            <td>{ov[h.symbol] && Object.keys(ov[h.symbol]).length > 0 && <button onClick={() => { const { [h.symbol]: _, ...rest } = ov; setMeta('classOverrides', rest) }}>Przywróć</button>}</td></tr>) })}</tbody></table></div>
+      <p className="small muted">Szare podpowiedzi to klasyfikacja automatyczna (skład WIG20 i branże z wbudowanej listy, stan {CLS_VERIFIED}). Wpisz własną wartość, aby ją zastąpić; puste pole przywraca automat.</p>
+    </details></div>)
+}
+
 function More({ m }: { m: Model | null }) {
   const accounts = useLive(() => db.accounts.toArray()) ?? []
   const losses = useLive(() => db.losses.toArray()) ?? []
@@ -688,6 +847,7 @@ function More({ m }: { m: Model | null }) {
         <details className="small"><summary>{prices.length} cen</summary>{prices.map(p => <div key={p.symbol}>{p.symbol}: {n2(p.price)} {p.currency} ({date(p.asOf)}, {p.source})</div>)}</details>
       </div>
       <FxCard />
+      {m && <ClassCard m={m} />}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <button onClick={async () => download(`portfel_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj dane</button>{' '}

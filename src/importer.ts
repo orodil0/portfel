@@ -49,16 +49,35 @@ export const recordFileFailure = (file: File, reason: string) =>
 
 const issuesNote = (n: number) => n ? `; ⚠ ${n} do sprawdzenia → Transakcje › Do poprawy` : ''
 
+/** Bieżąca cena z raportu brokera – nie nadpisuje nowszej (np. z dziennego pliku notowań). */
+async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string) {
+  const old = await db.prices.get(symbol)
+  if (old && old.asOf > asOf) return
+  await db.prices.put({ symbol, price, currency, asOf, source })
+}
+
 async function saveSnapshot(s: Snapshot) {
   const old = await db.snapshots.get(s.account)
-  if (old && old.asOf > s.asOf) return
+  if (old && old.asOf > s.asOf) {
+    // starszy raport może mieć koszt nabycia, którego brak w nowszym (PKO: „raport instrumentów” vs „wycena na dzień”)
+    fillCosts(old, s); await db.snapshots.put(old); return
+  }
+  if (old) fillCosts(s, old)
   await db.snapshots.put(s)
   const agg = new Map<string, { v: number; q: number; c: string }>()
   for (const p of s.positions) {
     const a = agg.get(p.symbol) ?? { v: 0, q: 0, c: p.valueCurrency }
     a.v += p.value; a.q += p.quantity; agg.set(p.symbol, a)
   }
-  for (const [symbol, a] of agg) if (a.q) await db.prices.put({ symbol, price: a.v / a.q, currency: a.c, asOf: s.asOf, source: s.broker })
+  for (const [symbol, a] of agg) if (a.q) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
+}
+/** Uzupełnia brakujący koszt nabycia z innego raportu tego rachunku, gdy ilość papieru się zgadza. */
+function fillCosts(into: Snapshot, from: Snapshot) {
+  for (const p of into.positions) {
+    if (p.cost !== null) continue
+    const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
+    if (q) p.cost = q.cost
+  }
 }
 
 async function pdfText(file: File) {
@@ -118,6 +137,7 @@ export async function importFile(file: File): Promise<string> {
       await db.tx.bulkAdd(fresh)
       added = fresh.length
     })
+    for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
     const r = reconcileXtb(l)
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const known = new Set(l.tx.map(t => t.symbol))

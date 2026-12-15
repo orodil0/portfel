@@ -56,3 +56,7 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .tile.up { background: color-mix(in srgb, #1e7b3e calc(var(--k) * 100%), #ecedef) } .tile.down { background: color-mix(in srgb, #b42318 calc(var(--k) * 100%), #ecedef) } .tile.none { background: #ecedef; color: #6b6b66 }
 .tile.strong { color: #fff } .tile span { font-weight: 600; font-size: 13px } .tile b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 @media (prefers-color-scheme: dark) { .tile.up { background: color-mix(in srgb, #2f9e57 calc(var(--k) * 100%), #2a2a2e) } .tile.down { background: color-mix(in srgb, #d64535 calc(var(--k) * 100%), #2a2a2e) } .tile.none { background: #2a2a2e; color: #9c9c9c } .tile:not(.none) { color: #fff } }
+.viewbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center } .viewbar label { flex-direction: row; align-items: center; gap: 8px; font-weight: 600; color: var(--text); flex: 0 1 auto; margin: 0 } .viewbar select { max-width: 100% } .viewbar > span { flex: 1 1 240px }
+label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto; margin: 0 }
+.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch } .t .r { text-align: right } .t .l, .t th.l { text-align: left } .t td .small { font-weight: 400 } .t tfoot th { border-bottom: 0; font-weight: 600 }
+.t input { width: 100%; min-width: 110px; font-size: 13px; padding: 4px 6px }

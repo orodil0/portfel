@@ -1,0 +1,22 @@
+import type { Snapshot } from './types'
+import type { FX } from './fx'
+import type { Holding, TaxEngine } from './tax'
+
+/** Pozycje rachunku znanego tylko z raportu. Koszt z raportu, gdy jest; bez niego wynik na pozycji jest nieznany. */
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX): Holding[] {
+  const agg = new Map<string, Holding>()
+  for (const p of s.positions) {
+    const rate = p.valueCurrency === 'PLN' ? 1 : fx.rate(p.valueCurrency, s.asOf, false)
+    const h = agg.get(p.symbol) ?? { account: s.account, broker: engine.broker(s.account), label: engine.label(s.account), wrapper: engine.wrapper(s.account),
+      symbol: p.symbol, name: p.name, quantity: 0, cost: 0, value: 0, price: null, priceCurrency: p.currency, priceAsOf: s.asOf, firstLot: s.asOf,
+      gain: 0, gainPct: null, fromReport: s.asOf, category: p.category }
+    h.quantity += p.quantity; h.value! += p.value * rate
+    if (p.cost === null || h.gain === null) { h.gain = null; h.cost += p.value * rate } else h.cost += p.cost
+    agg.set(p.symbol, h)
+  }
+  return [...agg.values()].map(h => {
+    h.price = h.quantity ? h.value! / h.quantity : null
+    if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+    return h
+  })
+}

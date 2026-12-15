@@ -6,6 +6,7 @@ import { TaxEngine, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
+import { reportHoldings } from './core/reports'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
   const [v, setV] = useState<T>()
@@ -23,6 +24,8 @@ export interface Model {
   tx: Tx[]
   fxErrors: string[]
   fx: FX
+  /** Rachunki bez historii operacji, znane tylko z raportu (np. PKO „wycena na dzień”): wartość i gotówka bez wpłat. */
+  reports: Snapshot[]
 }
 
 /** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
@@ -43,14 +46,20 @@ export async function buildModel(): Promise<Model> {
   const engine = new TaxEngine(tx, accounts, fx, new Map(prices.map(p => [p.symbol, p])), losses)
   const priceMap = new Map(prices.map(p => [p.symbol, p]))
   const hypo = new TaxEngine(tx, asTaxable(accounts), fx, priceMap, losses)
-  const holdings = engine.holdings().map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
-  return { engine, hypo, fx, accounts, holdings, snapshots, tx, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+  const withTx = new Set(tx.map(t => t.account))
+  const reports = snapshots.filter(s => !withTx.has(s.account) && accounts.has(s.account))
+  for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
+  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx))]
+    .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
+  return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }
 
 export function reconcile(m: Model) {
-  const held = new Map(m.holdings.map(h => [`${h.account}§${h.symbol}`, h.quantity]))
+  const held = new Map(m.holdings.filter(h => !h.fromReport).map(h => [`${h.account}§${h.symbol}`, h.quantity]))
+  const reportOnly = new Set(m.reports.map(s => s.account))
   const rows: { account: string; label: string; symbol: string; report: number; ledger: number; diff: number; value: number; cost: number | null; currency: string; asOf: string }[] = []
   for (const s of m.snapshots) {
+    if (reportOnly.has(s.account)) continue // pokazujemy z raportu; bilans otwarcia dopiero gdy użytkownik go zechce
     const agg = new Map<string, { q: number; v: number; costs: (number | null)[]; c: string }>()
     for (const p of s.positions) {
       const a = agg.get(p.symbol) ?? { q: 0, v: 0, costs: [], c: p.valueCurrency }
