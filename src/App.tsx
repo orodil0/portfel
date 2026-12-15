@@ -95,15 +95,18 @@ function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
+type Held = import('./importer').ImportNeedsDecision
 const importLog = (() => {
-  let lines: string[] = [], busy = false
+  let lines: string[] = [], busy = false, held: Held[] = []
   const subs = new Set<() => void>()
-  let snap = { lines, busy }
-  const emit = () => { snap = { lines, busy }; subs.forEach(f => f()) }
+  let snap = { lines, busy, held }
+  const emit = () => { snap = { lines, busy, held }; subs.forEach(f => f()) }
   return {
     subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f) } },
     get: () => snap,
-    set: (l: string[], b = busy) => { lines = l; busy = b; emit() },
+    set: (l: string[], b = busy) => { lines = l; busy = b; if (!l.length) held = []; emit() },
+    hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
+    release: (h: Held, line: string) => { held = held.filter(x => x !== h); lines = [...lines, line]; emit() },
   }
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
@@ -121,23 +124,55 @@ async function importFiles(files: File[]) {
   for (const [i, f] of files.entries()) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+      if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       const msg = String(e?.message ?? e)
       await imp.recordFileFailure(f, msg).catch(() => {})
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
     }
   }
   const bad = out.filter(l => l.startsWith('⚠') || l.includes('do sprawdzenia')).length
-  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠')).length} z ${files.length} plików zaimportowanych${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
+  const held = out.filter(l => l.startsWith('⏸')).length
+  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠') || l.startsWith('⏸')).length} z ${files.length} plików zaimportowanych${held ? `, ${held} wstrzymanych do Twojej decyzji` : ''}${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
 }
 
 /** Wynik ostatniego importu – widoczny na każdej zakładce, dopóki użytkownik go nie zamknie. */
 function ImportLog() {
-  const { lines, busy } = useImportLog()
+  const { lines, busy, held } = useImportLog()
   if (!lines.length) return null
   return (
-    <div className={`card small${lines.some(l => l.startsWith('⚠')) ? ' warn' : ''}`}>
+    <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
+      {held.map(h => <HeldImport key={h.file.name + h.file.size} h={h} />)}
+    </div>
+  )
+}
+
+/** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
+function HeldImport({ h }: { h: Held }) {
+  const r = h.risk
+  const [busy, setBusy] = useState(false)
+  const [sure, setSure] = useState(false)
+  const force = async () => {
+    setBusy(true)
+    try { const imp = await import('./importer'); importLog.release(h, '✓ ' + (await imp.importFile(h.file, { force: true }))) }
+    catch (e: any) { importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
+  }
+  return (
+    <div className="held">
+      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Zastąpienie mogłoby usunąć dotychczasową historię rachunku <b>{h.label}</b>.</p>
+      <ul>
+        <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
+        <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
+        {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
+      </ul>
+      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku operacje ({r.uncovered.length})</summary>
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {u.type === 'BUY' ? 'kupno' : 'sprzedaż'} {u.symbol} × {u.quantity}</div>)}</details>}
+      <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
+      {!sure ? <button className="danger" onClick={() => setSure(true)} disabled={busy}>Zastąp mimo to…</button>
+        : <button className="danger" onClick={force} disabled={busy}>Tak, usuń {r.oldCount} starych operacji i zaimportuj plik</button>}
     </div>
   )
 }
