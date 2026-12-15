@@ -14,13 +14,16 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Pobierz zapisane notowania (gałąź data)
+        id: data
         run: |
           git fetch origin data:data 2>/dev/null && git worktree add public/data data || (git worktree add --orphan -b data public/data && echo "nowa gałąź data")
+          # Odświeżamy przy harmonogramie i ręcznym uruchomieniu, a przy zmianie kodu tylko wtedy, gdy notowań jeszcze nie ma.
+          if [ "${{ github.event_name }}" != push ] || [ ! -f public/data/q/index.json ]; then echo "refresh=true" >> "$GITHUB_OUTPUT"; fi
       - name: Odśwież notowania
-        if: github.event_name != 'push' || hashFiles('public/data/q/index.json') == ''
+        if: steps.data.outputs.refresh == 'true'
         run: node feed/build.mjs --out public/data/q --days 400
       - name: Zapisz notowania
-        if: github.event_name != 'push' || hashFiles('public/data/q/index.json') == ''
+        if: steps.data.outputs.refresh == 'true'
         working-directory: public/data
         run: |
           git config user.name "github-actions[bot]"
