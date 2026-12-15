@@ -1,0 +1,104 @@
+import type { Tx, TxType } from '../types'
+import type { Sheet } from './xtb'
+
+/** Eksport XTB (xStation → Historia → xlsx, pełny zakres dat) jako księga transakcji.
+ *  Źródłem jest arkusz „Cash Operations”: każda operacja ma unikalne ID, więc ponowny lub nakładający się
+ *  import niczego nie dubluje i niczego nie gubi. Kwoty w walucie rachunku.
+ *  „Open Positions” służy tylko do kontroli: stan z księgi musi się zgadzać ze stanem w raporcie. */
+
+export interface XtbLedger {
+  number: string
+  currency: string
+  asOf: string
+  tx: Tx[]
+  /** Stan pozycji według raportu XTB (do uzgodnienia z księgą na tę samą chwilę). */
+  reported: Record<string, number>
+  /** Saldo gotówki według wiersza „Total”. */
+  reportedCash: number | null
+  unknown: { type: string; comment: string }[]
+}
+
+const str = (x: unknown) => (x === null || x === undefined ? '' : String(x).trim())
+const num = (x: unknown) => (x === null || x === undefined || x === '' ? 0 : Number(x))
+const isDate = (x: unknown): x is Date => x instanceof Date && !isNaN(x.getTime())
+const colMap = (row: unknown[]) => Object.fromEntries(row.map((c, j) => [str(c), j]).filter(([c]) => c))
+const headerAt = (rows: unknown[][], first: string, second?: string) => rows.findIndex(r => str(r?.[0]) === first && (!second || str(r?.[1]) === second))
+
+/** „OPEN BUY SCW.PL 10 @ 251.00”, „CLOSE BUY 7/9 @ 272.00” (ticker bywa pominięty; 7 z lotu 9). */
+const TRADE = /^(OPEN|CLOSE) (BUY|SELL)(?: (\S+))? ([\d.]+)(?:\/([\d.]+))? @ ([\d.]+)$/
+
+type Kind = { type: TxType; note?: string }
+const KINDS: Record<string, Kind> = {
+  'deposit': { type: 'DEPOSIT' },
+  'withdrawal': { type: 'WITHDRAWAL' },
+  'subaccount transfer': { type: 'TRANSFER', note: 'przelew między podkontami XTB' },
+  'transfer': { type: 'TRANSFER', note: 'przewalutowanie między rachunkami XTB' },
+  'dividend': { type: 'DIVIDEND' },
+  'withholding tax': { type: 'WHT' },
+  'free funds interest': { type: 'INTEREST' },
+  'free funds interest tax': { type: 'INTEREST_TAX' },
+  'sec fee': { type: 'FEE', note: 'opłata SEC (USA)' },
+  'tax iftt': { type: 'FEE', note: 'podatek od transakcji finansowych (FTT)' },
+  'correction': { type: 'FEE', note: 'korekta opłaty' },
+}
+
+export function parseXtbLedger(sheets: Sheet[], fileName = ''): XtbLedger {
+  const get = (n: string) => sheets.find(s => s.sheet === n)?.data ?? []
+  const op = get('Open Positions'), co = get('Cash Operations')
+  const number = str(op.find(r => str(r?.[0]) === 'Account number')?.[1]) || (/_(\d+)_/.exec(fileName)?.[1] ?? '')
+  let currency = /^([A-Z]{3})_/.exec(fileName.split('/').pop() ?? '')?.[1] ?? ''
+  for (const r of op) if (str(r?.[1]) === 'Open position value' && str(r?.[3])) currency ||= str(r[3])
+  const asOfCell = op.find(r => str(r?.[0]).startsWith('Data as of'))?.[1]
+  const asOf = isDate(asOfCell) ? asOfCell.toISOString() : new Date().toISOString()
+  const account = `XTB|${number}`
+
+  const tx: Tx[] = [], unknown: XtbLedger['unknown'] = []
+  let reportedCash: number | null = null
+  const h = headerAt(co, 'Type')
+  if (h >= 0) {
+    const c = colMap(co[h])
+    for (const r of co.slice(h + 1)) {
+      const kind = str(r?.[0]), lower = kind.toLowerCase()
+      if (lower === 'total') { reportedCash = num(r[c['Amount']]); continue }
+      if (!kind || !isDate(r[c['Time']])) continue
+      const date = (r[c['Time']] as Date).toISOString(), amount = num(r[c['Amount']]), comment = str(r[c['Comment']])
+      const symbol = str(r[c['Ticker']]) || undefined, name = str(r[c['Instrument']]) || undefined
+      const product = str(r[c['Product']]), id = str(r[c['ID']])
+      const base = { account, date, symbol, name, currency, fee: 0, source: 'xtb' as const, extId: `xtb:${number}:${id}` }
+      if (lower === 'stock purchase' || lower === 'stock sell') {
+        const m = TRADE.exec(comment)
+        if (!m) { unknown.push({ type: kind, comment }); continue }
+        const qty = Number(m[4]), sell = m[1] === 'CLOSE'
+        tx.push({ ...base, type: sell ? 'SELL' : 'BUY', symbol: symbol ?? m[3], quantity: qty, price: Math.abs(amount) / qty, amount: 0,
+          note: [product === 'Investment Plans' ? 'Plan inwestycyjny' : '', `pozycja ${str(r[c['Position ID']])}`].filter(Boolean).join(' · ') })
+        continue
+      }
+      const k = KINDS[lower]
+      if (!k) { unknown.push({ type: kind, comment }); tx.push({ ...base, type: amount < 0 ? 'FEE' : 'INTEREST', quantity: 0, price: 0, amount, note: `nieznany typ XTB: ${kind}` }); continue }
+      tx.push({ ...base, type: k.type, quantity: 0, price: 0, amount, note: [k.note, comment].filter(Boolean).join(' · ').slice(0, 160) })
+    }
+  }
+
+  const reported: Record<string, number> = {}
+  const ho = headerAt(op, 'Product', 'Instrument/Position')
+  if (ho >= 0) {
+    const c = colMap(op[ho])
+    for (const r of op.slice(ho + 1)) if (str(r?.[c['Category']])) reported[str(r[c['Ticker']])] = (reported[str(r[c['Ticker']])] ?? 0) + num(r[c['Volume']])
+  }
+  return { number, currency, asOf, tx, reported, reportedCash, unknown }
+}
+
+/** Uzgodnienie na tę samą chwilę (koniec eksportu): ilości z księgi vs raport XTB, saldo gotówki vs „Total”. */
+export function reconcileXtb(l: XtbLedger) {
+  const qty: Record<string, number> = {}
+  let cash = 0
+  for (const t of l.tx) {
+    if (t.type === 'BUY') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) + t.quantity; cash -= t.quantity * t.price }
+    else if (t.type === 'SELL') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) - t.quantity; cash += t.quantity * t.price }
+    else cash += t.amount
+  }
+  const symbols = new Set([...Object.keys(qty), ...Object.keys(l.reported)])
+  const diffs = [...symbols].map(s => ({ symbol: s, ledger: +(qty[s] ?? 0).toFixed(6), reported: l.reported[s] ?? 0 }))
+    .filter(d => Math.abs(d.ledger - d.reported) > 1e-6)
+  return { diffs, cash: +cash.toFixed(2), reportedCash: l.reportedCash, cashDiff: l.reportedCash === null ? null : +(cash - l.reportedCash).toFixed(2) }
+}

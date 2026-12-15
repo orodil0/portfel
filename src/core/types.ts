@@ -1,8 +1,9 @@
-export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL'
-export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL']
+export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER'
+export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER']
 export const TX_PL: Record<TxType, string> = {
   BUY: 'Kupno', SELL: 'Sprzedaż', DIVIDEND: 'Dywidenda', WHT: 'Podatek u źródła', FEE: 'Opłata',
   INTEREST: 'Odsetki', INTEREST_TAX: 'Podatek od odsetek', DEPOSIT: 'Wpłata', WITHDRAWAL: 'Wypłata',
+  TRANSFER: 'Przelew własny / przewalutowanie',
 }
 export type Wrapper = 'Zwykły' | 'IKE' | 'IKZE' | 'OKI'
 export const WRAPPERS: Wrapper[] = ['Zwykły', 'IKE', 'IKZE', 'OKI']

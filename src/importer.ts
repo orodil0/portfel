@@ -2,11 +2,11 @@ import readXlsx from 'read-excel-file/universal-single-thread'
 import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { db } from './db'
-import { detectXtb, parseXtb, type Sheet } from './core/parsers/xtb'
+import { detectXtb, type Sheet } from './core/parsers/xtb'
+import { parseXtbLedger, reconcileXtb } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
-import { keyed, closedKey, cashKey, rebuildXtb } from './core/xtbRebuild'
-import type { Account, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
+import type { Account, Snapshot, Tx } from './core/types'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -30,23 +30,6 @@ async function saveSnapshot(s: Snapshot) {
   for (const [symbol, a] of agg) if (a.q) await db.prices.put({ symbol, price: a.v / a.q, currency: a.c, asOf: s.asOf, source: s.broker })
 }
 
-export async function rebuildXtbAccount(account: string) {
-  const raw = await db.raw.where('account').equals(account).toArray()
-  const acc = await db.accounts.get(account)
-  const currency = (await db.meta.get(`ccy:${account}`))?.value ?? 'PLN'
-  const rows = rebuildXtb(account, currency,
-    raw.filter(r => r.kind === 'closed').map(r => r.data as XtbClosed),
-    raw.filter(r => r.kind === 'lot').map(r => r.data as XtbLot),
-    raw.filter(r => r.kind === 'cash').map(r => r.data as XtbCash))
-  const keyedRows = keyed(rows, r => [r.type, r.date, r.symbol, r.quantity, r.price, r.amount, r.note].join('|'))
-  await db.transaction('rw', db.tx, async () => {
-    const ids = (await db.tx.where('account').equals(account).toArray()).filter(t => t.source === 'xtb').map(t => t.id!)
-    await db.tx.bulkDelete(ids)
-    await db.tx.bulkAdd(keyedRows.map(([k, r]) => ({ ...r, extId: `xtb:${account}:${hash(k)}:${k.split('#')[1]}` })))
-  })
-  return { account: acc?.label ?? account, n: rows.length }
-}
-
 async function pdfText(file: File) {
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise
   const pages: string[] = []
@@ -59,24 +42,27 @@ export async function importFile(file: File): Promise<string> {
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
     if (!detectXtb(sheets)) throw new Error('Nieznany plik xlsx (obsługiwany: eksport historii konta XTB).')
-    const x = parseXtb(sheets, file.name)
-    const account = await ensureAccount('XTB', x.number)
+    const l = parseXtbLedger(sheets, file.name)
+    const account = await ensureAccount('XTB', l.number)
     const accRow = await db.accounts.get(account)
-    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${x.currency}` })
-    await db.meta.put({ key: `ccy:${account}`, value: x.currency })
-    await db.raw.bulkPut([
-      ...keyed(x.closed, closedKey).map(([k, d]) => ({ key: `${account}|${k}`, account, kind: 'closed' as const, asOf: x.asOf, data: d })),
-      ...keyed(x.cash, cashKey).map(([k, d]) => ({ key: `${account}|${k}`, account, kind: 'cash' as const, asOf: x.asOf, data: d })),
-    ])
-    const lastLot = (await db.raw.where('account').equals(account).toArray()).filter(r => r.kind === 'lot').map(r => r.asOf).sort().pop()
-    if (!lastLot || x.asOf >= lastLot) {
-      const old = (await db.raw.where('account').equals(account).toArray()).filter(r => r.kind === 'lot').map(r => r.key)
-      await db.raw.bulkDelete(old)
-      await db.raw.bulkPut(x.lots.map((d, i) => ({ key: `${account}|l|${d.positionId}|${i}`, account, kind: 'lot' as const, asOf: x.asOf, data: d })))
-    }
-    await saveSnapshot(x.snapshot)
-    await rebuildXtbAccount(account)
-    return `XTB ${x.currency}: ${x.closed.length} zamknięć, ${x.lots.length} otwartych lotów, ${x.cash.length} operacji gotówkowych`
+    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.currency}` })
+    const prefix = `xtb:${l.number}:`
+    let added = 0
+    await db.transaction('rw', db.tx, db.raw, async () => {
+      // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
+      const old = (await db.tx.where('account').equals(account).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
+      await db.tx.bulkDelete(old.map(t => t.id!))
+      await db.raw.where('account').equals(account).delete()
+      const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
+      const fresh = l.tx.filter(t => !have.has(t.extId))
+      await db.tx.bulkAdd(fresh)
+      added = fresh.length
+    })
+    const r = reconcileXtb(l)
+    const check = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
+      ? 'stan zgodny z raportem XTB'
+      : `⚠ niezgodność z raportem XTB: ${r.diffs.map(d => `${d.symbol} ${d.ledger} vs ${d.reported}`).join(', ')}${r.cashDiff ? `; gotówka ${r.cashDiff}` : ''} (eksport musi obejmować całą historię)`
+    return `XTB ${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${check}${l.unknown.length ? `; ${l.unknown.length} nierozpoznanych` : ''}`
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)
