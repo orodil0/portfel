@@ -1,0 +1,408 @@
+import { useEffect, useMemo, useState } from 'react'
+import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
+import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
+import { TEMPLATE } from './core/parsers/csv'
+import { TX_PL, TX_TYPES, WRAPPERS, type Tx, type TxType } from './core/types'
+import { zl, n2, qty, pct, date, sign } from './fmt'
+
+type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'transakcje' | 'wiecej'
+const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
+const YEAR = new Date().getFullYear()
+let buildSeq = 0  // tylko najnowsze przeliczenie trafia na ekran
+
+function download(name: string, text: string, type = 'text/plain') {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(new Blob([text], { type }))
+  a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>('portfel')
+  const [model, setModel] = useState<Model | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const accepted = useLive(() => getMeta('accepted', false))
+  // przelicz przy każdej zmianie danych
+  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback')]); return Math.random() })
+  useEffect(() => {
+    if (stamp === undefined) return
+    const id = ++buildSeq
+    setBusy(true)
+    buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null) } })
+      .catch(e => { if (id === buildSeq) setErr(String(e)) }).finally(() => { if (id === buildSeq) setBusy(false) })
+  }, [stamp])
+
+  if (accepted === undefined) return null
+  if (!accepted) return <Welcome />
+  const empty = model && model.tx.length === 0 && model.snapshots.length === 0
+
+  return (
+    <div className="app">
+      <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
+      {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
+      <main>
+        {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
+          <>
+            {tab === 'portfel' && <Portfolio m={model} />}
+            {tab === 'podatek' && <TaxView m={model} />}
+            {tab === 'optymalizacja' && <Optimize m={model} />}
+            {tab === 'transakcje' && <Transactions m={model} />}
+            {tab === 'wiecej' && <More m={model} />}
+          </>
+        )}
+        {tab === 'wiecej' && !model && <More m={null} />}
+      </main>
+      <nav className="tabbar">
+        {TABS.map(([k, label, icon]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><span className="ico">{icon}</span>{label}</button>
+        ))}
+      </nav>
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ start */
+function Welcome() {
+  return (
+    <div className="app center">
+      <div className="card welcome">
+        <h1>Portfel</h1>
+        <p>Łączy rachunki maklerskie (XTB, PKO BP, mBank i inne) w jeden widok i szacuje podatek Belki (PIT-38).</p>
+        <ul>
+          <li><b>Twoje dane zostają na tym urządzeniu.</b> Nic nie jest wysyłane na serwer; jedyne połączenie to publiczne kursy walut NBP.</li>
+          <li>Wyniki to <b>szacunek</b>, nie doradztwo podatkowe ani inwestycyjne. Zawsze sprawdź PIT-8C od brokera.</li>
+          <li>Zrób kopię zapasową (Więcej → Eksport), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
+        </ul>
+        <button className="primary" onClick={() => setMeta('accepted', true)}>Rozumiem, zaczynamy</button>
+      </div>
+    </div>
+  )
+}
+
+function ImportBox() {
+  const [log, setLog] = useState<string[]>([])
+  const onFiles = async (files: FileList | null) => {
+    if (!files) return
+    const out: string[] = []
+    for (const f of Array.from(files)) {
+      try { const { importFile } = await import('./importer'); out.push('✓ ' + (await importFile(f))) } catch (e: any) { out.push(`⚠ ${f.name}: ${e.message ?? e}`) }
+      setLog([...out])
+    }
+  }
+  return (
+    <div className="card">
+      <h3>Import plików</h3>
+      <label className="drop">
+        <input type="file" multiple accept=".xlsx,.pdf,.csv" onChange={e => onFiles(e.target.files)} />
+        Wybierz pliki: XTB (.xlsx), raport portfela PKO/mBank (.pdf), transakcje (.csv)
+      </label>
+      {log.map((l, i) => <div key={i} className="small">{l}</div>)}
+      <details className="small">
+        <summary>Skąd wziąć pliki?</summary>
+        <p><b>XTB:</b> xStation → Moje konto → Historia → Eksport do Excel (każdy rachunek osobno, najdłuższy okres).</p>
+        <p><b>PKO BP Supermakler:</b> Portfel → Instrumenty finansowe → Drukuj/PDF.</p>
+        <p><b>mBank eMakler:</b> Portfel → Drukuj (PDF).</p>
+        <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '﻿' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
+        <p>Raporty PDF zawierają dane osobowe – aplikacja ich nie odczytuje i nigdzie nie wysyła.</p>
+      </details>
+    </div>
+  )
+}
+
+function Onboarding() {
+  return (<><p>Zacznij od zaimportowania plików od brokerów.</p><ImportBox /></>)
+}
+
+/* ------------------------------------------------------------------ portfel */
+function Bars({ title, rows }: { title: string; rows: [string, number][] }) {
+  const total = rows.reduce((s, r) => s + r[1], 0)
+  const max = Math.max(...rows.map(r => r[1]), 1)
+  return (
+    <div className="card">
+      <h3>{title}</h3>
+      {rows.sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+        <div key={k} className="bar" title={`${k}: ${zl(v)}`}>
+          <span className="bl">{k}</span>
+          <span className="bt"><span style={{ width: `${(v / max) * 100}%` }} /></span>
+          <span className="bv">{((v / total) * 100).toFixed(1).replace('.', ',')}%</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+const groupSum = <T,>(xs: T[], k: (x: T) => string, v: (x: T) => number): [string, number][] => {
+  const m = new Map<string, number>(); for (const x of xs) m.set(k(x), (m.get(k(x)) ?? 0) + v(x)); return [...m]
+}
+
+function Portfolio({ m }: { m: Model }) {
+  const hv = m.holdings.filter(h => h.value !== null)
+  const total = hv.reduce((s, h) => s + h.value!, 0)
+  const gain = hv.reduce((s, h) => s + h.gain!, 0)
+  const p = m.engine.pit38(YEAR)
+  const missing = reconcile(m).filter(r => r.diff > 1e-9)
+  return (
+    <>
+      <div className="kpis">
+        <div className="kpi"><span>Wartość</span><b>{zl(total)}</b></div>
+        <div className="kpi"><span>Wynik niezrealizowany</span><b className={sign(gain)}>{zl(gain)}</b></div>
+        <div className="kpi"><span>Podatek {YEAR} (prognoza)</span><b>{zl(p.taxTotal)}</b></div>
+      </div>
+      {missing.length > 0 && <OpeningBanner m={m} />}
+      <div className="grid">
+        <Bars title="Klasa aktywów" rows={groupSum(hv, h => h.assetClass, h => h.value!)} />
+        <Bars title="Opakowanie" rows={groupSum(hv, h => h.wrapper, h => h.value!)} />
+        <Bars title="Region" rows={groupSum(hv, h => h.region, h => h.value!)} />
+        <Bars title="Ekspozycja walutowa" rows={groupSum(hv, h => h.exposure, h => h.value!)} />
+        <Bars title="Rachunek" rows={groupSum(hv, h => h.label, h => h.value!)} />
+      </div>
+      <div className="card">
+        <h3>Pozycje</h3>
+        <div className="list">
+          {m.holdings.map(h => (
+            <div key={h.account + h.symbol} className="row">
+              <div><b>{h.symbol}</b><div className="muted small">{h.label} · {h.wrapper} · {qty(h.quantity)} szt.</div></div>
+              <div className="right"><b>{zl(h.value)}</b><div className={'small ' + sign(h.gain)}>{zl(h.gain)} ({pct(h.gainPct)})</div></div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
+    </>
+  )
+}
+
+function OpeningBanner({ m }: { m: Model }) {
+  const rows = reconcile(m)
+  const miss = rows.filter(r => r.diff > 1e-9)
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="card warn">
+      <b>{miss.length} pozycji z raportów nie ma w historii transakcji.</b>
+      <p className="small">Najlepiej zaimportuj historię transakcji (CSV). Możesz też utworzyć bilans otwarcia: koszt z raportu, a gdy go brak – bieżąca wycena.
+        Na rachunku zwykłym popraw potem cenę i datę zakupu, inaczej podatek wyjdzie zaniżony.</p>
+      <button onClick={() => setOpen(!open)}>{open ? 'Ukryj' : 'Pokaż różnice'}</button>{' '}
+      <button className="primary" onClick={() => createOpening(rows)}>Utwórz bilans otwarcia</button>
+      {open && <table className="t small"><thead><tr><th>Rachunek</th><th>Symbol</th><th>Raport</th><th>Rejestr</th></tr></thead>
+        <tbody>{miss.map(r => <tr key={r.account + r.symbol}><td>{r.label}</td><td>{r.symbol}</td><td>{qty(r.report)}</td><td>{qty(r.ledger)}</td></tr>)}</tbody></table>}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------------ podatek */
+function TaxView({ m }: { m: Model }) {
+  const years = [...new Set([YEAR, ...m.engine.sales.map(s => s.year)])].sort((a, b) => b - a)
+  const [y, setY] = useState(YEAR)
+  const p = m.engine.pit38(y)
+  const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
+  const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${s.symbol}`, s => s.income).sort((a, b) => a[1] - b[1])
+  const dv = m.engine.dividends(y)
+  return (
+    <>
+      <div className="card row"><span>Rok podatkowy</span>
+        <select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
+      <div className="kpis">
+        <div className="kpi"><span>Przychód</span><b>{zl(p.revenue)}</b></div>
+        <div className="kpi"><span>Koszty</span><b>{zl(p.cost)}</b></div>
+        <div className="kpi"><span>Dochód</span><b className={sign(p.income)}>{zl(p.income)}</b></div>
+        <div className="kpi hl"><span>Podatek</span><b>{zl(p.taxTotal)}</b></div>
+      </div>
+      <div className="card small">
+        <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
+        <div className="row"><span>Podstawa opodatkowania</span><b>{zl(p.base)}</b></div>
+        <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
+        <div className="row"><span>Dywidendy zagraniczne – do dopłaty</span><b>{zl(p.taxDividends)}</b></div>
+        {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach</span><b>{zl(p.lossToCarry)}</b></div>}
+        <p className="muted">FIFO w ramach rachunku, kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
+          PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
+      </div>
+      <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
+        <table className="t"><thead><tr><th>Broker</th><th>Przychód</th><th>Koszty</th><th>Dochód</th></tr></thead>
+          <tbody>{m.engine.byBroker(y).map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div>
+      <div className="card"><h3>Wynik wg instrumentu</h3>
+        <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
+          <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
+      {dv.length > 0 && <div className="card"><h3>Dywidendy</h3>
+        <table className="t small"><thead><tr><th>Symbol</th><th>Brutto</th><th>Pobrany</th><th>Dopłata</th></tr></thead>
+          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{d.symbol}{d.domestic && ' (PL)'}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td><td>{n2(d.due)}</td></tr>)}</tbody></table></div>}
+      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, '﻿data;rachunek;symbol;ilosc;przychod_pln;koszt_pln;dochod_pln\n' +
+        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)].join(';')).join('\n'), 'text/csv')}>Pobierz zestawienie CSV</button>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ optymalizacja */
+function Optimize({ m }: { m: Model }) {
+  const p = m.engine.pit38(YEAR)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null).sort((a, b) => a.gain! - b.gain!)
+  const losses = taxed.filter(h => h.gain! < 0)
+  const room = Math.max(0, p.income - p.lossDeduction)
+  const usable = Math.min(-losses.reduce((s, h) => s + h.gain!, 0), room)
+  const [sel, setSel] = useState(0)
+  const h = m.holdings[sel]
+  const [q, setQ] = useState<number | ''>('')
+  const [price, setPrice] = useState<number | ''>('')
+  useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? '') }, [sel, h?.symbol])
+  const sim = h && q !== '' && price !== '' ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
+  return (
+    <>
+      <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {zl(p.income)}, podatek {zl(p.taxTotal)}.</p>
+        <div className="kpis">
+          <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
+          <div className="kpi hl"><span>Maks. oszczędność</span><b>{zl(usable * 0.19)}</b></div>
+        </div>
+        <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić
+          (uwaga na prowizje i spread). Wycena po bieżących kursach.</p></div>
+      <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
+        <div className="list">{taxed.map(x => (
+          <div key={x.account + x.symbol} className="row"><div><b>{x.symbol}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
+            <div className="right"><b className={sign(x.gain)}>{zl(x.gain)}</b><div className="small muted">podatek {zl(x.gain! * 0.19)}</div></div></div>))}</div></div>
+      <div className="card"><h3>Co jeśli sprzedam?</h3>
+        <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
+          {m.holdings.map((x, i) => <option key={i} value={i}>{x.symbol} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
+        <div className="two">
+          <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} /></label>
+          <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} /></label>
+        </div>
+        {sim && <div className="kpis">
+          <div className="kpi"><span>Przychód</span><b>{zl(sim.revenue)}</b></div>
+          <div className="kpi"><span>Dochód</span><b className={sign(sim.gain)}>{zl(sim.gain)}</b></div>
+          <div className="kpi hl"><span>Zmiana podatku</span><b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b></div>
+        </div>}
+        {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
+        {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze – uzupełnij historię.</p>}
+        {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ transakcje */
+const blank = (account: string): Tx => ({ account, date: new Date().toISOString().slice(0, 16), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+
+function TxForm({ m, init, onDone }: { m: Model; init: Tx; onDone: () => void }) {
+  const [t, setT] = useState<Tx>({ ...init, date: init.date.slice(0, 16) })
+  const set = (k: keyof Tx, v: any) => setT({ ...t, [k]: v })
+  const cashType = !['BUY', 'SELL'].includes(t.type)
+  const save = async () => {
+    const row = { ...t, date: new Date(t.date).toISOString(), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
+    if (t.id) await db.tx.update(t.id, row); else await db.tx.add({ ...row, source: 'manual' })
+    onDone()
+  }
+  return (
+    <div className="card form">
+      <h3>{t.id ? 'Edytuj transakcję' : 'Nowa transakcja'}</h3>
+      <label>Rachunek<select value={t.account} onChange={e => set('account', e.target.value)}>
+        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></label>
+      <div className="two">
+        <label>Typ<select value={t.type} onChange={e => set('type', e.target.value as TxType)}>{TX_TYPES.map(x => <option key={x} value={x}>{TX_PL[x]}</option>)}</select></label>
+        <label>Data<input type="datetime-local" value={t.date} onChange={e => set('date', e.target.value)} /></label>
+      </div>
+      <div className="two">
+        <label>Symbol<input value={t.symbol ?? ''} onChange={e => set('symbol', e.target.value)} placeholder="np. CDR.PL, IUSA" /></label>
+        <label>Waluta<select value={t.currency} onChange={e => set('currency', e.target.value)}>{['PLN', 'EUR', 'USD', 'GBP', 'CHF'].map(c => <option key={c}>{c}</option>)}</select></label>
+      </div>
+      {!cashType ? <div className="three">
+        <label>Ilość<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} /></label>
+        <label>Cena<input type="number" inputMode="decimal" value={t.price} onChange={e => set('price', +e.target.value)} /></label>
+        <label>Prowizja<input type="number" inputMode="decimal" value={t.fee} onChange={e => set('fee', +e.target.value)} /></label>
+      </div> : <label>Kwota (podatek i opłata ze znakiem minus)<input type="number" inputMode="decimal" value={t.amount} onChange={e => set('amount', +e.target.value)} /></label>}
+      <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
+      <div className="row"><button onClick={onDone}>Anuluj</button>
+        {t.id && t.source !== 'xtb' && <button className="danger" onClick={async () => { await db.tx.delete(t.id!); onDone() }}>Usuń</button>}
+        <button className="primary" onClick={save}>Zapisz</button></div>
+    </div>
+  )
+}
+
+function Transactions({ m }: { m: Model }) {
+  const [edit, setEdit] = useState<Tx | null>(null)
+  const [f, setF] = useState('')
+  const [acc, setAcc] = useState('')
+  const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
+    .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
+  if (edit) return <TxForm m={m} init={edit} onDone={() => setEdit(null)} />
+  const first = [...m.accounts.keys()][0]
+  return (
+    <>
+      <div className="card row">
+        <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
+        <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
+          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select>
+        <button className="primary" disabled={!first} onClick={() => setEdit(blank(first))}>+ Dodaj</button>
+      </div>
+      <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
+      <div className="card list">
+        {list.slice(0, 300).map(t => (
+          <div key={t.id} className="row tap" onClick={() => t.source !== 'xtb' && setEdit(t)}>
+            <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
+            <div className="right">{['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
+              {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ więcej */
+function FxCard() {
+  const fb = useLive(() => getMeta<Record<string, number>>('fxFallback', {})) ?? {}
+  return (
+    <div className="card"><h3>Kursy walut</h3>
+      <p className="small muted">Kursy średnie NBP pobierane są automatycznie (api.nbp.pl). Kursy zapasowe są używane tylko wtedy, gdy NBP jest niedostępny – wynik będzie wtedy przybliżony.</p>
+      <div className="three">{['EUR', 'USD', 'GBP'].map(c => (
+        <label key={c}>{c}/PLN<input type="number" inputMode="decimal" value={fb[c] ?? ''} placeholder="brak"
+          onChange={e => setMeta('fxFallback', { ...fb, [c]: e.target.value === '' ? undefined : +e.target.value })} /></label>))}</div>
+    </div>
+  )
+}
+
+function More({ m }: { m: Model | null }) {
+  const accounts = useLive(() => db.accounts.toArray()) ?? []
+  const losses = useLive(() => db.losses.toArray()) ?? []
+  const prices = useLive(() => db.prices.toArray()) ?? []
+  const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
+  const [ps, setPs] = useState(''), [pp, setPp] = useState(0), [pc, setPc] = useState('PLN')
+  return (
+    <>
+      <ImportBox />
+      <div className="card"><h3>Rachunki</h3>
+        {accounts.map(a => (
+          <div key={a.key} className="row">
+            <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
+            <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          </div>))}
+        <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
+      </div>
+      <div className="card"><h3>Straty z lat ubiegłych</h3>
+        {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => db.losses.delete(l.year)}>Usuń</button></div>)}
+        <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
+          <label>Strata<input type="number" value={la} onChange={e => setLa(+e.target.value)} /></label>
+          <label>Już odliczone<input type="number" value={lu} onChange={e => setLu(+e.target.value)} /></label></div>
+        <button onClick={() => db.losses.put({ year: ly, amount: la, usedBefore: lu })}>Zapisz stratę</button>
+        <p className="small muted">Stratę odliczasz przez 5 kolejnych lat, maks. 50% w jednym roku (albo jednorazowo do 5 mln zł – wpisz wtedy, ile już odliczono).</p>
+      </div>
+      <div className="card"><h3>Ceny</h3>
+        <p className="small muted">Ceny pochodzą z ostatnich raportów brokerów. Możesz je nadpisać.</p>
+        <div className="three"><label>Symbol<input value={ps} onChange={e => setPs(e.target.value)} /></label>
+          <label>Cena<input type="number" value={pp} onChange={e => setPp(+e.target.value)} /></label>
+          <label>Waluta<select value={pc} onChange={e => setPc(e.target.value)}>{['PLN', 'EUR', 'USD', 'GBP'].map(c => <option key={c}>{c}</option>)}</select></label></div>
+        <button onClick={() => ps && db.prices.put({ symbol: ps.trim(), price: pp, currency: pc, asOf: new Date().toISOString(), source: 'ręcznie' })}>Ustaw cenę</button>
+        <details className="small"><summary>{prices.length} cen</summary>{prices.map(p => <div key={p.symbol}>{p.symbol}: {n2(p.price)} {p.currency} ({date(p.asOf)}, {p.source})</div>)}</details>
+      </div>
+      <FxCard />
+      <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
+        <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
+        <button onClick={async () => download(`portfel_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj dane</button>{' '}
+        <label className="btn">Importuj kopię<input type="file" accept=".json" hidden onChange={async e => {
+          const f = e.target.files?.[0]; if (!f) return
+          if (confirm('Zastąpić wszystkie dane na tym urządzeniu danymi z pliku?')) { try { await importAll(JSON.parse(await f.text())) } catch (x: any) { alert(x.message) } }
+        }} /></label>{' '}
+        <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
+      </div>
+      {m && m.engine.warnings.length > 0 && <div className="card small">{[...new Set(m.engine.warnings)].slice(0, 15).map((w, i) => <div key={i}>⚠ {w}</div>)}</div>}
+      <div className="card small muted"><p>Portfel – wersja 0.1. Szacunki podatkowe według stanu prawnego na 2026 r.: FIFO, kursy NBP D-1, 19%.
+        Aplikacja nie jest doradztwem podatkowym ani inwestycyjnym. Dane nie opuszczają urządzenia.</p></div>
+    </>
+  )
+}

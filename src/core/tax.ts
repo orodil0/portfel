@@ -1,0 +1,155 @@
+/**
+ * Silnik podatkowy (stan prawny 2026 – weryfikuj co roku):
+ * - FIFO w ramach rachunku (art. 24 ust. 10 ustawy o PIT),
+ * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
+ * - IKE/IKZE/OKI poza PIT-38,
+ * - strata: 5 kolejnych lat, max 50% straty w roku,
+ * - dywidendy zagraniczne: 19% minus podatek u źródła.
+ * To szacunek, nie doradztwo podatkowe.
+ */
+import type { Account, Loss, Price, Tx } from './types'
+import type { FX } from './fx'
+
+export const RATE = 0.19
+const TAXED = new Set(['Zwykły'])
+const EPS = 1e-9
+const rnd = (x: number) => Math.floor(x + 0.5)
+
+interface Lot { date: string; qty: number; unitPln: number; unitCcy: number; currency: string }
+export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number }
+export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number }
+export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null }
+export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number }
+
+export class TaxEngine {
+  lots = new Map<string, Lot[]>()
+  sales: Sale[] = []
+  cash: CashEv[] = []
+  warnings: string[] = []
+  names = new Map<string, string>()
+
+  constructor(private tx: Tx[], private accounts: Map<string, Account>, private fx: FX, private prices: Map<string, Price>, private losses: Loss[]) {
+    this.run()
+  }
+
+  wrapper = (acc: string) => this.accounts.get(acc)?.wrapper ?? 'Zwykły'
+  label = (acc: string) => this.accounts.get(acc)?.label ?? acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
+  broker = (acc: string) => acc.split('|')[0]
+
+  private run() {
+    const ord = (t: string) => (t === 'BUY' ? 0 : t === 'SELL' ? 1 : 2)
+    const tx = [...this.tx].sort((a, b) => a.date.localeCompare(b.date) || ord(a.type) - ord(b.type) || (a.id ?? 0) - (b.id ?? 0))
+    for (const r of tx) {
+      const key = `${r.account}§${r.symbol}`
+      if (r.name && r.symbol) this.names.set(r.symbol, r.name)
+      if (r.type === 'BUY') {
+        const rate = this.fx.rate(r.currency, r.date)
+        const total = r.quantity * r.price + r.fee
+        if (!this.lots.has(key)) this.lots.set(key, [])
+        this.lots.get(key)!.push({ date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency })
+      } else if (r.type === 'SELL') {
+        const rate = this.fx.rate(r.currency, r.date)
+        const q = this.lots.get(key) ?? []
+        let need = r.quantity, cost = 0, first: string | undefined
+        while (need > EPS && q.length) {
+          const lot = q[0]
+          const take = Math.min(need, lot.qty)
+          cost += take * lot.unitPln
+          first ??= lot.date
+          lot.qty -= take; need -= take
+          if (lot.qty <= EPS) q.shift()
+        }
+        if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
+        const revenue = r.quantity * r.price * rate, fee = r.fee * rate
+        this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
+          symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate })
+      } else {
+        const rate = this.fx.rate(r.currency, r.date)
+        this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,
+          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate })
+      }
+    }
+  }
+
+  holdings(today = new Date().toISOString()): Holding[] {
+    const out: Holding[] = []
+    for (const [key, q] of this.lots) {
+      const qty = q.reduce((s, l) => s + l.qty, 0)
+      if (qty <= EPS) continue
+      const [account, symbol] = key.split('§')
+      const cost = q.reduce((s, l) => s + l.qty * l.unitPln, 0)
+      const p = this.prices.get(symbol)
+      const value = p ? qty * p.price * this.fx.rate(p.currency, today, false) : null
+      if (!p) this.warnings.push(`Brak ceny dla ${symbol} – ustaw ją w Ustawieniach.`)
+      out.push({ account, broker: this.broker(account), label: this.label(account), wrapper: this.wrapper(account), symbol, name: this.names.get(symbol),
+        quantity: qty, cost, value, price: p?.price ?? null, priceCurrency: p?.currency ?? null, priceAsOf: p?.asOf ?? null,
+        firstLot: q[0].date, gain: value === null ? null : value - cost, gainPct: value === null ? null : ((value - cost) / cost) * 100 })
+    }
+    return out.sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
+  }
+
+  lossAvailable(year: number) {
+    return this.losses.filter(l => l.year >= year - 5 && l.year <= year - 1)
+      .reduce((s, l) => s + Math.max(0, Math.min(0.5 * l.amount, l.amount - (l.usedBefore || 0))), 0)
+  }
+
+  dividends(year: number) {
+    const c = this.cash.filter(e => e.year === year && TAXED.has(e.wrapper))
+    const groups = new Map<string, { account: string; symbol: string; gross: number; wht: number; currencies: Set<string> }>()
+    for (const e of c) {
+      if (e.type !== 'DIVIDEND' && e.type !== 'WHT') continue
+      const k = `${e.account}§${e.symbol}`
+      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? '?', gross: 0, wht: 0, currencies: new Set<string>() }
+      if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency) } else g.wht += -e.pln
+      groups.set(k, g)
+    }
+    return [...groups.values()].filter(g => g.gross > 0).map(g => {
+      const domestic = g.symbol.endsWith('.PL') || [...g.currencies].every(c => c === 'PLN')
+      return { account: g.account, label: this.label(g.account), symbol: g.symbol, gross: g.gross, wht: g.wht, domestic, due: domestic ? 0 : Math.max(0, RATE * g.gross - g.wht) }
+    })
+  }
+
+  fees(year: number) {
+    return -this.cash.filter(e => e.year === year && e.type === 'FEE' && TAXED.has(e.wrapper)).reduce((s, e) => s + e.pln, 0)
+  }
+
+  pit38(year: number, extraIncome = 0): Pit38 {
+    const s = this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))
+    const revenue = s.reduce((a, x) => a + x.revenue, 0)
+    const cost = s.reduce((a, x) => a + x.cost, 0) + this.fees(year)
+    const income = revenue - cost + extraIncome
+    const lossDeduction = Math.min(this.lossAvailable(year), Math.max(0, income))
+    const base = rnd(Math.max(0, income - lossDeduction))
+    const taxSales = rnd(base * RATE)
+    const taxDividends = rnd(this.dividends(year).reduce((a, d) => a + d.due, 0))
+    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0 }
+  }
+
+  byBroker(year: number) {
+    const m = new Map<string, { broker: string; revenue: number; cost: number; income: number }>()
+    for (const s of this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))) {
+      const g = m.get(s.broker) ?? { broker: s.broker, revenue: 0, cost: 0, income: 0 }
+      g.revenue += s.revenue; g.cost += s.cost; g.income += s.income
+      m.set(s.broker, g)
+    }
+    return [...m.values()]
+  }
+
+  simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = new Date().toISOString()) {
+    const q = this.lots.get(`${account}§${symbol}`) ?? []
+    let need = qty, cost = 0
+    const used: { date: string; qty: number; cost: number }[] = []
+    for (const l of q) {
+      if (need <= EPS) break
+      const take = Math.min(need, l.qty)
+      cost += take * l.unitPln; used.push({ date: l.date, qty: take, cost: take * l.unitPln }); need -= take
+    }
+    const rate = this.fx.rate(currency, on)
+    const revenue = (qty - need) * price * rate
+    const gain = revenue - cost
+    const wrapper = this.wrapper(account)
+    const year = +on.slice(0, 4)
+    const taxDelta = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal - this.pit38(year).taxTotal : 0
+    return { revenue, cost, gain, taxDelta, used, short: need, wrapper }
+  }
+}

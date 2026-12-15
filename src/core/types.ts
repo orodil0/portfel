@@ -1,0 +1,44 @@
+export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL'
+export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL']
+export const TX_PL: Record<TxType, string> = {
+  BUY: 'Kupno', SELL: 'Sprzedaż', DIVIDEND: 'Dywidenda', WHT: 'Podatek u źródła', FEE: 'Opłata',
+  INTEREST: 'Odsetki', INTEREST_TAX: 'Podatek od odsetek', DEPOSIT: 'Wpłata', WITHDRAWAL: 'Wypłata',
+}
+export type Wrapper = 'Zwykły' | 'IKE' | 'IKZE' | 'OKI'
+export const WRAPPERS: Wrapper[] = ['Zwykły', 'IKE', 'IKZE', 'OKI']
+
+/** Rachunek: klucz = broker|numer */
+export interface Account { key: string; broker: string; number: string; label: string; wrapper: Wrapper }
+
+export interface Tx {
+  id?: number
+  account: string            // Account.key
+  date: string               // ISO
+  type: TxType
+  symbol?: string
+  name?: string
+  isin?: string
+  quantity: number
+  price: number              // cena jednostkowa w `currency`
+  currency: string
+  fee: number
+  amount: number             // zdarzenia gotówkowe, znak jak na rachunku
+  source: 'xtb' | 'csv' | 'manual' | 'opening'
+  extId?: string
+  note?: string
+}
+
+export interface SnapshotPos {
+  symbol: string; name: string; quantity: number; price: number | null; currency: string
+  value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
+  category?: string; maturity?: string; section?: string
+}
+export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[] }
+
+export interface XtbClosed { symbol: string; name: string; quantity: number; openTime: string; closeTime: string; purchaseValue: number; saleValue: number; commission: number; profit: number; positionId: string }
+export interface XtbCash { kind: string; time: string; amount: number; symbol?: string; comment?: string }
+export interface XtbLot { symbol: string; name: string; positionId: string; quantity: number; openTime: string; cost: number; value: number }
+export interface XtbImport { number: string; currency: string; asOf: string; closed: XtbClosed[]; cash: XtbCash[]; lots: XtbLot[]; snapshot: Snapshot }
+
+export interface Price { symbol: string; price: number; currency: string; asOf: string; source: string }
+export interface Loss { year: number; amount: number; usedBefore: number }

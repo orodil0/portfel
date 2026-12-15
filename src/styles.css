@@ -1,0 +1,32 @@
+:root { --bg:#f6f6f4; --card:#fff; --text:#1c1c1c; --muted:#6b6b6b; --line:#e6e6e2; --accent:#257de0; --pos:#0a7a2f; --neg:#c0392b; --warn:#fff6df; --warnline:#f0d27a;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; color: var(--text); background: var(--bg); -webkit-text-size-adjust:100% }
+@media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1e1e1e; --text:#efefef; --muted:#9c9c9c; --line:#2e2e2e; --accent:#338ced; --pos:#3fbf6a; --neg:#ff6b5b; --warn:#2b2615; --warnline:#6b5a1f } }
+* { box-sizing: border-box } body { margin:0 }
+.app { max-width: 1100px; margin: 0 auto; padding: env(safe-area-inset-top) 12px calc(76px + env(safe-area-inset-bottom)) }
+.app.center { display:flex; min-height:100vh; align-items:center; justify-content:center }
+header { display:flex; align-items:baseline; gap:12px } h1 { font-size: 26px; margin: 16px 0 8px } h3 { margin: 0 0 10px; font-size: 15px }
+.card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 14px; margin: 10px 0 }
+.card.warn, .warn { background: var(--warn); border-color: var(--warnline) }
+.welcome { max-width: 520px } .welcome li { margin: 8px 0 }
+.kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 10px; margin: 10px 0 }
+.kpi { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 12px } .kpi span { display:block; color: var(--muted); font-size: 13px } .kpi b { font-size: 22px; font-weight: 600 }
+.kpi.hl { border-color: var(--accent) }
+.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(320px,1fr)); gap: 0 10px }
+.bar { display:grid; grid-template-columns: 38% 1fr 52px; align-items:center; gap: 8px; margin: 6px 0; font-size: 13px }
+.bl { overflow:hidden; text-overflow: ellipsis; white-space: nowrap } .bv { text-align:right; color: var(--muted) }
+.bt { height: 14px; } .bt span { display:block; height:100%; background: var(--accent); border-radius: 0 4px 4px 0 }
+.list .row { padding: 9px 0; border-bottom: 1px solid var(--line) } .list .row:last-child { border:0 }
+.row { display:flex; justify-content: space-between; align-items:center; gap: 10px; flex-wrap: wrap } .right { text-align:right }
+.tap { cursor: pointer } .muted { color: var(--muted) } .small { font-size: 13px } .pos { color: var(--pos) } .neg { color: var(--neg) }
+table.t { width:100%; border-collapse: collapse; font-size: 14px } .t th, .t td { text-align:right; padding: 6px 4px; border-bottom:1px solid var(--line) } .t th:first-child, .t td:first-child { text-align:left }
+button, .btn { font: inherit; padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display:inline-block }
+button.primary { background: var(--accent); color:#fff; border-color: var(--accent) } button.danger { color: var(--neg) } button:disabled { opacity:.5 }
+input, select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 8px; border:1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0 }
+label { display:flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 6px 0; flex: 1 }
+.two, .three { display:grid; gap: 10px } .two { grid-template-columns: 1fr 1fr } .three { grid-template-columns: 1fr 1fr 1fr }
+.drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align:center; color: var(--text); cursor:pointer } .drop input { display:none }
+details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
+.tabbar { position: fixed; left:0; right:0; bottom:0; display:flex; background: var(--card); border-top:1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10 }
+.tabbar button { flex:1; border:0; border-radius:0; background:none; padding: 8px 0 10px; font-size: 11px; color: var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px }
+.tabbar button.on { color: var(--accent) } .ico { font-size: 18px; line-height: 1 }
+@media (min-width: 900px) { .tabbar { position: sticky; top: 0; max-width: 1100px; margin: 0 auto; border: 0; border-bottom: 1px solid var(--line) } .app { padding-bottom: 30px } }
