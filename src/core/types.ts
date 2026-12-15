@@ -24,7 +24,7 @@ export interface Tx {
   currency: string
   fee: number
   amount: number             // zdarzenia gotówkowe, znak jak na rachunku
-  source: 'xtb' | 'csv' | 'manual' | 'opening'
+  source: 'xtb' | 'mbank' | 'csv' | 'manual' | 'opening'
   extId?: string
   note?: string
 }
