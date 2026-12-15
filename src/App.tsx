@@ -141,27 +141,57 @@ function ImportLog() {
   )
 }
 
+type Staged = { file: File; label?: string; ok?: boolean }
+
+/** Wybór plików → lista z rozpoznanym formatem → import dopiero po kliknięciu „Zaimportuj”. */
 function ImportBox() {
   const { busy } = useImportLog()
-  const onFiles = (input: HTMLInputElement) => {
-    const files = Array.from(input.files ?? [])
+  const [staged, setStaged] = useState<Staged[]>([])
+  const onFiles = async (input: HTMLInputElement) => {
+    const picked = Array.from(input.files ?? [])
     input.value = ''  // ten sam plik można wybrać ponownie
-    if (files.length) importFiles(files)
+    const fresh = picked.filter(f => !staged.some(s => s.file.name === f.name && s.file.size === f.size))
+    if (!fresh.length) return
+    setStaged(prev => [...prev, ...fresh.map(file => ({ file }))])
+    let imp: typeof import('./importer')
+    try { imp = await import('./importer') } catch { return }
+    for (const f of fresh) {
+      const d = await imp.describeFile(f)
+      setStaged(prev => prev.map(s => s.file === f ? { ...s, ...d } : s))
+    }
   }
+  const run = async () => {
+    const files = staged.map(s => s.file)
+    setStaged([])
+    await importFiles(files)
+  }
+  const bad = staged.filter(s => s.ok === false).length
   return (
     <div className="card">
       <h3>Import plików</h3>
       <label className="drop">
         <input type="file" multiple accept=".xlsx,.pdf,.csv" disabled={busy} onChange={e => onFiles(e.target)} />
-        Wybierz pliki: XTB (.xlsx), raport portfela PKO/mBank (.pdf), transakcje (.csv)
+        Wybierz pliki: XTB (.xlsx), mBank eMakler (.csv, .pdf), PKO Supermakler (.pdf), inne (.csv wg szablonu)
       </label>
+      {staged.length > 0 && <div className="staged">
+        {staged.map(s => (
+          <div key={s.file.name + s.file.size} className="row small">
+            <span><b>{s.file.name}</b><br /><span className={s.ok === false ? 'warn' : 'muted'}>{s.label ?? 'rozpoznaję…'}</span></span>
+            <button aria-label={`Usuń ${s.file.name} z listy`} onClick={() => setStaged(staged.filter(x => x !== s))}>✕</button>
+          </div>))}
+        {bad > 0 && <p className="small warn">{bad} {bad === 1 ? 'plik nie zostanie rozpoznany' : 'pliki nie zostaną rozpoznane'} – trafią do rejestru „Do poprawy” jako niezaimportowane.</p>}
+        <div className="row">
+          <button onClick={() => setStaged([])} disabled={busy}>Wyczyść</button>
+          <button className="primary" onClick={run} disabled={busy || staged.some(s => s.label === undefined)}>Zaimportuj ({staged.length})</button>
+        </div>
+      </div>}
       <details className="small">
         <summary>Skąd wziąć pliki?</summary>
         <p><b>XTB:</b> xStation → Moje konto → Historia → Eksport do Excel (każdy rachunek osobno, najdłuższy okres).</p>
-        <p><b>PKO BP Supermakler:</b> Portfel → Instrumenty finansowe → Drukuj/PDF.</p>
-        <p><b>mBank eMakler:</b> Portfel → Drukuj (PDF).</p>
-        <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '﻿' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
-        <p>Raporty PDF zawierają dane osobowe – aplikacja ich nie odczytuje i nigdzie nie wysyła.</p>
+        <p><b>mBank eMakler:</b> Historia → Historia transakcji oraz Historia finansowa → eksport CSV (rok po roku). Opcjonalnie Portfel → Drukuj (PDF) do sprawdzenia stanu.</p>
+        <p><b>PKO BP Supermakler:</b> Wycena na dzień (PDF) – pozycje; Raport wyceny portfela (PDF) – wartość dzień po dniu.</p>
+        <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '\ufeff' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
+        <p>Raporty PDF zawierają dane osobowe – aplikacja odczytuje z nich tylko numer rachunku, daty i kwoty, i niczego nie wysyła.</p>
       </details>
     </div>
   )
@@ -642,7 +672,7 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
           <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
           <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${i.symbol}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
           <code className="raw">{i.raw}</code>
-          {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {qty(i.proposal.quantity)} × {i.proposal.symbol} po {n2(i.proposal.price)} {i.proposal.currency} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
+          {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {['BUY', 'SELL'].includes(i.proposal.type) ? <>{i.proposal.quantity ? `${qty(i.proposal.quantity)} × ` : ''}{i.proposal.symbol}{i.proposal.quantity ? ` po ${n2(i.proposal.price)} ${i.proposal.currency}` : ' (ilość i cena do uzupełnienia)'}</> : <>{n2(i.proposal.amount)} {i.proposal.currency}</>} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
           <div className="row">
             {i.status === 'open' ? <>
               {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
@@ -668,7 +698,7 @@ function Transactions({ m }: { m: Model }) {
     onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
   const fix = (i: ImportIssue) => {
     setFixing(i)
-    if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: `${p.note} · ${i.file}` }); return }
+    if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
     setEdit({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
       date: i.date ?? new Date().toISOString(), symbol: i.symbol ?? '', amount: i.amount ?? 0, currency: i.currency ?? 'PLN',
       note: `korekta importu: ${i.file}, ${i.where}` })

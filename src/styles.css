@@ -41,3 +41,5 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .chart i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px }
 .chart .tip { position: absolute; top: 24px; left: 52px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; pointer-events: none }
 .seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--accent); color: var(--accent) }
+.staged { display: grid; gap: 6px; margin: 8px 0; }
+.staged .row { justify-content: space-between; align-items: center; }

@@ -6,7 +6,7 @@ import { detectXtb, type Sheet } from './core/parsers/xtb'
 import { parseXtbLedger, reconcileXtb } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
-import { spinOffProposal } from './core/issues'
+import { rowProposal, spinOffProposal } from './core/issues'
 import { detectPkoRaport, detectPkoWycena, parsePkoRaport, parsePkoWycena } from './core/parsers/pko'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './core/parsers/mbankCsv'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
@@ -32,7 +32,7 @@ export async function recordIssues(file: string, broker: string, account: string
       const k = key(p); keys.add(k)
       const old = await db.issues.where('key').equals(k).first()
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
-      const row: ImportIssue = { ...p, key: k, file, broker, account, at, status: old && !changed ? old.status : 'open', fixTxId: old?.fixTxId }
+      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status: old && !changed ? old.status : 'open', fixTxId: old?.fixTxId }
       if (old) await db.issues.update(old.id!, row); else await db.issues.add(row)
     }
     if (mismatchScope) {
@@ -66,6 +66,35 @@ async function pdfText(file: File) {
   const pages: string[] = []
   for (let i = 1; i <= doc.numPages; i++) pages.push(linesFromItems((await (await doc.getPage(i)).getTextContent()).items as any))
   return pages.join('\n')
+}
+
+/** Szybkie rozpoznanie pliku przed importem – do listy „wybrane pliki”. */
+export async function describeFile(file: File): Promise<{ label: string; ok: boolean }> {
+  const name = file.name.toLowerCase()
+  try {
+    if (name.endsWith('.xlsx')) {
+      const m = /^([A-Z]{3})_\d+_/.exec(file.name)
+      return m ? { label: `XTB – historia rachunku ${m[1]}`, ok: true } : { label: 'Excel – format sprawdzę przy imporcie (obsługiwany: eksport XTB)', ok: true }
+    }
+    if (name.endsWith('.csv') || name.endsWith('.txt')) {
+      const k = detectMbankCsv(await decodeText(file))
+      return k ? { label: `mBank eMakler – historia ${k === 'transakcje' ? 'transakcji' : 'finansowa'}`, ok: true } : { label: 'CSV – według szablonu aplikacji', ok: true }
+    }
+    if (name.endsWith('.pdf')) {
+      const t = await pdfText(file)
+      if (detectPkoWycena(t)) return { label: 'PKO – wycena na dzień', ok: true }
+      if (detectPkoRaport(t)) return { label: 'PKO – raport wyceny portfela', ok: true }
+      if (detectPko(t)) return { label: 'PKO – raport instrumentów', ok: true }
+      if (detectMbank(t)) return { label: 'mBank – portfel', ok: true }
+      return { label: 'nieznany PDF – nie zostanie zaimportowany', ok: false }
+    }
+  } catch (e: any) { return { label: `nie da się odczytać pliku (${String(e?.message ?? e)})`, ok: false } }
+  return { label: 'nieobsługiwany format', ok: false }
+}
+
+async function decodeText(file: File) {
+  const buf = new Uint8Array(await file.arrayBuffer())
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('windows-1250').decode(buf) }
 }
 
 export async function importFile(file: File): Promise<string> {
