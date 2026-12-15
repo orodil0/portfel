@@ -1,0 +1,47 @@
+import { describe, it, expect } from 'vitest'
+import { TaxEngine } from '../src/core/tax'
+import { FX } from '../src/core/fx'
+import { closedPositions, currencyExposure } from '../src/core/exposure'
+import { classify } from '../src/core/classify'
+import type { Account, Tx } from '../src/core/types'
+
+// Dane zmyślone. Kursy USD zapasowe: 4,00 przy zakupie nie są znane z NBP, więc wszystko liczy kurs zapasowy.
+const accounts = new Map<string, Account>([['B|1', { key: 'B|1', broker: 'B', number: '1', label: 'B1', wrapper: 'Zwykły' }]])
+const b = { quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' as const, account: 'B|1' }
+const tx: Tx[] = [
+  { ...b, date: '2025-01-03', type: 'BUY', symbol: 'AAA', quantity: 10, price: 100, fee: 5 },
+  { ...b, date: '2025-03-03', type: 'SELL', symbol: 'AAA', quantity: 4, price: 120, fee: 5 },
+  { ...b, date: '2025-04-03', type: 'DIVIDEND', symbol: 'AAA', amount: 30 },
+  { ...b, date: '2025-04-03', type: 'WHT', symbol: 'AAA', amount: -5.7 },
+  { ...b, date: '2025-05-03', type: 'BUY', symbol: 'BBB.US', quantity: 2, price: 50, currency: 'USD' },
+]
+const fx = new FX({ USD: { '2025-05-02': 4 } } as any, { USD: 4.5 })
+
+describe('pozycje zamknięte i waluty', () => {
+  const engine = new TaxEngine(tx, accounts, fx, new Map(), [])
+  it('zysk zrealizowany po prowizjach, dywidendy osobno, część nadal w portfelu', () => {
+    const [c] = closedPositions(engine, () => true, new Set(['B|1§AAA']))
+    expect(c.quantity).toBe(4)
+    expect(c.revenue).toBe(480)
+    expect(c.cost).toBeCloseTo(4 * 100.5 + 5)
+    expect(c.income).toBeCloseTo(480 - 407)
+    expect(c.dividends).toBeCloseTo(24.3)
+    expect(c.partial).toBe(true)
+  })
+  it('ekspozycja i wpływ kursu od zakupu', () => {
+    const hs = [{ account: 'B|1', value: 450, exposure: 'USD' }, { account: 'B|1', value: 603, exposure: 'PLN' }] as any
+    const rows = currencyExposure(engine, hs, [{ currency: 'USD', pln: 45 }], fx, () => true, '2026-01-02')
+    const usd = rows.find(r => r.currency === 'USD')!
+    expect(usd.value).toBe(495)
+    expect(usd.minus10).toBeCloseTo(-49.5)
+    // 100 USD kupione po kursie zakupu, dziś 4,5
+    expect(usd.sinceBuy).toBeCloseTo(100 * 4.5 - 100 * fx.rate('USD', '2025-05-03'))
+  })
+  it('rynek i branża', () => {
+    expect(classify('PKOBP', 'mBank', 'PLN')).toMatchObject({ market: 'WIG20', sector: 'Banki' })
+    expect(classify('SCW.PL', 'XTB', 'PLN')).toMatchObject({ market: 'GPW – poza WIG20', sector: 'Kosmos i obronność' })
+    expect(classify('IUSA', 'mBank', 'PLN').market).toBe('S&P 500')
+    expect(classify('EDO0732', 'PKO', 'PLN').market).toBe('Obligacje skarbowe PL')
+    expect(classify('XYZ.US', 'XTB', 'USD', { 'XYZ.US': { sector: 'Moja' } }).sector).toBe('Moja')
+  })
+})
