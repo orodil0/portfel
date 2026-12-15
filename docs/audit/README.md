@@ -1,5 +1,7 @@
 # Audyt Portfela
 
+**Plan rozwoju do recenzji** · [Skrót](plan/README.md) · [Plan szczegółowy i scenariusze testowe](plan/PLAN-SZCZEGOLOWY.md)
+
 [Otwarte zgłoszenia audytowe](https://github.com/orodil0/portfel/issues?q=is%3Aissue+is%3Aopen+%22Audyt%22+in%3Atitle) · [Historia zgłoszeń](https://github.com/orodil0/portfel/issues?q=is%3Aissue+%22Audyt%22+in%3Atitle)
 
 Jeden problem omawiamy w jednym GitHub Issue. Opis zawiera ustalenia audytora. Kolejne komentarze dokumentują analizę, warianty i decyzję. **Wyłącznie właściciel wybiera sposób rozwiązania. Do tego czasu pracujemy w trybie analizy, bez zmian w kodzie i konfiguracji.**
