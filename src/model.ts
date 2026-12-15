@@ -5,6 +5,7 @@ import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
+import { asTaxable } from './core/wrappers'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
   const [v, setV] = useState<T>()
@@ -14,6 +15,8 @@ export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | unde
 
 export interface Model {
   engine: TaxEngine
+  /** Ten sam rejestr, ale wszystkie rachunki jako zwykłe – do porównania z IKE/IKZE/OKI. */
+  hypo: TaxEngine
   accounts: Map<string, Account>
   holdings: (Holding & Cls)[]
   snapshots: Snapshot[]
@@ -37,8 +40,10 @@ export async function buildModel(): Promise<Model> {
   await setMeta('fx', fx.cache)
   const accounts = new Map(accs.map(a => [a.key, a]))
   const engine = new TaxEngine(tx, accounts, fx, new Map(prices.map(p => [p.symbol, p])), losses)
+  const priceMap = new Map(prices.map(p => [p.symbol, p]))
+  const hypo = new TaxEngine(tx, asTaxable(accounts), fx, priceMap, losses)
   const holdings = engine.holdings().map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
-  return { engine, accounts, holdings, snapshots, tx, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+  return { engine, hypo, accounts, holdings, snapshots, tx, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }
 
 export function reconcile(m: Model) {

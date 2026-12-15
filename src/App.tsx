@@ -4,9 +4,10 @@ import { buildModel, createOpening, reconcile, useLive, type Model } from './mod
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
+import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT } from './core/wrappers'
 
-type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'transakcje' | 'wiecej'
-const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
+type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
+const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
 const YEAR = new Date().getFullYear()
 let buildSeq = 0  // tylko najnowsze przeliczenie trafia na ekran
 
@@ -46,6 +47,7 @@ export default function App() {
             {tab === 'portfel' && <Portfolio m={model} />}
             {tab === 'podatek' && <TaxView m={model} />}
             {tab === 'optymalizacja' && <Optimize m={model} />}
+            {tab === 'opakowania' && <Wrappers m={model} />}
             {tab === 'transakcje' && <Transactions m={model} />}
             {tab === 'wiecej' && <More m={model} />}
           </>
@@ -277,6 +279,57 @@ function Optimize({ m }: { m: Model }) {
         {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze – uzupełnij historię.</p>}
         {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
       </div>
+    </>
+  )
+}
+
+/* ------------------------------------------------------------------ opakowania */
+function Wrappers({ m }: { m: Model }) {
+  const jdg = useLive(() => getMeta('jdg', false))
+  const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
+  const years = [...new Set([YEAR, YEAR + 1, ...Object.keys(LIMITS).map(Number)])].filter(y => LIMITS[y]).sort((a, b) => b - a)
+  const [y, setY] = useState(YEAR)
+  if (jdg === undefined || pitRate === undefined) return null
+  const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
+  const rows = contributions(m.engine, y, jdg)
+  const sv = savings(m.engine, m.hypo, pitRate, m.holdings)
+  const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
+  return (
+    <>
+      {wrapped.length === 0 && <div className="card warn small">Żaden rachunek nie jest oznaczony jako IKE, IKZE ani OKI. Ustaw opakowanie w zakładce Więcej → Rachunki.</div>}
+      <div className="card"><h3>Ile dały Ci opakowania</h3>
+        <div className="kpis">
+          <div className="kpi hl"><span>Razem, netto</span><b className={sign(sv.net)}>{zl(sv.net)}</b></div>
+          <div className="kpi"><span>Podatek niezapłacony od sprzedaży, dywidend i odsetek</span><b>{zl(sv.realized)}</b></div>
+          <div className="kpi"><span>Zwrot podatku z wpłat na IKZE</span><b>{zl(sv.ikzeRefund)}</b></div>
+          <div className="kpi"><span>Belka, której nie zapłacisz od obecnych zysków IKE/OKI</span><b>{zl(sv.unrealized)}</b></div>
+          <div className="kpi"><span>Minus {IKZE_EXIT * 100}% przy wypłacie z IKZE</span><b className="neg">{zl(-sv.ikzeExit)}</b></div>
+        </div>
+        {sv.years.length > 0 && <table className="t small"><thead><tr><th>Rok</th><th>Sprzedaże</th><th>Dywidendy PL i odsetki</th><th>Zwrot IKZE</th><th>Razem</th></tr></thead>
+          <tbody>{[...sv.years].reverse().map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table>}
+        <p className="small muted">Porównanie z sytuacją, w której te same transakcje byłyby na zwykłym rachunku: FIFO, kursy NBP, 19%.
+          Zwrot z IKZE liczony po Twojej stawce podatku (niżej). Wartość niezrealizowana według bieżących cen. Szacunek, nie doradztwo podatkowe.</p>
+      </div>
+      <div className="card"><h3>Limity wpłat</h3>
+        <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
+        <table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th></tr></thead>
+          <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}</td><td>{zl(r.paid)}</td><td>{r.limit === null ? 'brak' : zl(r.limit)}</td>
+            <td className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td></tr>)}</tbody></table>
+        {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
+        {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
+          Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
+        <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie. Wypłata nie przywraca limitu.</p>
+      </div>
+      <div className="card"><h3>Twoje ustawienia</h3>
+        <div className="row"><span>Prowadzę działalność (wyższy limit IKZE)</span><input type="checkbox" checked={jdg} onChange={e => setMeta('jdg', e.target.checked)} /></div>
+        <div className="row"><span>Moja stawka podatku (zwrot z IKZE)</span>
+          <select value={PIT_RATES.some(([, r]) => r === pitRate) ? pitRate : 'inna'} onChange={e => e.target.value !== 'inna' && setMeta('pitRate', +e.target.value)}>
+            {PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}<option value="inna">Inna stawka…</option></select></div>
+        <div className="row"><span>Stawka w % (możesz wpisać własną)</span>
+          <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
+        <p className="small muted">Na ryczałcie wpłatę na IKZE odliczasz od przychodu, więc zwrot to stawka ryczałtu. Na skali liczy się Twój najwyższy próg.</p>
+      </div>
+      <div className="card small muted">Limity i stawki zweryfikowane {VERIFIED}. Źródła: {SOURCES.map(([t, u], i) => <span key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noreferrer">{t}</a></span>)}.</div>
     </>
   )
 }
