@@ -1,0 +1,12 @@
+{
+  "_opis": "Instrumenty spoza archiwum GPW. Każdy ma listę źródeł w kolejności priorytetu. Akcje i indeksy GPW są pobierane w całości z archiwum GPW.",
+  "extra": [
+    { "id": "SP500",        "label": "S&P 500",               "currency": "USD", "sources": [{ "fred": "SP500" }, { "yahoo": "^GSPC" }] },
+    { "id": "ETFBW20TR.WA", "label": "Beta ETF WIG20TR",      "currency": "PLN", "sources": [{ "yahoo": "ETFBW20TR.WA" }] },
+    { "id": "ETFBS80TR.WA", "label": "Beta ETF S&P 500",      "currency": "PLN", "sources": [{ "yahoo": "ETFBS80TR.WA" }] },
+    { "id": "IWDA.AS",      "label": "iShares Core MSCI World","currency": "EUR", "sources": [{ "yahoo": "IWDA.AS" }] },
+    { "id": "SXR8.DE",      "label": "iShares Core S&P 500",  "currency": "EUR", "sources": [{ "yahoo": "SXR8.DE" }] },
+    { "id": "MSFT",         "label": "Microsoft",             "currency": "USD", "sources": [{ "yahoo": "MSFT" }] }
+  ],
+  "gpwTickers": { "CDPROJEKT": "CDR", "ORLEN": "PKN", "PZU": "PZU", "PKOBP": "PKO", "PEKAO": "PEO", "KGHM": "KGH", "LPP": "LPP", "ALLEGRO": "ALE", "DINOPL": "DNP", "SANPL": "SPL", "MBANK": "MBK", "CYFRPLSAT": "CPS", "KRUK": "KRU", "BUDIMEX": "BDX", "PGE": "PGE", "ORANGEPL": "OPL", "ALIOR": "ALR", "KETY": "KTY", "TXT": "TXT", "SCOPE": "SCW" }
+}

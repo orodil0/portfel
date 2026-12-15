@@ -1,0 +1,35 @@
+import { getJson, type Fetcher, type Point, type Series } from './types'
+
+/** Dzienny plik notowań budowany przez GitHub Actions (feed/build.mjs) i serwowany z tej samej domeny co aplikacja.
+ *  Źródła: archiwum GPW (akcje, indeksy), FRED (S&P 500), Yahoo (ETF-y, zagranica) – w kolejności priorytetu. */
+export interface FeedItem { id: string; label: string; kind: 'akcja' | 'indeks' | 'inne'; currency: string | null; last?: Point }
+export interface FeedIndex { updated: string; count: number; items: FeedItem[] }
+
+const base = () => (import.meta as any).env?.BASE_URL ?? '/'
+const fileId = (id: string) => id.replace(/[^A-Za-z0-9.^_-]/g, '_')
+
+export async function feedIndex(f: Fetcher, root = base()): Promise<FeedIndex> {
+  return getJson(f, `${root}data/q/index.json`)
+}
+export async function feedSeries(id: string, f: Fetcher, root = base()): Promise<Series> {
+  const j = await getJson(f, `${root}data/q/${encodeURIComponent(fileId(id))}.json`)
+  return { id: j.id, label: j.label, currency: j.currency ?? undefined, unit: j.kind === 'indeks' ? 'index' : 'price',
+    points: (j.p ?? []).map(([date, value]: [string, number]) => ({ date, value })), source: j.source, fetchedAt: j.updated }
+}
+
+/** Dopasowanie symbolu z importu brokera do pliku notowań: "CDR.PL" (XTB) → "CDR.WA", "MSFT.US" → "MSFT". */
+export function feedIdFor(symbol: string): string[] {
+  const s = symbol.toUpperCase().trim()
+  const [root, sfx] = s.includes('.') ? [s.slice(0, s.lastIndexOf('.')), s.slice(s.lastIndexOf('.') + 1)] : [s, '']
+  if (sfx === 'PL' || sfx === 'WA') return [`${root}.WA`]
+  if (sfx === 'US') return [root]
+  if (sfx === 'DE') return [`${root}.DE`]
+  if (sfx === 'NL') return [`${root}.AS`]
+  return sfx ? [s, root] : [s, `${s}.WA`]
+}
+
+export const FEED_BENCHMARKS = [
+  { id: 'SP500', label: 'S&P 500', currency: 'USD' },
+  { id: 'WIG20', label: 'WIG20', currency: 'PLN' },
+  { id: 'WIG20TR', label: 'WIG20TR (z dywidendami)', currency: 'PLN' },
+] as const

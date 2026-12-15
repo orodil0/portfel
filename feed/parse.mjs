@@ -1,0 +1,46 @@
+// Parsery źródeł dziennego pliku notowań. Czyste funkcje: łatwe do testów, bez zależności.
+
+const num = s => { const t = String(s).replace(/&nbsp;| |\s/g, '').replace(',', '.'); return t === '' || t === '-' ? null : Number(t) }
+const strip = s => s.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').trim()
+
+/** Archiwum GPW (www.gpw.pl/archiwum-notowan, HTML): [{name, currency, close}] */
+export function parseGpwArchive(html) {
+  const out = []
+  for (const tbody of html.match(/<tbody[\s\S]*?<\/tbody>/g) ?? []) {
+    for (const tr of tbody.match(/<tr[\s\S]*?<\/tr>/g) ?? []) {
+      const td = [...tr.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map(m => m[1])
+      if (td.length < 6) continue
+      const name = strip(td[0]), close = num(strip(td[5]))
+      if (name && close != null && Number.isFinite(close)) out.push({ name, currency: strip(td[1]) || null, close })
+    }
+  }
+  return out
+}
+
+/** FRED fredgraph.csv: observation_date,SP500 ; brak danych = "" lub "." */
+export function parseFredCsv(csv) {
+  return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',')).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) }))
+}
+
+/** Yahoo v8 chart: cena skorygowana o dywidendy, jeśli jest. */
+export function parseYahoo(j) {
+  const r = j?.chart?.result?.[0]
+  if (!r) throw new Error(j?.chart?.error?.description ?? 'Yahoo: brak danych')
+  const c = r.indicators?.adjclose?.[0]?.adjclose ?? r.indicators?.quote?.[0]?.close ?? []
+  return { currency: r.meta?.currency ?? null, points: (r.timestamp ?? []).map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] })).filter(p => p.value != null) }
+}
+
+/** Scalanie: źródła w kolejności priorytetu; dla każdej daty wygrywa pierwsze, które ma wartość. */
+export function mergeSeries(...lists) {
+  const m = new Map()
+  for (const list of lists) for (const p of list ?? []) if (!m.has(p.date)) m.set(p.date, p.value)
+  return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([date, value]) => ({ date, value }))
+}
+
+/** Dni robocze (pn–pt) od `from` do `to` włącznie. */
+export function weekdays(from, to) {
+  const out = [], d = new Date(from + 'T12:00:00Z'), end = new Date(to + 'T12:00:00Z')
+  for (; d <= end; d.setUTCDate(d.getUTCDate() + 1)) if (d.getUTCDay() % 6) out.push(d.toISOString().slice(0, 10))
+  return out
+}
+export const slug = s => s.replace(/[^A-Za-z0-9.^_-]/g, '_')
