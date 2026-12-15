@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { Point } from '../core/sources/types'
 
-export interface Line { name: string; color: string; points: Point[] }
+export interface Line { name: string; color: string; points: Point[]; dash?: boolean }
 const pct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')}%`
 
 /** Skumulowany wynik w % od początku okresu: jedna oś, linia zero, podpisy na końcach, kursor z podpowiedzią. */
@@ -37,12 +37,12 @@ export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: num
   }
   return (
     <div className="chart">
-      <div className="legend small">{lines.map(l => <span key={l.name}><i style={{ background: l.color }} />{l.name}</span>)}</div>
+      <div className="legend small">{lines.map(l => <span key={l.name}><i style={l.dash ? { borderTop: `2px dashed ${l.color}`, height: 0, borderRadius: 0 } : { background: l.color }} />{l.name}</span>)}</div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${pct(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
         {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? 'zero' : 'grid'} />
           <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{pct(v).replace(',0', '')}</text></g>)}
         {months.filter((_, i) => i % every === 0).map(d => <text key={d} x={x(d)} y={H - 6} className="ax">{d.slice(5, 7)}.{d.slice(2, 4)}</text>)}
-        {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
+        {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={l.dash ? 2 : 2.5} strokeDasharray={l.dash ? '5 4' : undefined} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
         {labelY.map(({ l, v, yy }) => <text key={l.name} x={W - R + 6} y={yy + 4} className="end">{pct(v)}</text>)}
         {hd && <g><line x1={x(hd)} x2={x(hd)} y1={T} y2={H - B} className="cross" />
           {lines.map(l => { const v = valAt(l, hd); return v === null ? null : <circle key={l.name} cx={x(hd)} cy={y(v)} r={4} fill={l.color} stroke="var(--card)" strokeWidth={2} /> })}</g>}

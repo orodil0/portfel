@@ -6,11 +6,8 @@ import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } fro
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
-import { periodGain, pointAt, sampleDates, twr, valueSeries } from './core/history'
-import { cumulativeInflation } from './core/sources/eurostat'
-import { loadInflation, loadSeries, seriesFor, syncPrices } from './feedData'
-import { LineChart } from './ui/LineChart'
-import type { Series } from './core/sources/types'
+import { syncPrices } from './feedData'
+import { Dashboard } from './ui/Dashboard'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
@@ -194,20 +191,12 @@ const groupSum = <T,>(xs: T[], k: (x: T) => string, v: (x: T) => number): [strin
 
 function Portfolio({ m }: { m: Model }) {
   const hv = m.holdings.filter(h => h.value !== null)
-  const total = hv.reduce((s, h) => s + h.value!, 0)
-  const gain = hv.reduce((s, h) => s + h.gain!, 0)
-  const p = m.engine.pit38(YEAR)
   const missing = reconcile(m).filter(r => r.diff > 1e-9)
   return (
     <>
-      <div className="kpis">
-        <div className="kpi"><span>Wartość</span><b>{zl(total)}</b></div>
-        <div className="kpi"><span>Wynik niezrealizowany</span><b className={sign(gain)}>{zl(gain)}</b></div>
-        <div className="kpi"><span>Podatek {YEAR} (prognoza)</span><b>{zl(p.taxTotal)}</b></div>
-      </div>
       {missing.length > 0 && <OpeningBanner m={m} />}
+      <Dashboard m={m} />
       <Result m={m} />
-      <Benchmark m={m} />
       <div className="grid">
         <Bars title="Klasa aktywów" rows={groupSum(hv, h => h.assetClass, h => h.value!)} />
         <Bars title="Opakowanie" rows={groupSum(hv, h => h.wrapper, h => h.value!)} />
@@ -238,7 +227,7 @@ function Result({ m }: { m: Model }) {
   const wrappers = [...new Set([...m.accounts.values()].map(a => a.wrapper))]
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   return (
-    <div className="card"><div className="row"><h3>Wynik portfela</h3>
+    <div className="card"><div className="row"><h3>Wynik od początku</h3>
       <select value={f} onChange={e => setF(e.target.value)}><option value="*">Wszystkie rachunki</option>
         {wrappers.length > 1 && wrappers.map(w => <option key={w} value={'w:' + w}>Tylko {w}</option>)}
         {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></div>
@@ -262,85 +251,11 @@ function Result({ m }: { m: Model }) {
         {p.cash.map(c => <div key={c.currency} className="row muted"><span>Gotówka {c.currency}</span><span>{n2(c.amount)} ≈ {zl(c.pln)}</span></div>)}
       </details>
       {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Ustaw ceny w zakładce Więcej.</p>}
-      <p className="small muted">Wpłaty i wypłaty nie są zyskiem. XIRR uwzględnia terminy wpłat. Porównanie z benchmarkiem (TWR) pojawi się po podłączeniu historii notowań.</p>
+      <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
     </div>
   )
 }
 
-const BENCH = [
-  { id: 'SP500', label: 'S&P 500 (w zł)', fx: 'USD' },
-  { id: 'WIG20TR', label: 'WIG20TR (z dywidendami)', fx: 'PLN' },
-  { id: 'HICP', label: 'Inflacja PL (HICP)', fx: 'PLN' },
-] as const
-type Period = 'ytd' | '1y' | 'all'
-
-function Benchmark({ m }: { m: Model }) {
-  const [bench, setBench] = useState<(typeof BENCH)[number]['id']>('SP500')
-  const [period, setPeriod] = useState<Period>('ytd')
-  const [data, setData] = useState<{ prices: Map<string, Series>; bench: Series | null } | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const symbols = useMemo(() => [...new Set(m.tx.map(t => t.symbol).filter(Boolean) as string[])], [m.tx])
-  useEffect(() => {
-    let live = true
-    setErr(null)
-    ;(async () => {
-      const prices = new Map<string, Series>()
-      for (const s of symbols) { const x = await seriesFor(s); if (x) prices.set(s, x) }
-      const firstFeed = [...prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] ?? new Date().toISOString().slice(0, 10)
-      const b = bench === 'HICP' ? await loadInflation(firstFeed) : await loadSeries(bench)
-      if (bench === 'SP500') await m.fx.ensure('USD', firstFeed, new Date().toISOString())
-      if (live) setData({ prices, bench: b })
-    })().catch(e => live && setErr(String(e?.message ?? e)))
-    return () => { live = false }
-  }, [symbols.join(), bench])
-
-  if (err) return <div className="card small warn">Porównanie z benchmarkiem: {err}</div>
-  if (!data) return <div className="card small muted">Wczytuję notowania do porównania z benchmarkiem…</div>
-  const today = new Date().toISOString().slice(0, 10)
-  const firstTx = m.tx.map(t => t.date.slice(0, 10)).sort()[0] ?? today
-  const coverage = [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0]
-  if (!coverage) return <div className="card small muted">Brak notowań dla Twoich instrumentów – porównanie z benchmarkiem pojawi się, gdy będą w dziennym pliku notowań.</div>
-  const earliest = firstTx > coverage ? firstTx : coverage
-  const want = period === 'ytd' ? `${today.slice(0, 4)}-01-01` : period === '1y' ? `${+today.slice(0, 4) - 1}${today.slice(4)}` : earliest
-  const from = want < earliest ? earliest : want
-  const dates = sampleDates(from, today, 7)
-  const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
-  let vs: ReturnType<typeof valueSeries>
-  try { vs = valueSeries(m.tx, () => true, priceAt, m.fx, dates, true) } catch (e: any) { return <div className="card small warn">Porównanie z benchmarkiem: {String(e?.message ?? e)}</div> }
-  const mine = twr(vs.points)
-  const gain = periodGain(vs.points)
-  const b = data.bench
-  const meta = BENCH.find(x => x.id === bench)!
-  let bl: { date: string; value: number }[] = []
-  if (b?.points.length) try {
-    if (bench === 'HICP') bl = dates.map(d => ({ date: d, value: cumulativeInflation(b.points, from, d) })).filter(p => !isNaN(p.value))
-    else {
-      const fx = (d: string) => (meta.fx === 'PLN' ? 1 : m.fx.rate(meta.fx, d, false))
-      const v0 = pointAt(b.points, from, 10)
-      if (v0) { const base = v0 * fx(from); bl = dates.map(d => { const v = pointAt(b.points, d, 10); return v === null ? null : { date: d, value: (v * fx(d) / base - 1) * 100 } }).filter(Boolean) as any }
-    }
-  } catch { bl = [] }
-  const my = mine.at(-1)?.value ?? 0, bv = bl.at(-1)?.value
-  return (
-    <div className="card"><div className="row"><h3>Porównanie z benchmarkiem</h3>
-      <select value={bench} onChange={e => setBench(e.target.value as any)}>{BENCH.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}</select></div>
-      <div className="seg">{([['ytd', 'Od początku roku'], ['1y', '12 miesięcy'], ['all', 'Cały okres danych']] as [Period, string][]).map(([k, l]) =>
-        <button key={k} className={period === k ? 'on' : ''} onClick={() => setPeriod(k)}>{l}</button>)}</div>
-      <div className="kpis">
-        <div className="kpi hl"><span>Twój wynik (TWR)</span><b className={sign(my)}>{pct(my)}</b><span>{zl(gain)} zysku w okresie</span></div>
-        <div className="kpi"><span>{meta.label}</span><b className={bv === undefined ? '' : sign(bv)}>{bv === undefined ? '—' : pct(bv)}</b></div>
-        <div className="kpi"><span>Różnica</span><b className={bv === undefined ? '' : sign(my - bv)}>{bv === undefined ? '—' : `${my - bv >= 0 ? '+' : ''}${(my - bv).toFixed(1).replace('.', ',')} pp`}</b></div>
-      </div>
-      <LineChart lines={[{ name: 'Twój portfel', color: 'var(--s1)', points: mine }, ...(bl.length ? [{ name: meta.label, color: 'var(--s2)', points: bl }] : [])]} />
-      <details className="small"><summary>Tabela</summary>
-        <table className="t"><thead><tr><th>Data</th><th>Wartość</th><th>Wpłaty netto</th><th>Portfel</th><th>{meta.label}</th></tr></thead>
-          <tbody>{vs.points.map((p, i) => <tr key={p.date}><td>{p.date}</td><td>{zl(p.value)}</td><td>{zl(p.flow)}</td><td>{pct(mine[i].value)}</td><td>{(() => { const v = bl.find(x => x.date === p.date); return v ? pct(v.value) : '—' })()}</td></tr>)}</tbody></table></details>
-      <p className="small muted">TWR pomija wpływ wpłat i wypłat, więc da się go porównać z indeksem. Dane od {from}{from > want && ' (wcześniej brak notowań)'}, wycena co tydzień.
-        {vs.atCost.length > 0 && <> Po koszcie (bez notowań): {vs.atCost.slice(0, 6).join(', ')}{vs.atCost.length > 6 && '…'}.</>}
-        {bench === 'HICP' && ' Inflacja HICP z Eurostatu, ostatni miesiąc z opóźnieniem ok. 1,5 miesiąca.'}</p>
-    </div>
-  )
-}
 
 function OpeningBanner({ m }: { m: Model }) {
   const rows = reconcile(m)
