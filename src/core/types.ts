@@ -1,8 +1,9 @@
-export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL'
-export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL']
+export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER'
+export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER']
 export const TX_PL: Record<TxType, string> = {
   BUY: 'Kupno', SELL: 'Sprzedaż', DIVIDEND: 'Dywidenda', WHT: 'Podatek u źródła', FEE: 'Opłata',
   INTEREST: 'Odsetki', INTEREST_TAX: 'Podatek od odsetek', DEPOSIT: 'Wpłata', WITHDRAWAL: 'Wypłata',
+  TRANSFER: 'Przelew własny / przewalutowanie',
 }
 export type Wrapper = 'Zwykły' | 'IKE' | 'IKZE' | 'OKI'
 export const WRAPPERS: Wrapper[] = ['Zwykły', 'IKE', 'IKZE', 'OKI']
@@ -23,7 +24,7 @@ export interface Tx {
   currency: string
   fee: number
   amount: number             // zdarzenia gotówkowe, znak jak na rachunku
-  source: 'xtb' | 'csv' | 'manual' | 'opening'
+  source: 'xtb' | 'mbank' | 'csv' | 'manual' | 'opening'
   extId?: string
   note?: string
 }
@@ -33,7 +34,9 @@ export interface SnapshotPos {
   value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
   category?: string; maturity?: string; section?: string
 }
-export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[] }
+export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number }
+/** Dzienna wycena rachunku z raportu brokera (PLN) – do wykresu wartości i porównań. */
+export interface Valuation { account: string; date: string; cash: number; instruments: number; foreign: number; total: number; source: string }
 
 export interface XtbClosed { symbol: string; name: string; quantity: number; openTime: string; closeTime: string; purchaseValue: number; saleValue: number; commission: number; profit: number; positionId: string }
 export interface XtbCash { kind: string; time: string; amount: number; symbol?: string; comment?: string }
@@ -42,3 +45,30 @@ export interface XtbImport { number: string; currency: string; asOf: string; clo
 
 export interface Price { symbol: string; price: number; currency: string; asOf: string; source: string }
 export interface Loss { year: number; amount: number; usedBefore: number }
+
+/** Problem wykryty przez parser: wiersz pominięty albo zaimportowany warunkowo. */
+export interface ImportProblem {
+  /** Gdzie szukać w pliku, np. „Cash Operations, wiersz 214, ID 123456”. */
+  where: string
+  date?: string; symbol?: string; amount?: number; currency?: string
+  /** Oryginalna treść wiersza. */
+  raw: string
+  reason: string
+  /** 'error' = nie zaimportowano, 'warning' = zaimportowano, ale do sprawdzenia, 'mismatch' = niezgodność z raportem brokera. */
+  level: 'error' | 'warning' | 'mismatch'
+  /** Operacja dodana warunkowo (dla level = 'warning'). */
+  extId?: string
+  /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */
+  proposal?: Omit<Tx, 'id' | 'account'> & { label: string }
+}
+/** Rejestr problemów importu do ręcznej poprawki. */
+export interface ImportIssue extends ImportProblem {
+  id?: number
+  key: string
+  file: string
+  broker: string
+  account?: string
+  at: string
+  status: 'open' | 'fixed' | 'ignored'
+  fixTxId?: number
+}
