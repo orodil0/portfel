@@ -34,7 +34,9 @@ export interface SnapshotPos {
   value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
   category?: string; maturity?: string; section?: string
 }
-export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[] }
+export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number }
+/** Dzienna wycena rachunku z raportu brokera (PLN) – do wykresu wartości i porównań. */
+export interface Valuation { account: string; date: string; cash: number; instruments: number; foreign: number; total: number; source: string }
 
 export interface XtbClosed { symbol: string; name: string; quantity: number; openTime: string; closeTime: string; purchaseValue: number; saleValue: number; commission: number; profit: number; positionId: string }
 export interface XtbCash { kind: string; time: string; amount: number; symbol?: string; comment?: string }

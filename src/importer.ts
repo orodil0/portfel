@@ -7,6 +7,7 @@ import { parseXtbLedger, reconcileXtb } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
 import { spinOffProposal } from './core/issues'
+import { detectPkoRaport, detectPkoWycena, parsePkoRaport, parsePkoWycena } from './core/parsers/pko'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './core/parsers/mbankCsv'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
 
@@ -103,8 +104,24 @@ export async function importFile(file: File): Promise<string> {
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)
+    if (detectPkoWycena(t)) {
+      const w = parsePkoWycena(t), s = w.snapshot
+      const account = await ensureAccount('PKO', s.number)
+      await saveSnapshot(s)
+      const n = await recordIssues(file.name, 'PKO', account, w.problems)
+      return `PKO: wycena na ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${s.cash !== undefined ? `, środki ${s.cash.toFixed(2)} PLN` : ''}${issuesNote(n)}`
+    }
+    if (detectPkoRaport(t)) {
+      const r = parsePkoRaport(t)
+      const account = await ensureAccount('PKO', r.number)
+      if (r.days.length) await db.valuations.bulkPut(r.days.map(d => ({ ...d, account })))
+      const n = await recordIssues(file.name, 'PKO', account, r.problems)
+      return r.days.length
+        ? `PKO: dzienna wycena ${r.from}–${r.to}, ${r.days.length} dni (bez operacji – wpłaty i zakupy są w historii operacji)${issuesNote(n)}`
+        : `PKO: raport wyceny ${r.from}–${r.to} jest pusty (brak danych w tym okresie – rachunek mógł jeszcze nie istnieć)`
+    }
     const s = detectPko(t) ? parsePko(t) : detectMbank(t) ? parseMbank(t) : null
-    if (!s) throw new Error('Nieznany PDF (obsługiwane: raport portfela PKO Supermakler, mBank eMakler).')
+    if (!s) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
     await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
     await saveSnapshot(s)
     return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji`
