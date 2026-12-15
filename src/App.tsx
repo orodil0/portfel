@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
 import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
 import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
-import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
+import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
@@ -46,7 +47,7 @@ export default function App() {
 
   if (accepted === undefined) return null
   if (!accepted) return <Welcome />
-  const empty = model && model.tx.length === 0 && model.snapshots.length === 0
+  const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
 
   return (
     <div className="app">
@@ -663,8 +664,8 @@ function OkiCard({ m }: { m: Model }) {
 const blank = (account: string): Tx => ({ account, date: new Date().toISOString().slice(0, 16), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
-  const [t, setT] = useState<Tx>({ ...init, date: init.date.slice(0, 16) })
-  const set = (k: keyof Tx, v: any) => setT({ ...t, [k]: v })
+  const [t, setT] = useState<Tx>(() => ({ ...init, date: init.date.slice(0, 16), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
+  const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
   const cashType = !['BUY', 'SELL'].includes(t.type)
   const save = async () => {
     const row = { ...t, date: new Date(t.date).toISOString(), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
@@ -676,7 +677,8 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
     <div className="card form">
       <h3>{t.id ? 'Edytuj transakcję' : 'Nowa transakcja'}</h3>
       <label>Rachunek<select value={t.account} onChange={e => set('account', e.target.value)}>
-        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></label>
+        {[...m.accounts.values()].filter(a => !a.archived || a.key === t.account).map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select></label>
+      {m.accounts.get(t.account)?.archived && <p className="small warn">Rachunek jest w archiwum. Zmiana jego historii zmienia też podatek i wyniki z przeszłości.</p>}
       <div className="two">
         <label>Typ<select value={t.type} onChange={e => set('type', e.target.value as TxType)}>{TX_TYPES.map(x => <option key={x} value={x}>{TX_PL[x]}</option>)}</select></label>
         <label>Data<input type="datetime-local" value={t.date} onChange={e => set('date', e.target.value)} /></label>
@@ -743,7 +745,7 @@ function Transactions({ m }: { m: Model }) {
   const [acc, setAcc] = useState('')
   const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
-  const first = [...m.accounts.keys()][0]
+  const first = activeAccounts(m.accounts.values())[0]?.key
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
   const fix = (i: ImportIssue) => {
@@ -759,8 +761,8 @@ function Transactions({ m }: { m: Model }) {
       <div className="card row">
         <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
         <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
-          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select>
-        <button className="primary" disabled={!first} onClick={() => setEdit(blank(first))}>+ Dodaj</button>
+          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
+        <button className="primary" disabled={!first} title={first ? '' : 'Najpierw dodaj rachunek w zakładce Więcej'} onClick={() => setEdit(blank(first))}>+ Dodaj</button>
       </div>
       <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
       <div className="card list">
@@ -822,14 +824,7 @@ function More({ m }: { m: Model | null }) {
   return (
     <>
       <ImportBox />
-      <div className="card"><h3>Rachunki</h3>
-        {accounts.map(a => (
-          <div key={a.key} className="row">
-            <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
-            <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
-          </div>))}
-        <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
-      </div>
+      <AccountsCard accounts={accounts} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
         {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => db.losses.delete(l.year)}>Usuń</button></div>)}
         <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
@@ -861,5 +856,65 @@ function More({ m }: { m: Model | null }) {
       <div className="card small muted"><p>Portfel – wersja 0.1. Szacunki podatkowe według stanu prawnego na 2026 r.: FIFO, kursy NBP D-1, 19%.
         Aplikacja nie jest doradztwem podatkowym ani inwestycyjnym. Dane nie opuszczają urządzenia.</p></div>
     </>
+  )
+}
+
+const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
+
+/** Rachunki: ręczne dodanie, zmiana nazwy i opakowania, archiwum (plan B1). */
+function AccountsCard({ accounts }: { accounts: Account[] }) {
+  const [adding, setAdding] = useState(false)
+  const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
+  const [err, setErr] = useState<string | null>(null)
+  const [asking, setAsking] = useState<{ a: Account; left: ReturnType<typeof leftovers> } | null>(null)
+  const active = accounts.filter(a => !a.archived), archived = accounts.filter(a => a.archived)
+  const add = async () => {
+    try {
+      const k = newAccountKey(f.broker, f.number, new Set(accounts.map(a => a.key)))
+      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, currency: f.currency, manual: true })
+      setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
+    } catch (e: any) { setErr(e.message) }
+  }
+  const archive = async (a: Account) => {
+    const left = leftovers(await db.tx.where('account').equals(a.key).toArray(), a.key)
+    if (left.positions.length || left.cash.length) setAsking({ a, left })
+    else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
+  }
+  return (
+    <div className="card"><h3>Rachunki</h3>
+      {active.map(a => (
+        <div key={a.key} className="row">
+          <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
+          <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
+        </div>))}
+      {!active.length && <p className="small muted">Brak rachunków. Zaimportuj plik od brokera albo dodaj rachunek ręcznie.</p>}
+      {asking && <div className="held small">
+        <p>Na rachunku <b>{asking.a.label}</b> według historii coś jeszcze zostało:
+          {[...asking.left.positions.map(p => ` ${p.symbol} × ${p.quantity}`), ...asking.left.cash.map(c => ` ${zl(c.amount)} ${c.currency}`)].join(',')}.</p>
+        <p className="muted">Po archiwizacji ta wartość dalej liczy się w sumie portfela, ale rachunek nie przyjmuje nowych operacji. Zwykle lepiej najpierw dopisać sprzedaż lub wypłatę.</p>
+        <button onClick={() => setAsking(null)}>Anuluj</button>{' '}
+        <button className="danger" onClick={async () => { await db.accounts.update(asking.a.key, { archived: new Date().toISOString().slice(0, 10) }); setAsking(null) }}>Archiwizuj mimo to</button>
+      </div>}
+      {!adding ? <button onClick={() => setAdding(true)}>+ Dodaj rachunek</button> : <div className="form">
+        <div className="two">
+          <label>Instytucja<input value={f.broker} onChange={e => setF({ ...f, broker: e.target.value })} placeholder="np. Bossa, Revolut, bank" /></label>
+          <label>Nazwa<input value={f.label} onChange={e => setF({ ...f, label: e.target.value })} placeholder="np. Konto emerytalne" /></label>
+        </div>
+        <div className="three">
+          <label>Numer (opcjonalnie)<input value={f.number} onChange={e => setF({ ...f, number: e.target.value })} placeholder="końcówka wystarczy" /></label>
+          <label>Waluta<select value={f.currency} onChange={e => setF({ ...f, currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>Opakowanie<select value={f.wrapper} onChange={e => setF({ ...f, wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select></label>
+        </div>
+        {err && <p className="small">⚠ {err}</p>}
+        <button className="primary" onClick={add}>Zapisz rachunek</button>{' '}<button onClick={() => { setAdding(false); setErr(null) }}>Anuluj</button>
+        <p className="small muted">Numer jest potrzebny tylko po to, żeby późniejszy import od tego brokera trafił na ten sam rachunek (wpisz pełny numer z wyciągu).</p>
+      </div>}
+      {archived.length > 0 && <details className="small"><summary>Archiwum ({archived.length})</summary>
+        {archived.map(a => <div key={a.key} className="row"><span>{a.label} · od {a.archived}</span><button onClick={() => db.accounts.update(a.key, { archived: undefined })}>Przywróć</button></div>)}
+        <p className="muted">Historia rachunków z archiwum zostaje w podatku, wynikach i wykresach. Nie można dodawać na nich nowych operacji.</p>
+      </details>}
+      <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
+    </div>
   )
 }

@@ -9,7 +9,13 @@ export type Wrapper = 'Zwykły' | 'IKE' | 'IKZE' | 'OKI'
 export const WRAPPERS: Wrapper[] = ['Zwykły', 'IKE', 'IKZE', 'OKI']
 
 /** Rachunek: klucz = broker|numer */
-export interface Account { key: string; broker: string; number: string; label: string; wrapper: Wrapper }
+export interface Account { key: string; broker: string; number: string; label: string; wrapper: Wrapper
+  /** Dodany ręcznie (nie z importu). */
+  manual?: boolean
+  /** Waluta rachunku (ręczne rachunki). */
+  currency?: string
+  /** Data archiwizacji: historia zostaje w podatku i wynikach, rachunek nie przyjmuje nowych operacji. */
+  archived?: string }
 
 export interface Tx {
   id?: number
