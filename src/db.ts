@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie'
+import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type TableName } from './core/backup'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
 
 /** Wszystkie dane leżą wyłącznie w IndexedDB tej przeglądarki. */
@@ -36,20 +37,49 @@ export async function getMeta<T>(key: string, def: T): Promise<T> {
 }
 export const setMeta = (key: string, value: unknown) => db.meta.put({ key, value })
 
-/** Kopia zapasowa / przeniesienie na inne urządzenie. */
+/** Kopia zapasowa / przeniesienie na inne urządzenie (v2: dane + ustawienia wpływające na wyniki). */
 export async function exportAll() {
-  return { app: 'portfel', version: 1, exportedAt: new Date().toISOString(),
+  const settings: Record<string, unknown> = {}
+  for (const m of await db.meta.bulkGet(SETTINGS_KEYS)) if (m && m.value !== undefined) settings[m.key] = m.value
+  return { app: 'portfel', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), settings,
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
     snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray() }
 }
-export async function importAll(d: any) {
-  if (d?.app !== 'portfel') throw new Error('To nie jest kopia zapasowa tej aplikacji.')
-  await db.transaction('rw', [db.tx, db.accounts, db.raw, db.snapshots, db.prices, db.losses, db.issues, db.valuations], async () => {
-    await Promise.all([db.tx.clear(), db.accounts.clear(), db.raw.clear(), db.snapshots.clear(), db.prices.clear(), db.losses.clear(), db.issues.clear(), db.valuations.clear()])
-    if (d.issues) await db.issues.bulkPut(d.issues)
-    if (d.valuations) await db.valuations.bulkPut(d.valuations)
-    await db.tx.bulkAdd(d.tx); await db.accounts.bulkPut(d.accounts); await db.raw.bulkPut(d.raw)
-    await db.snapshots.bulkPut(d.snapshots); await db.prices.bulkPut(d.prices); await db.losses.bulkPut(d.losses)
+
+/** Liczba wierszy na tym urządzeniu w każdej tabeli kopii (do podglądu przed przywróceniem). */
+export async function localCounts() {
+  const out = {} as Record<TableName, number>
+  for (const t of TABLES) out[t] = await (db as any)[t].count()
+  return out
+}
+
+export interface RestoreOptions {
+  /** Kopia v1 nie ma ustawień: zostawić te z urządzenia albo wrócić do domyślnych. Zawsze z oznaczeniem „do sprawdzenia”. */
+  v1Settings?: 'keep' | 'defaults'
+  /** Sekcja nieobecna w pliku (starsza kopia): wyczyścić ją na urządzeniu czy zostawić lokalne wiersze. */
+  missing?: 'clear' | 'keep'
+}
+
+/** Przywraca kopię. Najpierw pełna walidacja, potem jedna transakcja na dane i ustawienia – błąd niczego nie zmienia. */
+export async function importAll(d: unknown, opt: RestoreOptions = {}) {
+  const chk = checkBackup(d)
+  const f = d as Record<string, any>
+  const tables = TABLES.map(t => (db as any)[t] as Table<any, any>)
+  await db.transaction('rw', [...tables, db.meta], async () => {
+    for (const t of TABLES) {
+      const absent = chk.missing.includes(t)
+      if (absent && opt.missing === 'keep') continue
+      await (db as any)[t].clear()
+      if (!absent) await ((db as any)[t] as Table<any, any>).bulkPut(f[t])
+    }
+    if (chk.settings) {
+      await db.meta.bulkDelete(SETTINGS_KEYS)
+      await db.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))
+    } else {
+      if (opt.v1Settings === 'defaults') await db.meta.bulkDelete(SETTINGS_KEYS)
+      await db.meta.put({ key: 'settingsUnconfirmed', value: true })
+    }
   })
+  return chk
 }
 export async function wipe() { await db.delete(); location.reload() }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
+import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
@@ -54,6 +55,7 @@ export default function App() {
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
       <main>
         <ImportLog />
+        <SettingsCheckBanner />
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} />}
@@ -819,6 +821,7 @@ function More({ m }: { m: Model | null }) {
   const prices = useLive(() => db.prices.toArray()) ?? []
   const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
   const [ps, setPs] = useState(''), [pp, setPp] = useState(0), [pc, setPc] = useState('PLN')
+  const [restore, setRestore] = useState<Restore | null>(null)
   return (
     <>
       <ImportBox />
@@ -848,12 +851,15 @@ function More({ m }: { m: Model | null }) {
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
+      {restore && <RestorePreview r={restore} onClose={() => setRestore(null)} />}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <button onClick={async () => download(`portfel_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj dane</button>{' '}
         <label className="btn">Importuj kopię<input type="file" accept=".json" hidden onChange={async e => {
-          const f = e.target.files?.[0]; if (!f) return
-          if (confirm('Zastąpić wszystkie dane na tym urządzeniu danymi z pliku?')) { try { await importAll(JSON.parse(await f.text())) } catch (x: any) { alert(x.message) } }
+          const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
+          let d: unknown
+          try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
+          try { setRestore({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
         }} /></label>{' '}
         <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
       </div>
@@ -861,5 +867,58 @@ function More({ m }: { m: Model | null }) {
       <div className="card small muted"><p>Portfel – wersja 0.1. Szacunki podatkowe według stanu prawnego na 2026 r.: FIFO, kursy NBP D-1, 19%.
         Aplikacja nie jest doradztwem podatkowym ani inwestycyjnym. Dane nie opuszczają urządzenia.</p></div>
     </>
+  )
+}
+
+const TABLE_LABEL: Record<TableName, string> = {
+  tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
+  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny',
+}
+interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
+
+/** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
+function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
+  const { check: c, local } = r
+  const current = useLive(async () => Object.fromEntries((await db.meta.bulkGet(SETTINGS_KEYS)).filter(Boolean).map(m => [m!.key, m!.value])))
+  const [v1, setV1] = useState<'keep' | 'defaults'>('keep')
+  const [miss, setMiss] = useState<'clear' | 'keep'>('clear')
+  const [err, setErr] = useState<string | null>(null)
+  const lostMissing = c.missing.filter(t => local[t] > 0)
+  const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
+  return (
+    <div className="card warn"><h3>Przywrócić kopię?</h3>
+      <p className="small">Plik {r.name}{c.exportedAt && <>, z dnia {date(c.exportedAt)}</>} (wersja {c.version}). Zastąpi dane na tym urządzeniu:</p>
+      <table className="t small"><thead><tr><th className="l">Dane</th><th>Na urządzeniu</th><th>W kopii</th></tr></thead><tbody>
+        {(Object.keys(TABLE_LABEL) as TableName[]).map(t => <tr key={t}><td className="l">{TABLE_LABEL[t]}</td><td className="r">{local[t]}</td><td className="r">{c.missing.includes(t) ? 'brak sekcji' : c.counts[t]}</td></tr>)}
+      </tbody></table>
+      {c.settings ? <>
+        <p className="small">Ustawienia wpływające na wyniki zostaną wzięte z kopii (brak w kopii = wartość domyślna):</p>
+        <table className="t small"><tbody>{SETTINGS_KEYS.filter(k => k !== 'settingsUnconfirmed').map(k => <tr key={k}><td className="l">{SETTING_LABEL[k]}</td><td>{show(current?.[k])} → {show(c.settings![k])}</td></tr>)}</tbody></table>
+      </> : <>
+        <p className="small"><b>Starsza kopia bez ustawień</b> (stawka podatku, JDG, OKI, ręczne klasyfikacje, kursy zapasowe). Nie da się ich odczytać z pliku. Wyniki zostaną oznaczone do sprawdzenia, dopóki nie potwierdzisz ustawień.</p>
+        <label className="check small"><input type="radio" checked={v1 === 'keep'} onChange={() => setV1('keep')} /> zostaw ustawienia z tego urządzenia</label>
+        <label className="check small"><input type="radio" checked={v1 === 'defaults'} onChange={() => setV1('defaults')} /> przywróć wartości domyślne</label>
+      </>}
+      {lostMissing.length > 0 && <>
+        <p className="small">Kopia nie zawiera sekcji: {lostMissing.map(t => `${TABLE_LABEL[t]} (${local[t]} na urządzeniu)`).join(', ')}. Brak sekcji to nie to samo co pusta lista.</p>
+        <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
+        <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
+      </>}
+      <p className="small muted">Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
+      {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
+      <button onClick={async () => download(`portfel_przed_przywroceniem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj obecne dane</button>{' '}
+      <button className="danger" onClick={async () => { try { await importAll(r.data, { v1Settings: v1, missing: miss }); onClose() } catch (x: any) { setErr(x.message) } }}>Przywróć</button>{' '}
+      <button onClick={onClose}>Anuluj</button>
+    </div>
+  )
+}
+
+/** Po przywróceniu kopii bez ustawień: wyniki zależne od parametrów wymagają sprawdzenia. */
+function SettingsCheckBanner() {
+  const flag = useLive(() => getMeta('settingsUnconfirmed', false))
+  if (!flag) return null
+  return (
+    <div className="card warn small">⚠ Przywrócona kopia nie zawierała ustawień. Wyniki zależne od stawki podatku, JDG, kwalifikacji OKI, klasyfikacji i kursów zapasowych wymagają sprawdzenia (zakładki IKE/IKZE i Więcej).{' '}
+      <button onClick={() => db.meta.delete('settingsUnconfirmed')}>Sprawdziłem, ustawienia są poprawne</button></div>
   )
 }
