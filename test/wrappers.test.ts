@@ -1,0 +1,48 @@
+import { describe, it, expect } from 'vitest'
+import { TaxEngine } from '../src/core/tax'
+import { FX } from '../src/core/fx'
+import { asTaxable, contributions, limitFor, savings } from '../src/core/wrappers'
+import type { Account, Tx } from '../src/core/types'
+
+// Dane zmyślone. Wszystko w PLN, więc kurs = 1.
+const acc = (key: string, wrapper: Account['wrapper']): Account => ({ key, broker: key.split('|')[0], number: key.split('|')[1], label: key, wrapper })
+const accounts = new Map([acc('B|1', 'Zwykły'), acc('B|2', 'IKE'), acc('B|3', 'IKZE')].map(a => [a.key, a]))
+const base = { quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' as const }
+const tx: Tx[] = [
+  { ...base, account: 'B|2', date: '2026-01-10', type: 'DEPOSIT', amount: 20000 },
+  { ...base, account: 'B|2', date: '2026-02-01', type: 'DEPOSIT', amount: 10000 },
+  { ...base, account: 'B|3', date: '2026-03-01', type: 'DEPOSIT', amount: 10000 },
+  { ...base, account: 'B|2', date: '2026-03-02', type: 'BUY', symbol: 'AAA', quantity: 100, price: 100 },
+  { ...base, account: 'B|2', date: '2026-06-02', type: 'SELL', symbol: 'AAA', quantity: 50, price: 140 },
+  { ...base, account: 'B|2', date: '2026-07-01', type: 'DIVIDEND', symbol: 'AAA', amount: 300 },
+  { ...base, account: 'B|1', date: '2026-04-01', type: 'BUY', symbol: 'BBB', quantity: 10, price: 100 },
+  { ...base, account: 'B|1', date: '2026-05-01', type: 'SELL', symbol: 'BBB', quantity: 10, price: 150 },
+]
+const fx = new FX({}, {})
+const prices = new Map([['AAA', { symbol: 'AAA', price: 160, currency: 'PLN', asOf: '2026-12-15', source: 'test' }]])
+const real = new TaxEngine(tx, accounts, fx, prices, [])
+const hypo = new TaxEngine(tx, asTaxable(accounts), fx, prices, [])
+
+describe('opakowania', () => {
+  it('limity wg roku i JDG', () => {
+    expect(limitFor('IKE', 2027, false)).toBe(30099)
+    expect(limitFor('IKZE', 2027, true)).toBe(18059.4)
+    expect(limitFor('OKI', 2027, false)).toBeNull()
+  })
+  it('liczy wpłaty i przekroczenie limitu', () => {
+    const r = contributions(real, 2026, false)
+    const ike = r.find(x => x.wrapper === 'IKE')!
+    expect(ike.paid).toBe(30000)
+    expect(ike.over).toBe(30000 - 28260)
+    expect(r.find(x => x.wrapper === 'IKZE')!.left).toBe(1304)
+  })
+  it('wylicza oszczędność względem zwykłego rachunku', () => {
+    const h = real.holdings('2026-12-15')
+    const s = savings(real, hypo, 0.32, h)
+    // sprzedaż na IKE: dochód 2000 → 380 zł; dywidenda PL 300 → 57 zł
+    expect(s.years[0]).toMatchObject({ year: 2026, sales: 380, income: 57, ikzeRefund: 3200 })
+    // 50 szt. AAA na IKE: zysk 50*(160-100)=3000 → 570 zł
+    expect(s.unrealized).toBeCloseTo(570)
+    expect(s.net).toBeCloseTo(380 + 57 + 3200 + 570)
+  })
+})
