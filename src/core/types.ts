@@ -56,6 +56,8 @@ export interface ImportProblem {
   level: 'error' | 'warning' | 'mismatch'
   /** Operacja dodana warunkowo (dla level = 'warning'). */
   extId?: string
+  /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */
+  proposal?: Omit<Tx, 'id' | 'account'> & { label: string }
 }
 /** Rejestr problemów importu do ręcznej poprawki. */
 export interface ImportIssue extends ImportProblem {

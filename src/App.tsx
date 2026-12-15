@@ -344,9 +344,11 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
           <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
           <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${i.symbol}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
           <code className="raw">{i.raw}</code>
+          {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {qty(i.proposal.quantity)} × {i.proposal.symbol} po {n2(i.proposal.price)} {i.proposal.currency} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
           <div className="row">
             {i.status === 'open' ? <>
-              {i.account && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
+              {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
+              {i.account && !i.proposal && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
               <button onClick={() => db.issues.update(i.id!, { status: 'fixed' })}>Poprawione</button>
               <button onClick={() => db.issues.update(i.id!, { status: 'ignored' })}>Pomiń</button>
             </> : <button onClick={() => db.issues.update(i.id!, { status: 'open' })}>Otwórz ponownie</button>}
@@ -368,6 +370,7 @@ function Transactions({ m }: { m: Model }) {
     onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
   const fix = (i: ImportIssue) => {
     setFixing(i)
+    if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: `${p.note} · ${i.file}` }); return }
     setEdit({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
       date: i.date ?? new Date().toISOString(), symbol: i.symbol ?? '', amount: i.amount ?? 0, currency: i.currency ?? 'PLN',
       note: `korekta importu: ${i.file}, ${i.where}` })

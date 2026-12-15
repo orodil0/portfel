@@ -77,3 +77,12 @@ describe('mBank eMakler CSV', () => {
     expect(p.cash).toBe(898.5)
   })
 })
+
+import { spinOffProposal } from '../src/core/issues'
+describe('wydzielenie', () => {
+  it('proponuje nowe aktywo z ceną 0, oznaczone jako ręczne', () => {
+    const p = spinOffProposal('NOWA', 6, '2026-12-14T11:00:00.000Z', 'PLN')!
+    expect(p).toMatchObject({ type: 'BUY', symbol: 'NOWA', quantity: 6, price: 0, fee: 0, source: 'manual' })
+    expect(p.note).toContain('wydzielenie')
+  })
+})

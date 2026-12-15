@@ -6,6 +6,7 @@ import { detectXtb, type Sheet } from './core/parsers/xtb'
 import { parseXtbLedger, reconcileXtb } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
+import { spinOffProposal } from './core/issues'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './core/parsers/mbankCsv'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
 
@@ -89,8 +90,12 @@ export async function importFile(file: File): Promise<string> {
     })
     const r = reconcileXtb(l)
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
-    const mism: ImportProblem[] = r.diffs.map(d => ({ where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii ${d.ledger}, w raporcie ${d.reported}`,
-      reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' }))
+    const known = new Set(l.tx.map(t => t.symbol))
+    const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)
+      ? { where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii 0, w raporcie ${d.reported}`, level: 'mismatch' as const,
+          reason: 'papier jest w raporcie, ale historia nie ma żadnej operacji na nim – prawdopodobnie wydzielenie lub przydział', proposal: spinOffProposal(d.symbol, d.reported, l.asOf, l.currency) }
+      : { where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii ${d.ledger}, w raporcie ${d.reported}`,
+          reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' as const })
     if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
     const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], account)
@@ -149,8 +154,13 @@ async function importMbank(text: string, fileName: string): Promise<string> {
     const rep: Record<string, number> = {}
     for (const p of snap.positions) rep[p.symbol] = (rep[p.symbol] ?? 0) + p.quantity
     const diffs = [...new Set([...Object.keys(qty), ...Object.keys(rep)])].filter(s => Math.abs((qty[s] ?? 0) - (rep[s] ?? 0)) > 1e-6)
-    for (const s of diffs) mism.push({ where: `raport portfela PDF z ${snap.asOf.slice(0, 10)}`, symbol: s, raw: `${s}: z historii ${qty[s] ?? 0}, w raporcie ${rep[s] ?? 0}`,
-      reason: 'ilość z historii transakcji różni się od raportu – np. podział spółki, wydzielenie, przeniesienie papierów albo brak części historii', level: 'mismatch' })
+    const known = new Set(all.map(t => t.symbol))
+    for (const s of diffs) {
+      const base = { where: `raport portfela PDF z ${snap.asOf.slice(0, 10)}`, symbol: s, raw: `${s}: z historii ${qty[s] ?? 0}, w raporcie ${rep[s] ?? 0}`, level: 'mismatch' as const }
+      mism.push(!known.has(s) && (rep[s] ?? 0) > 0
+        ? { ...base, reason: 'papier jest w raporcie, ale historia nie ma żadnej operacji na nim – prawdopodobnie wydzielenie lub przydział', proposal: spinOffProposal(s, rep[s], snap.asOf, 'PLN') }
+        : { ...base, reason: 'ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii' })
+    }
   }
   const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], snap ? account : undefined)
   return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${issuesNote(n)}`
