@@ -46,3 +46,29 @@ describe('opakowania', () => {
     expect(s.net).toBeCloseTo(380 + 57 + 3200 + 570)
   })
 })
+
+import { allocate, okiKind, okiTax, simulate } from '../src/core/wrappers'
+describe('kalkulator opakowań', () => {
+  const base = { amount: 30099, yearly: 30099, years: 20, ret: 0.06, div: 0, pitRate: 0.19, okiQualified: true, exitTaxNow: 0 }
+  it('IKE vs zwykły: ok. 108,6 tys. zł różnicy przy 6% przez 20 lat', () => {
+    const r = Object.fromEntries(simulate(base).map(x => [x.wrapper, x.net]))
+    expect(r['IKE'] - r['Zwykły']).toBeCloseTo(108616, -1)
+  })
+  it('globalny ETF w OKI wypada gorzej niż na zwykłym rachunku', () => {
+    const r = Object.fromEntries(simulate({ ...base, amount: 10000, yearly: 0, okiQualified: false }).map(x => [x.wrapper, x.net]))
+    expect(r['OKI']).toBeLessThan(r['Zwykły'])
+  })
+  it('kwalifikacja do OKI i podatek od nadwyżki', () => {
+    expect(okiKind({ assetClass: 'Akcje', region: 'Polska', exposure: 'PLN' })).toBe('inwestycyjne')
+    expect(okiKind({ assetClass: 'ETF', region: 'USA', exposure: 'USD' })).toBe('niekwalifikowane')
+    expect(okiKind({ assetClass: 'Obligacje skarbowe PL', region: 'Polska', exposure: 'PLN' })).toBe('bezpieczne')
+    expect(okiTax({ inwestycyjne: 90000, bezpieczne: 30000, niekwalifikowane: 0 }).base).toBe(20000)
+    expect(okiTax({ inwestycyjne: 50000, bezpieczne: 0, niekwalifikowane: 10000 }).base).toBe(10000)
+  })
+  it('kolejność wpłat IKZE → IKE → OKI → zwykły', () => {
+    const a = allocate(100000, 2027, true, {}, 0.3, 0)
+    expect(a.map(x => x.wrapper)).toEqual(['IKZE', 'IKE', 'OKI', 'Zwykły'])
+    expect(a[0].amount).toBeCloseTo(18059.4)
+    expect(a[2].amount).toBeCloseTo((100000 - 18059.4 - 30099) * 0.3)
+  })
+})

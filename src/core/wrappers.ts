@@ -88,3 +88,97 @@ export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdi
 export function asTaxable<A extends { wrapper: Wrapper }>(accounts: Map<string, A>): Map<string, A> {
   return new Map([...accounts].map(([k, a]) => [k, { ...a, wrapper: 'Zwykły' as Wrapper }]))
 }
+
+/* ------------------------------------------------------------------ 5d. kwalifikacja do OKI */
+export type OkiKind = 'inwestycyjne' | 'bezpieczne' | 'niekwalifikowane'
+/**
+ * Propozycja na podstawie klasyfikacji: polskie papiery w PLN = kwalifikowane, obligacje oszczędnościowe = część bezpieczna.
+ * Ustawa wymaga spółki z kapitałem w PLN lub funduszu z ≥70% takich aktywów – użytkownik może to nadpisać.
+ */
+export function okiKind(cls: { assetClass: string; region: string; exposure: string }, override?: OkiKind): OkiKind {
+  if (override) return override
+  if (cls.assetClass === 'Obligacje skarbowe PL') return 'bezpieczne'
+  return cls.region === 'Polska' && cls.exposure === 'PLN' ? 'inwestycyjne' : 'niekwalifikowane'
+}
+
+/**
+ * Roczny podatek OKI od średniej wartości. Założenie ostrożne: aktywa niekwalifikowane płacą od całej wartości
+ * (przepisy opisywane niejednoznacznie), kwalifikowane – od nadwyżki ponad limity.
+ */
+export function okiTax(avg: { inwestycyjne: number; bezpieczne: number; niekwalifikowane: number }, rate = OKI.assetTax[OKI.from]) {
+  const safeOver = Math.max(0, avg.bezpieczne - OKI.safeAvg)
+  const safeIn = avg.bezpieczne - safeOver
+  const invOver = Math.max(0, avg.inwestycyjne + safeOver - (OKI.exemptAvg - safeIn))
+  const base = invOver + avg.niekwalifikowane
+  return { base, tax: base * rate }
+}
+
+/* ------------------------------------------------------------------ 5c. kalkulator „co jeśli” */
+export interface SimInput {
+  amount: number          // kwota do zainwestowania dziś (zł)
+  yearly: number          // dopłata na początku każdego kolejnego roku (zł)
+  years: number
+  ret: number             // oczekiwany wzrost ceny rocznie, np. 0.06
+  div: number             // stopa dywidendy rocznie, np. 0.02 (reinwestowana)
+  pitRate: number         // stawka do zwrotu z IKZE
+  okiQualified: boolean   // czy aktywo kwalifikuje się do zwolnienia w OKI
+  exitTaxNow: number      // podatek przy sprzedaży pozycji ze zwykłego rachunku, żeby ją przenieść (zł)
+}
+export interface SimRow { wrapper: Wrapper; net: number; tax: number; note: string }
+
+/** Zwykły rachunek: dywidendy −19% co roku, zysk ceny opodatkowany przy sprzedaży na końcu. Zwraca wartość netto i podatek. */
+function taxable(start: number, yearly: number, i: SimInput) {
+  let v = start, basis = start, tax = 0
+  for (let y = 0; y < i.years; y++) {
+    if (y > 0) { v += yearly; basis += yearly }
+    const d = v * i.div, t = RATE * d
+    v = v * (1 + i.ret) + d - t; basis += d - t; tax += t
+  }
+  const exit = RATE * Math.max(0, v - basis)
+  return { net: v - exit, tax: tax + exit }
+}
+
+/** Opakowanie bez podatku w trakcie; `drag` = podatek od wartości w danym roku (OKI). */
+function sheltered(start: number, yearly: number, i: SimInput, drag: (avg: number) => number = () => 0) {
+  let v = start, tax = 0
+  for (let y = 0; y < i.years; y++) {
+    if (y > 0) v += yearly
+    const nv = v * (1 + i.ret + i.div), t = drag((v + nv) / 2)
+    v = nv - t; tax += t
+  }
+  return { v, tax }
+}
+
+/** Wartość netto po `years` latach, po podatkach przy wypłacie. Model uproszczony: stały zwrot, bez kosztów i inflacji. */
+export function simulate(i: SimInput): SimRow[] {
+  const start = i.amount - i.exitTaxNow
+  const z = taxable(i.amount, i.yearly, i)
+  const ike = sheltered(start, i.yearly, i)
+  const ikze = sheltered(start, i.yearly, i)
+  const refund = taxable(i.pitRate * start, i.pitRate * i.yearly, i)
+  const rate = OKI.assetTax[OKI.from]
+  const oki = sheltered(start, i.yearly, i, avg => rate * (i.okiQualified ? Math.max(0, avg - OKI.exemptAvg) : avg))
+  const pctTxt = (x: number) => String(+(x * 100).toFixed(2)).replace('.', ',') + '%'
+  return [
+    { wrapper: 'Zwykły', net: z.net, tax: z.tax, note: 'Belka od dywidend co roku i od zysku przy sprzedaży' },
+    { wrapper: 'IKE', net: ike.v, tax: i.exitTaxNow, note: 'bez podatku przy wypłacie po 60. roku życia' },
+    { wrapper: 'IKZE', net: ikze.v * (1 - IKZE_EXIT) + refund.net, tax: i.exitTaxNow + IKZE_EXIT * ikze.v + refund.tax - i.pitRate * (start + i.yearly * Math.max(0, i.years - 1)),
+      note: `zwrot ${pctTxt(i.pitRate)} od wpłat inwestowany na zwykłym rachunku; 10% przy wypłacie po 65. roku życia` },
+    { wrapper: 'OKI', net: oki.v, tax: i.exitTaxNow + oki.tax,
+      note: i.okiQualified ? `bez Belki; ${pctTxt(rate)} od średniej wartości ponad ${OKI.exemptAvg / 1000} tys. zł` : `aktywo niekwalifikowane: ${pctTxt(rate)} wartości co roku (założenie ostrożne)` },
+  ]
+}
+
+/* ------------------------------------------------------------------ 5e. kolejność wpłat */
+export interface Allocation { wrapper: Wrapper; amount: number; why: string }
+/** Rozdziela roczną kwotę: IKZE → IKE → OKI (część polska, do wolnego limitu) → zwykły. */
+export function allocate(total: number, year: number, jdg: boolean, paid: Partial<Record<Wrapper, number>>, plShare: number, okiValue: number): Allocation[] {
+  const out: Allocation[] = []
+  let left = Math.max(0, total)
+  const take = (w: Wrapper, cap: number, why: string) => { const a = Math.max(0, Math.min(left, cap)); if (a > 0.5) { out.push({ wrapper: w, amount: a, why }); left -= a } }
+  take('IKZE', (limitFor('IKZE', year, jdg) ?? 0) - (paid.IKZE ?? 0), 'zwrot podatku od razu, 10% przy wypłacie')
+  take('IKE', (limitFor('IKE', year, jdg) ?? 0) - (paid.IKE ?? 0), 'brak podatku przy wypłacie po 60. roku życia')
+  if (year >= OKI.from) take('OKI', Math.min(left * plShare, OKI.exemptAvg - okiValue), 'polskie aktywa bez Belki, wypłata w każdej chwili')
+  take('Zwykły', left, 'reszta; straty można odliczać od zysków')
+  return out
+}
