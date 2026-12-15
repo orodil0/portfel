@@ -5,7 +5,7 @@ import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { performance } from './core/performance'
-import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT } from './core/wrappers'
+import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
 const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
@@ -358,6 +358,9 @@ function Wrappers({ m }: { m: Model }) {
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
         <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie. Wypłata nie przywraca limitu.</p>
       </div>
+      <Calculator m={m} pitRate={pitRate} />
+      <Allocator m={m} jdg={jdg} />
+      <OkiCard m={m} />
       <div className="card"><h3>Twoje ustawienia</h3>
         <div className="row"><span>Prowadzę działalność (wyższy limit IKZE)</span><input type="checkbox" checked={jdg} onChange={e => setMeta('jdg', e.target.checked)} /></div>
         <div className="row"><span>Moja stawka podatku (zwrot z IKZE)</span>
@@ -369,6 +372,84 @@ function Wrappers({ m }: { m: Model }) {
       </div>
       <div className="card small muted">Limity i stawki zweryfikowane {VERIFIED}. Źródła: {SOURCES.map(([t, u], i) => <span key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noreferrer">{t}</a></span>)}.</div>
     </>
+  )
+}
+
+const OKI_KINDS: [OkiKind, string][] = [['inwestycyjne', 'Kwalifikowane'], ['bezpieczne', 'Część bezpieczna'], ['niekwalifikowane', 'Niekwalifikowane']]
+function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind>>('okiOverrides', {})) ?? {} }
+
+function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
+  const ov = useOkiOverrides()
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null)
+  const [src, setSrc] = useState(-1)
+  const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0), [years, setYears] = useState(20)
+  const [ret, setRet] = useState(6), [div, setDiv] = useState(0), [qual, setQual] = useState(false)
+  const h = src >= 0 ? taxed[src] : null
+  useEffect(() => { if (h) { setAmount(Math.round(h.value!)); setQual(okiKind(h, ov[h.symbol]) !== 'niekwalifikowane') } }, [src])
+  const exitTaxNow = h ? 0.19 * Math.max(0, h.gain ?? 0) * (amount / (h.value || 1)) : 0
+  const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow })
+  const z = rows.find(r => r.wrapper === 'Zwykły')!.net
+  const num = (v: number, set: (x: number) => void, step = 1) => <input type="number" inputMode="decimal" step={step} value={v} onChange={e => set(e.target.value === '' ? 0 : +e.target.value)} />
+  const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, YEAR, true) ?? Infinity))
+  return (
+    <div className="card"><h3>Co jeśli zainwestuję w opakowaniu?</h3>
+      <label>Skąd pieniądze<select value={src} onChange={e => setSrc(+e.target.value)}>
+        <option value={-1}>Nowa kwota</option>
+        {taxed.map((x, i) => <option key={i} value={i}>Przeniesienie: {x.symbol} – {x.label} ({zl(x.value)})</option>)}</select></label>
+      <div className="three"><label>Kwota dziś (zł){num(amount, setAmount, 100)}</label><label>Dopłata co rok (zł){num(yearly, setYearly, 100)}</label><label>Lata{num(years, setYears)}</label></div>
+      <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
+        <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
+      {h && <p className="small">Przeniesienie wymaga sprzedaży: podatek teraz ok. {zl(exitTaxNow)}, bo papierów nie przeniesiesz w naturze.</p>}
+      <table className="t"><thead><tr><th>Opakowanie</th><th>Netto po {years} latach</th><th>vs zwykły</th></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}<div className="muted small">{r.note}</div></td><td><b>{zl(r.net)}</b></td>
+          <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table>
+      {over.length > 0 && <p className="small warn">Kwota przekracza roczny limit {over.join(' i ')} – w praktyce rozłożysz ją na kilka lat.</p>}
+      <p className="small muted">Model uproszczony: stały zwrot, bez prowizji i inflacji, wypłata na końcu okresu (IKE po 60., IKZE po 65. roku życia).
+        Zwrot z IKZE wg stawki z ustawień. Wynik zależy od Twoich założeń – to nie prognoza.</p>
+    </div>
+  )
+}
+
+function Allocator({ m, jdg }: { m: Model; jdg: boolean }) {
+  const [y, setY] = useState(new Date().getMonth() === 11 ? YEAR + 1 : YEAR)
+  const [total, setTotal] = useState(60000), [pl, setPl] = useState(30)
+  const paid = Object.fromEntries(contributions(m.engine, y, jdg).map(r => [r.wrapper, r.paid]))
+  const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
+  const a = allocate(total, y, jdg, paid, pl / 100, okiValue)
+  return (
+    <div className="card"><h3>Gdzie wpłacać w {y}?</h3>
+      <div className="three"><label>Rok<select value={y} onChange={e => setY(+e.target.value)}>{[YEAR, YEAR + 1].filter(x => LIMITS[x]).map(x => <option key={x}>{x}</option>)}</select></label>
+        <label>Kwota na rok (zł)<input type="number" step={1000} value={total} onChange={e => setTotal(+e.target.value)} /></label>
+        <label>Część polska %<input type="number" min={0} max={100} value={pl} onChange={e => setPl(+e.target.value)} /></label></div>
+      <div className="list">{a.map((x, i) => <div key={x.wrapper} className="row"><div><b>{i + 1}. {x.wrapper}</b><div className="muted small">{x.why}</div></div><b>{zl(x.amount)}</b></div>)}</div>
+      <p className="small muted">Kolejność według korzyści podatkowej, po odjęciu tego, co już wpłaciłeś w {y}. Do OKI trafia tylko część polska, do wolnego limitu {zl(OKI.exemptAvg)}.
+        IKE i IKZE blokują środki do emerytury – zostaw poza nimi poduszkę finansową.</p>
+    </div>
+  )
+}
+
+function OkiCard({ m }: { m: Model }) {
+  const ov = useOkiOverrides()
+  const rows = m.holdings.filter(h => h.value !== null).map(h => ({ h, kind: okiKind(h, ov[h.symbol]) }))
+  const sum = (k: OkiKind, onOki = false) => rows.filter(r => r.kind === k && (!onOki || r.h.wrapper === 'OKI')).reduce((s, r) => s + r.h.value!, 0)
+  const onOki = { inwestycyjne: sum('inwestycyjne', true), bezpieczne: sum('bezpieczne', true), niekwalifikowane: sum('niekwalifikowane', true) }
+  const t = okiTax(onOki)
+  const syms = [...new Map(rows.map(r => [r.h.symbol, r])).values()]
+  return (
+    <div className="card"><h3>OKI: co się kwalifikuje</h3>
+      <div className="kpis">
+        <div className="kpi"><span>Kwalifikowane (wszystkie rachunki)</span><b>{zl(sum('inwestycyjne'))}</b></div>
+        <div className="kpi"><span>Część bezpieczna</span><b>{zl(sum('bezpieczne'))}</b></div>
+        <div className="kpi"><span>Niekwalifikowane</span><b>{zl(sum('niekwalifikowane'))}</b></div>
+        <div className="kpi hl"><span>Podatek OKI rocznie (obecne OKI)</span><b>{zl(t.tax)}</b></div>
+      </div>
+      <details className="small"><summary>Ustaw kwalifikację instrumentów ({syms.length})</summary>
+        {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{h.symbol} <span className="muted">{h.region} · {h.exposure}</span></span>
+          <select value={kind} onChange={e => setMeta('okiOverrides', { ...ov, [h.symbol]: e.target.value })}>{OKI_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>)}
+      </details>
+      <p className="small muted">Propozycja: polskie papiery w PLN = kwalifikowane, obligacje skarbowe = część bezpieczna. Ustawa wymaga spółki z kapitałem w PLN
+        albo funduszu z co najmniej 70% takich aktywów – sprawdź i popraw. Podatek liczony od bieżącej wartości zamiast średniej rocznej; niekwalifikowane od całej wartości (założenie ostrożne).</p>
+    </div>
   )
 }
 

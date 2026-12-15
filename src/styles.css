@@ -23,7 +23,7 @@ button, .btn { font: inherit; padding: 9px 14px; border-radius: 9px; border: 1px
 button.primary { background: var(--accent); color:#fff; border-color: var(--accent) } button.danger { color: var(--neg) } button:disabled { opacity:.5 }
 input, select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 8px; border:1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0 }
 label { display:flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 6px 0; flex: 1 }
-.two, .three { display:grid; gap: 10px } .two { grid-template-columns: 1fr 1fr } .three { grid-template-columns: 1fr 1fr 1fr }
+.two, .three { display:grid; gap: 10px } .two { grid-template-columns: repeat(2, minmax(0,1fr)) } .three { grid-template-columns: repeat(3, minmax(0,1fr)) }
 .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align:center; color: var(--text); cursor:pointer } .drop input { display:none }
 details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .tabbar { position: fixed; left:0; right:0; bottom:0; display:flex; background: var(--card); border-top:1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10 }
