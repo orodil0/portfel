@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
 import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
-import { TX_PL, TX_TYPES, WRAPPERS, type Tx, type TxType } from './core/types'
+import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'transakcje' | 'wiecej'
@@ -85,7 +85,12 @@ function ImportBox() {
     if (!files) return
     const out: string[] = []
     for (const f of Array.from(files)) {
-      try { const { importFile } = await import('./importer'); out.push('✓ ' + (await importFile(f))) } catch (e: any) { out.push(`⚠ ${f.name}: ${e.message ?? e}`) }
+      const imp = await import('./importer')
+      try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+        const msg = String(e?.message ?? e)
+        await imp.recordFileFailure(f, msg).catch(() => {})
+        out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
+      }
       setLog([...out])
     }
   }
@@ -279,13 +284,14 @@ function Optimize({ m }: { m: Model }) {
 /* ------------------------------------------------------------------ transakcje */
 const blank = (account: string): Tx => ({ account, date: new Date().toISOString().slice(0, 16), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
-function TxForm({ m, init, onDone }: { m: Model; init: Tx; onDone: () => void }) {
+function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
   const [t, setT] = useState<Tx>({ ...init, date: init.date.slice(0, 16) })
   const set = (k: keyof Tx, v: any) => setT({ ...t, [k]: v })
   const cashType = !['BUY', 'SELL'].includes(t.type)
   const save = async () => {
     const row = { ...t, date: new Date(t.date).toISOString(), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
-    if (t.id) await db.tx.update(t.id, row); else await db.tx.add({ ...row, source: 'manual' })
+    const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
+    onSaved?.(id)
     onDone()
   }
   return (
@@ -314,16 +320,61 @@ function TxForm({ m, init, onDone }: { m: Model; init: Tx; onDone: () => void })
   )
 }
 
+const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowano', warning: 'zaimportowano – sprawdź', mismatch: 'niezgodność z raportem' }
+const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
+const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
+
+/** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
+function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
+  const all = useLive(() => db.issues.toArray()) ?? []
+  const [show, setShow] = useState<'open' | 'all'>('open')
+  if (!all.length) return null
+  const open = all.filter(i => i.status === 'open')
+  const list = (show === 'open' ? open : all).sort((a, b) => (a.file + a.where).localeCompare(b.file + b.where, 'pl', { numeric: true }))
+  const exportCsv = () => download('rejestr_importu.csv', '\ufeff' + [['plik', 'broker', 'rachunek', 'miejsce w pliku', 'data', 'papier', 'kwota', 'waluta', 'rodzaj', 'powód', 'treść wiersza', 'status', 'import'].join(';'),
+    ...all.map(i => [i.file, i.broker, i.account ? m.engine.label(i.account) : '', i.where, i.date?.slice(0, 10), i.symbol, i.amount, i.currency, LEVEL_PL[i.level], i.reason, i.raw, STATUS_PL[i.status], i.at.slice(0, 16)].map(csvCell).join(';'))].join('\n'), 'text/csv')
+  return (
+    <div className={`card${open.length ? ' warn' : ''}`}>
+      <div className="row"><h3>Do poprawy ({open.length})</h3>
+        <select value={show} onChange={e => setShow(e.target.value as any)}><option value="open">otwarte</option><option value="all">wszystkie ({all.length})</option></select>
+        <button onClick={exportCsv}>Eksport CSV</button></div>
+      {!list.length && <p className="small muted">Brak otwartych problemów.</p>}
+      {list.slice(0, 100).map(i => (
+        <div key={i.id} className="issue small">
+          <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
+          <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${i.symbol}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
+          <code className="raw">{i.raw}</code>
+          <div className="row">
+            {i.status === 'open' ? <>
+              {i.account && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
+              <button onClick={() => db.issues.update(i.id!, { status: 'fixed' })}>Poprawione</button>
+              <button onClick={() => db.issues.update(i.id!, { status: 'ignored' })}>Pomiń</button>
+            </> : <button onClick={() => db.issues.update(i.id!, { status: 'open' })}>Otwórz ponownie</button>}
+          </div>
+        </div>))}
+    </div>
+  )
+}
+
 function Transactions({ m }: { m: Model }) {
   const [edit, setEdit] = useState<Tx | null>(null)
+  const [fixing, setFixing] = useState<ImportIssue | null>(null)
   const [f, setF] = useState('')
   const [acc, setAcc] = useState('')
   const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
-  if (edit) return <TxForm m={m} init={edit} onDone={() => setEdit(null)} />
   const first = [...m.accounts.keys()][0]
+  if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
+    onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
+  const fix = (i: ImportIssue) => {
+    setFixing(i)
+    setEdit({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
+      date: i.date ?? new Date().toISOString(), symbol: i.symbol ?? '', amount: i.amount ?? 0, currency: i.currency ?? 'PLN',
+      note: `korekta importu: ${i.file}, ${i.where}` })
+  }
   return (
     <>
+      <Issues m={m} onFix={fix} />
       <div className="card row">
         <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
         <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>

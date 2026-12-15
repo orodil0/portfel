@@ -43,3 +43,28 @@ export interface XtbImport { number: string; currency: string; asOf: string; clo
 
 export interface Price { symbol: string; price: number; currency: string; asOf: string; source: string }
 export interface Loss { year: number; amount: number; usedBefore: number }
+
+/** Problem wykryty przez parser: wiersz pominięty albo zaimportowany warunkowo. */
+export interface ImportProblem {
+  /** Gdzie szukać w pliku, np. „Cash Operations, wiersz 214, ID 123456”. */
+  where: string
+  date?: string; symbol?: string; amount?: number; currency?: string
+  /** Oryginalna treść wiersza. */
+  raw: string
+  reason: string
+  /** 'error' = nie zaimportowano, 'warning' = zaimportowano, ale do sprawdzenia, 'mismatch' = niezgodność z raportem brokera. */
+  level: 'error' | 'warning' | 'mismatch'
+  /** Operacja dodana warunkowo (dla level = 'warning'). */
+  extId?: string
+}
+/** Rejestr problemów importu do ręcznej poprawki. */
+export interface ImportIssue extends ImportProblem {
+  id?: number
+  key: string
+  file: string
+  broker: string
+  account?: string
+  at: string
+  status: 'open' | 'fixed' | 'ignored'
+  fixTxId?: number
+}

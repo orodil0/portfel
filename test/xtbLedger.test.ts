@@ -61,3 +61,18 @@ describe('XTB: księga z operacji gotówkowych', () => {
     expect(r.diffs).toEqual([{ symbol: 'AAA.PL', ledger: 3, reported: 13 }])
   })
 })
+
+describe('XTB: problemy importu wskazują miejsce w pliku', () => {
+  const bad = [...cash.slice(0, 5),
+    ['Stock purchase', 'Firma A', 'AAA.PL', 'STOCK', d('2026-01-05T10:00:00'), -2510, '77', 'OPEN BUY coś dziwnego', 'My Trades', '900'],
+    ['Nowy typ', '', '', '', d('2026-01-06T10:00:00'), -3, '78', 'opłata X', 'My Trades', '']]
+  const l = parseXtbLedger([{ sheet: 'Cash Operations', data: bad }, { sheet: 'Open Positions', data: open }], 'PLN_11111111_x.xlsx')
+  it('nierozpoznana transakcja = błąd z numerem wiersza i ID', () => {
+    expect(l.unknown[0]).toMatchObject({ level: 'error', where: 'Cash Operations, wiersz 6, ID 77', symbol: 'AAA.PL', amount: -2510 })
+    expect(l.tx.find(t => t.extId?.endsWith(':77'))).toBeUndefined()
+  })
+  it('nieznany typ = zaimportowany warunkowo, do sprawdzenia', () => {
+    expect(l.unknown[1]).toMatchObject({ level: 'warning', where: 'Cash Operations, wiersz 7, ID 78', extId: 'xtb:11111111:78' })
+    expect(l.tx.find(t => t.extId === 'xtb:11111111:78')?.type).toBe('FEE')
+  })
+})

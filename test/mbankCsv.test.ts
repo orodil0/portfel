@@ -37,7 +37,8 @@ describe('mBank eMakler CSV', () => {
     const buys = f.tx.filter(t => t.symbol === 'ALFA' && t.type === 'BUY')
     expect(buys).toHaveLength(2)
     expect(new Set(buys.map(t => t.extId)).size).toBe(2)
-    const etf = f.tx.find(t => t.symbol === 'ETFX GR ETF')!
+    const etf = f.tx.find(t => t.symbol === 'ETFX')!
+    expect(etf.name).toBe('ETFX GR ETF')
     expect(etf.price).toBe(86)
     expect(etf.fee).toBe(14)
     expect(etf.note).toContain('20,00 EUR')
@@ -55,9 +56,13 @@ describe('mBank eMakler CSV', () => {
     expect(f.skipped).toBe(3)
     expect(f.tx.map(t => t.type).sort()).toEqual(['DEPOSIT', 'DIVIDEND', 'DIVIDEND'])
     expect(f.unknown).toHaveLength(1)
+    // problem wskazuje linię w pliku, datę i kwotę, żeby dało się go odszukać i poprawić ręcznie
+    const lines = FIN.split('\n')
+    expect(f.unknown[0]).toMatchObject({ level: 'error', date: '2024-01-04', amount: 1, raw: '04.01.2024 08:00:00;Coś nowego;1,00' })
+    expect(lines[Number(f.unknown[0].where.replace('linia ', '')) - 1]).toBe(f.unknown[0].raw)
     expect(f.cashDelta).toBe(2279.5)
     fillDividendNames(f.tx)
-    expect(f.tx.filter(t => t.type === 'DIVIDEND').every(t => t.symbol === 'ETFX GR ETF')).toBe(true)
+    expect(f.tx.filter(t => t.type === 'DIVIDEND').every(t => t.symbol === 'ETFX')).toBe(true)
   })
 
   it('ponowny parse daje te same klucze', () => {
@@ -67,7 +72,7 @@ describe('mBank eMakler CSV', () => {
   it('księga: ilości i gotówka zgodne z przepływami', () => {
     const tx = [...parseMbankCsv(TRANS).tx, ...parseMbankCsv(FIN).tx]
     const p = mbankPosition(tx)
-    expect(p.qty).toEqual({ ALFA: 6, 'ETFX GR ETF': 10 })
+    expect(p.qty).toEqual({ ALFA: 6, ETFX: 10 })
     // 2000 + 21.5 + 20 − (253·2) − 874 + (240 − 3)
     expect(p.cash).toBe(898.5)
   })

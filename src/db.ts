@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { Account, Loss, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
+import type { Account, ImportIssue, Loss, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
 
 /** Wszystkie dane leżą wyłącznie w IndexedDB tej przeglądarki. */
 export interface RawXtb { key: string; account: string; kind: 'closed' | 'cash' | 'lot'; asOf: string; data: XtbClosed | XtbCash | XtbLot }
@@ -13,6 +13,7 @@ class PortfelDB extends Dexie {
   prices!: Table<Price, string>
   losses!: Table<Loss, number>
   meta!: Table<Meta, string>
+  issues!: Table<ImportIssue, number>
   constructor() {
     super('portfel')
     this.version(1).stores({
@@ -24,6 +25,7 @@ class PortfelDB extends Dexie {
       losses: 'year',
       meta: 'key',
     })
+    this.version(2).stores({ issues: '++id, &key, status, account' })
   }
 }
 export const db = new PortfelDB()
@@ -37,12 +39,13 @@ export const setMeta = (key: string, value: unknown) => db.meta.put({ key, value
 export async function exportAll() {
   return { app: 'portfel', version: 1, exportedAt: new Date().toISOString(),
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
-    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray() }
+    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray() }
 }
 export async function importAll(d: any) {
   if (d?.app !== 'portfel') throw new Error('To nie jest kopia zapasowa tej aplikacji.')
-  await db.transaction('rw', [db.tx, db.accounts, db.raw, db.snapshots, db.prices, db.losses], async () => {
-    await Promise.all([db.tx.clear(), db.accounts.clear(), db.raw.clear(), db.snapshots.clear(), db.prices.clear(), db.losses.clear()])
+  await db.transaction('rw', [db.tx, db.accounts, db.raw, db.snapshots, db.prices, db.losses, db.issues], async () => {
+    await Promise.all([db.tx.clear(), db.accounts.clear(), db.raw.clear(), db.snapshots.clear(), db.prices.clear(), db.losses.clear(), db.issues.clear()])
+    if (d.issues) await db.issues.bulkPut(d.issues)
     await db.tx.bulkAdd(d.tx); await db.accounts.bulkPut(d.accounts); await db.raw.bulkPut(d.raw)
     await db.snapshots.bulkPut(d.snapshots); await db.prices.bulkPut(d.prices); await db.losses.bulkPut(d.losses)
   })
