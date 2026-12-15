@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
 import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
@@ -52,6 +52,7 @@ export default function App() {
       <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
       <main>
+        <ImportLog />
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} />}
@@ -91,35 +92,69 @@ function Welcome() {
   )
 }
 
+/** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
+ *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
+const importLog = (() => {
+  let lines: string[] = [], busy = false
+  const subs = new Set<() => void>()
+  let snap = { lines, busy }
+  const emit = () => { snap = { lines, busy }; subs.forEach(f => f()) }
+  return {
+    subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f) } },
+    get: () => snap,
+    set: (l: string[], b = busy) => { lines = l; busy = b; emit() },
+  }
+})()
+const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
+
+async function importFiles(files: File[]) {
+  const out: string[] = []
+  importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
+  let imp: typeof import('./importer')
+  try { imp = await import('./importer') } catch (e: any) {
+    // Po wdrożeniu nowej wersji stara karta nie znajdzie modułu importu – przeładuj i poproś o ponowienie.
+    importLog.set(['⟳ Wczytuję nową wersję aplikacji… Po przeładowaniu wybierz pliki jeszcze raz.'], false)
+    if (!reloadForNewVersion()) importLog.set([`⚠ Nie udało się wczytać modułu importu (${String(e?.message ?? e)}). Odśwież stronę albo zamknij i otwórz aplikację.`], false)
+    return
+  }
+  for (const [i, f] of files.entries()) {
+    importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
+    try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+      const msg = String(e?.message ?? e)
+      await imp.recordFileFailure(f, msg).catch(() => {})
+      out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
+    }
+  }
+  const bad = out.filter(l => l.startsWith('⚠') || l.includes('do sprawdzenia')).length
+  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠')).length} z ${files.length} plików zaimportowanych${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
+}
+
+/** Wynik ostatniego importu – widoczny na każdej zakładce, dopóki użytkownik go nie zamknie. */
+function ImportLog() {
+  const { lines, busy } = useImportLog()
+  if (!lines.length) return null
+  return (
+    <div className={`card small${lines.some(l => l.startsWith('⚠')) ? ' warn' : ''}`}>
+      <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
+      {lines.map((l, i) => <div key={i}>{l}</div>)}
+    </div>
+  )
+}
+
 function ImportBox() {
-  const [log, setLog] = useState<string[]>([])
-  const onFiles = async (files: FileList | null) => {
-    if (!files) return
-    const out: string[] = []
-    let imp: typeof import('./importer')
-    try { imp = await import('./importer') } catch (e: any) {
-      // Po wdrożeniu nowej wersji stara karta nie znajdzie modułu importu – przeładuj i poproś o ponowienie.
-      setLog(['⟳ Wczytuję nową wersję aplikacji… Po przeładowaniu wybierz pliki jeszcze raz.'])
-      if (!reloadForNewVersion()) setLog([`⚠ Nie udało się wczytać modułu importu (${String(e?.message ?? e)}). Odśwież stronę albo zamknij i otwórz aplikację.`])
-      return
-    }
-    for (const f of Array.from(files)) {
-      try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
-        const msg = String(e?.message ?? e)
-        await imp.recordFileFailure(f, msg).catch(() => {})
-        out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
-      }
-      setLog([...out])
-    }
+  const { busy } = useImportLog()
+  const onFiles = (input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? [])
+    input.value = ''  // ten sam plik można wybrać ponownie
+    if (files.length) importFiles(files)
   }
   return (
     <div className="card">
       <h3>Import plików</h3>
       <label className="drop">
-        <input type="file" multiple accept=".xlsx,.pdf,.csv" onChange={e => onFiles(e.target.files)} />
+        <input type="file" multiple accept=".xlsx,.pdf,.csv" disabled={busy} onChange={e => onFiles(e.target)} />
         Wybierz pliki: XTB (.xlsx), raport portfela PKO/mBank (.pdf), transakcje (.csv)
       </label>
-      {log.map((l, i) => <div key={i} className="small">{l}</div>)}
       <details className="small">
         <summary>Skąd wziąć pliki?</summary>
         <p><b>XTB:</b> xStation → Moje konto → Historia → Eksport do Excel (każdy rachunek osobno, najdłuższy okres).</p>
