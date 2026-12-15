@@ -4,6 +4,7 @@ import { buildModel, createOpening, reconcile, useLive, type Model } from './mod
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
+import { performance } from './core/performance'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
@@ -155,6 +156,7 @@ function Portfolio({ m }: { m: Model }) {
         <div className="kpi"><span>Podatek {YEAR} (prognoza)</span><b>{zl(p.taxTotal)}</b></div>
       </div>
       {missing.length > 0 && <OpeningBanner m={m} />}
+      <Result m={m} />
       <div className="grid">
         <Bars title="Klasa aktywów" rows={groupSum(hv, h => h.assetClass, h => h.value!)} />
         <Bars title="Opakowanie" rows={groupSum(hv, h => h.wrapper, h => h.value!)} />
@@ -175,6 +177,42 @@ function Portfolio({ m }: { m: Model }) {
       </div>
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
+  )
+}
+
+function Result({ m }: { m: Model }) {
+  const [f, setF] = useState('*')
+  const keep = (a: string) => f === '*' || (f.startsWith('w:') ? m.engine.wrapper(a) === f.slice(2) : a === f)
+  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep)
+  const wrappers = [...new Set([...m.accounts.values()].map(a => a.wrapper))]
+  const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
+  return (
+    <div className="card"><div className="row"><h3>Wynik portfela</h3>
+      <select value={f} onChange={e => setF(e.target.value)}><option value="*">Wszystkie rachunki</option>
+        {wrappers.length > 1 && wrappers.map(w => <option key={w} value={'w:' + w}>Tylko {w}</option>)}
+        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></div>
+      <div className="kpis">
+        <div className="kpi"><span>Wpłacono netto</span><b>{zl(p.netInvested)}</b></div>
+        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(p.endValue)}</b></div>
+        <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wpłat</span></div>
+        <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
+      </div>
+      <details className="small"><summary>Skąd ten wynik</summary>
+        {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
+        {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
+        {p.openingInKind !== 0 && row('Bilans otwarcia (papiery wniesione)', p.openingInKind, undefined, true)}
+        <hr />
+        {row('Zysk zrealizowany na sprzedaży', p.parts.realized, 'po prowizjach')}
+        {row('Zysk niezrealizowany', p.parts.unrealized, 'bieżące ceny')}
+        {row('Dywidendy', p.parts.dividends)}{row('Odsetki', p.parts.interest)}
+        {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
+        {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
+        <hr />
+        {p.cash.map(c => <div key={c.currency} className="row muted"><span>Gotówka {c.currency}</span><span>{n2(c.amount)} ≈ {zl(c.pln)}</span></div>)}
+      </details>
+      {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Ustaw ceny w zakładce Więcej.</p>}
+      <p className="small muted">Wpłaty i wypłaty nie są zyskiem. XIRR uwzględnia terminy wpłat. Porównanie z benchmarkiem (TWR) pojawi się po podłączeniu historii notowań.</p>
+    </div>
   )
 }
 
