@@ -66,11 +66,12 @@ for (const ins of cfg.extra) {
   extra[ins.id] = { id: ins.id, label: ins.label, kind: 'inne', currency: ins.currency, sources: used, points: mergeSeries(...got) }
 }
 
-// 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę; obcinamy do DAYS.
+// 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
 const index = []
 for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const prev = existing[slug(s.id)]
-  const points = mergeSeries(s.points, prev?.points).filter(p => p.date >= start)
+  // Historia rośnie: starych punktów nie obcinamy (potrzebne do wyceny portfela i benchmarku za dłuższe okresy).
+  const points = mergeSeries(s.points, prev?.points)
   if (!points.length) continue
   const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, points: points.map(p => [p.date, p.value]) }
   await writeFile(`${OUT}/${slug(s.id)}.json`, JSON.stringify({ ...doc, points: undefined, p: doc.points }))

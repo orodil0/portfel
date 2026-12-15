@@ -26,3 +26,12 @@ describe('dzienny plik notowań', () => {
   })
   it('dni robocze', () => { expect(weekdays('2026-12-11', '2026-12-15')).toEqual(['2026-12-11', '2026-12-14', '2026-12-15']) })
 })
+
+describe('Yahoo: sesja w toku', () => {
+  it('pomija niezamknięty kurs z bieżącej sesji', () => {
+    const j = { chart: { result: [{ meta: { currency: 'USD', currentTradingPeriod: { regular: { start: 1797345000, end: 1797368400 } } },
+      timestamp: [1797258600, 1797345000], indicators: { quote: [{ close: [10, 11] }] } }] } }
+    expect(parseYahoo(j, 1797354000 * 1000).points).toEqual([{ date: '2026-12-14', value: 10 }])
+    expect(parseYahoo(j, 1797372000 * 1000).points.length).toBe(2)
+  })
+})

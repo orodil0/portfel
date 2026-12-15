@@ -1,0 +1,58 @@
+import { useState } from 'react'
+import type { Point } from '../core/sources/types'
+
+export interface Line { name: string; color: string; points: Point[] }
+const pct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')}%`
+
+/** Skumulowany wynik w % od początku okresu: jedna oś, linia zero, podpisy na końcach, kursor z podpowiedzią. */
+export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: number }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const W = 420, H = height, L = 38, R = 54, T = 10, B = 22
+  const all = lines.flatMap(l => l.points)
+  if (all.length < 2) return <p className="small muted">Za mało danych do wykresu.</p>
+  const dates = [...new Set(all.map(p => p.date))].sort()
+  const t0 = Date.parse(dates[0]), t1 = Date.parse(dates[dates.length - 1]) || t0 + 1
+  const vs = all.map(p => p.value)
+  let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs)
+  const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad
+  const x = (d: string) => L + ((Date.parse(d) - t0) / (t1 - t0 || 1)) * (W - L - R)
+  const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B)
+  const step = niceStep((hi - lo) / 4)
+  const ticks: number[] = []
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(+v.toFixed(6))
+  const months = dates.filter((d, i) => i === 0 || d.slice(0, 7) !== dates[i - 1].slice(0, 7))
+  const every = Math.max(1, Math.ceil(months.length / 6))
+  const hd = hover !== null ? dates[hover] : null
+  const valAt = (l: Line, d: string) => { let v: number | null = null; for (const p of l.points) { if (p.date <= d) v = p.value; else break } return v }
+  // podpisy na końcach linii, rozsunięte, żeby się nie nakładały
+  const ends = lines.map(l => ({ l, v: l.points.at(-1)?.value ?? 0 })).sort((a, b) => b.v - a.v)
+  let lastY = -Infinity
+  const labelY = ends.map(e => { const yy = Math.max(y(e.v), lastY + 14); lastY = yy; return { ...e, yy } })
+  const onMove = (e: React.PointerEvent<SVGRectElement>) => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const px = ((e.clientX - r.left) / r.width) * (W - L - R) + L
+    let best = 0, bd = Infinity
+    dates.forEach((d, i) => { const dd = Math.abs(x(d) - px); if (dd < bd) { bd = dd; best = i } })
+    setHover(best)
+  }
+  return (
+    <div className="chart">
+      <div className="legend small">{lines.map(l => <span key={l.name}><i style={{ background: l.color }} />{l.name}</span>)}</div>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${pct(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
+        {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? 'zero' : 'grid'} />
+          <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{pct(v).replace(',0', '')}</text></g>)}
+        {months.filter((_, i) => i % every === 0).map(d => <text key={d} x={x(d)} y={H - 6} className="ax">{d.slice(5, 7)}.{d.slice(2, 4)}</text>)}
+        {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={2} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
+        {labelY.map(({ l, v, yy }) => <text key={l.name} x={W - R + 6} y={yy + 4} className="end">{pct(v)}</text>)}
+        {hd && <g><line x1={x(hd)} x2={x(hd)} y1={T} y2={H - B} className="cross" />
+          {lines.map(l => { const v = valAt(l, hd); return v === null ? null : <circle key={l.name} cx={x(hd)} cy={y(v)} r={4} fill={l.color} stroke="var(--card)" strokeWidth={2} /> })}</g>}
+        <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)} />
+      </svg>
+      {hd && <div className="tip small"><b>{hd}</b>{lines.map(l => { const v = valAt(l, hd); return <div key={l.name}><i style={{ background: l.color }} />{l.name}: {v === null ? '—' : pct(v)}</div> })}</div>}
+    </div>
+  )
+}
+function niceStep(raw: number) {
+  const p = Math.pow(10, Math.floor(Math.log10(raw || 1))), n = raw / p
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p
+}

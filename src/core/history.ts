@@ -1,0 +1,89 @@
+/**
+ * Wycena portfela w czasie i stopa zwrotu ważona czasem (TWR) – do porównań z benchmarkiem (etap 3).
+ * Pozycje bez notowań wyceniane są po koszcie zakupu (płasko) – liczba takich pozycji trafia do wyniku.
+ */
+import type { Tx } from './types'
+import type { FX } from './fx'
+import type { Point } from './sources/types'
+
+export type PriceAt = (symbol: string, date: string) => { value: number; currency: string } | null
+export interface ValuePoint { date: string; value: number; flow: number }
+
+const day = (s: string) => s.slice(0, 10)
+const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
+
+/** Daty co `step` dni od `from` do `to` włącznie (ostatnia zawsze = `to`). */
+export function sampleDates(from: string, to: string, step = 7): string[] {
+  const out: string[] = []
+  for (let d = day(from); d < day(to); d = addDays(d, step)) out.push(d)
+  out.push(day(to))
+  return out
+}
+
+/** Ostatnia wartość nie późniejsza niż `date`, najwyżej `maxAge` dni wstecz. Punkty posortowane rosnąco. */
+export function pointAt(points: Point[], date: string, maxAge = 10): number | null {
+  let lo = 0, hi = points.length - 1, best = -1
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (points[mid].date <= date) { best = mid; lo = mid + 1 } else hi = mid - 1 }
+  if (best < 0) return null
+  return (Date.parse(date) - Date.parse(points[best].date)) / 864e5 <= maxAge ? points[best].value : null
+}
+
+/**
+ * Wartość wybranych rachunków (papiery + gotówka, w PLN) w podanych dniach oraz przepływy zewnętrzne od poprzedniej daty.
+ * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione), a gdy `whole` = false także przelew własny.
+ */
+export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: PriceAt, fx: FX, dates: string[], whole: boolean) {
+  const rates = new Map<string, number>()
+  const rate = (c: string, d: string) => { const k = c + d; let r = rates.get(k); if (r === undefined) { r = fx.rate(c, d, false); rates.set(k, r) } return r }
+  const sorted = tx.filter(t => keep(t.account)).sort((a, b) => a.date.localeCompare(b.date))
+  const qty = new Map<string, number>(), cost = new Map<string, number>(), cash = new Map<string, number>()
+  const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
+  const atCost = new Set<string>()
+  const out: ValuePoint[] = []
+  let i = 0
+  for (const d of dates) {
+    let flow = 0
+    for (; i < sorted.length && day(sorted[i].date) <= d; i++) {
+      const t = sorted[i], s = t.symbol ?? '?', r = rate(t.currency, day(t.date))
+      if (t.type === 'BUY') {
+        const v = (t.quantity * t.price + t.fee) * r
+        add(qty, s, t.quantity); add(cost, s, v)
+        if (t.source === 'opening') flow += v; else add(cash, t.currency, -(t.quantity * t.price + t.fee))
+      } else if (t.type === 'SELL') {
+        const q = qty.get(s) ?? 0
+        if (q > 1e-9) add(cost, s, -(cost.get(s) ?? 0) * Math.min(1, t.quantity / q))
+        add(qty, s, -t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
+      } else {
+        add(cash, t.currency, t.amount)
+        if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || (t.type === 'TRANSFER' && !whole)) flow += t.amount * r
+      }
+    }
+    let value = 0
+    for (const [s, q] of qty) {
+      if (Math.abs(q) < 1e-9) continue
+      const p = priceAt(s, d)
+      if (p) value += q * p.value * rate(p.currency, d)
+      else { value += cost.get(s) ?? 0; atCost.add(s) }
+    }
+    for (const [c, v] of cash) if (Math.abs(v) > 0.005) value += v * rate(c, d)
+    out.push({ date: d, value, flow })
+  }
+  return { points: out, atCost: [...atCost] }
+}
+
+/** TWR: przepływ traktowany jak wniesiony na początku okresu. Zwraca skumulowany wynik w % dla każdej daty. */
+export function twr(points: ValuePoint[]): Point[] {
+  const out: Point[] = []
+  let acc = 1
+  points.forEach((p, i) => {
+    if (i > 0) { const base = points[i - 1].value + p.flow; if (base > 1e-6 && p.value >= 0) acc *= p.value / base }
+    out.push({ date: p.date, value: (acc - 1) * 100 })
+  })
+  return out
+}
+
+/** Zysk w zł w okresie: wartość końcowa − początkowa − przepływy w trakcie. */
+export function periodGain(points: ValuePoint[]): number {
+  if (points.length < 2) return 0
+  return points[points.length - 1].value - points[0].value - points.slice(1).reduce((s, p) => s + p.flow, 0)
+}

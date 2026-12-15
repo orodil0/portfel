@@ -23,11 +23,15 @@ export function parseFredCsv(csv) {
 }
 
 /** Yahoo v8 chart: cena skorygowana o dywidendy, jeśli jest. */
-export function parseYahoo(j) {
+export function parseYahoo(j, now = Date.now()) {
   const r = j?.chart?.result?.[0]
   if (!r) throw new Error(j?.chart?.error?.description ?? 'Yahoo: brak danych')
   const c = r.indicators?.adjclose?.[0]?.adjclose ?? r.indicators?.quote?.[0]?.close ?? []
-  return { currency: r.meta?.currency ?? null, points: (r.timestamp ?? []).map((t, i) => ({ date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] })).filter(p => p.value != null) }
+  // Sesja w toku: Yahoo dokłada bieżący, jeszcze niezamknięty kurs – pomijamy go.
+  const reg = r.meta?.currentTradingPeriod?.regular
+  const open = reg && now / 1000 < reg.end ? reg.start : Infinity
+  return { currency: r.meta?.currency ?? null, points: (r.timestamp ?? []).map((t, i) => ({ t, date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] }))
+    .filter(p => p.value != null && p.t < open).map(({ date, value }) => ({ date, value })) }
 }
 
 /** Scalanie: źródła w kolejności priorytetu; dla każdej daty wygrywa pierwsze, które ma wartość. */
