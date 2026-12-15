@@ -7,6 +7,7 @@ import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
+import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
   const [v, setV] = useState<T>()
@@ -54,31 +55,50 @@ export async function buildModel(): Promise<Model> {
   return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }
 
+/** Uzgodnienie z raportem NA CHWILĘ RAPORTU (#3): ilość w raporcie vs historia z bilansem do daty raportu. */
 export function reconcile(m: Model) {
-  const held = new Map(m.holdings.filter(h => !h.fromReport).map(h => [`${h.account}§${h.symbol}`, h.quantity]))
   const reportOnly = new Set(m.reports.map(s => s.account))
-  const rows: { account: string; label: string; symbol: string; report: number; ledger: number; diff: number; value: number; cost: number | null; currency: string; asOf: string }[] = []
+  const rows: { account: string; label: string; symbol: string; report: number; ledger: number; diff: number; asOf: string }[] = []
   for (const s of m.snapshots) {
-    if (reportOnly.has(s.account)) continue // pokazujemy z raportu; bilans otwarcia dopiero gdy użytkownik go zechce
-    const agg = new Map<string, { q: number; v: number; costs: (number | null)[]; c: string }>()
-    for (const p of s.positions) {
-      const a = agg.get(p.symbol) ?? { q: 0, v: 0, costs: [], c: p.valueCurrency }
-      a.q += p.quantity; a.v += p.value; a.costs.push(p.cost); agg.set(p.symbol, a)
-    }
-    for (const [symbol, a] of agg) {
-      const ledger = held.get(`${s.account}§${symbol}`) ?? 0
-      rows.push({ account: s.account, label: m.engine.label(s.account), symbol, report: a.q, ledger, diff: a.q - ledger, value: a.v,
-        cost: a.costs.some(c => c === null) ? null : a.costs.reduce((x, y) => x! + y!, 0), currency: a.c, asOf: s.asOf })
+    if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
+    const qty = new Map<string, number>()
+    for (const t of m.tx) if (t.account === s.account && t.date <= s.asOf && (t.type === 'BUY' || t.type === 'SELL'))
+      qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
+    const rep = new Map<string, number>()
+    for (const p of s.positions) rep.set(p.symbol, (rep.get(p.symbol) ?? 0) + p.quantity)
+    for (const [symbol, q] of rep) {
+      const ledger = qty.get(symbol) ?? 0
+      rows.push({ account: s.account, label: m.engine.label(s.account), symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf })
     }
   }
   return rows
 }
 
-export async function createOpening(rows: ReturnType<typeof reconcile>) {
-  const add: Tx[] = rows.filter(r => r.diff > 1e-9).map(r => ({
-    account: r.account, date: r.asOf, type: 'BUY', symbol: r.symbol, name: r.symbol, quantity: r.diff,
-    price: (r.cost ?? r.value) / r.report, currency: r.currency, fee: 0, amount: 0, source: 'opening',
-    note: r.cost === null ? 'bilans otwarcia – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' }))
-  await db.tx.bulkAdd(add)
-  return add.length
+/** Zapisuje zmiany bilansu otwarcia. Zwraca liczbę zmienionych wpisów. */
+async function applyOpening(c: OpeningChanges) {
+  const n = c.add.length + c.update.length + c.remove.length
+  if (!n) return 0
+  await db.transaction('rw', db.tx, async () => {
+    if (c.remove.length) await db.tx.bulkDelete(c.remove)
+    for (const u of c.update) await db.tx.update(u.id, u.changes)
+    for (const t of c.add) if (!(await db.tx.where('extId').equals(t.extId!).count())) await db.tx.add(t)
+  })
+  return n
+}
+
+/** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
+export async function createOpening(accounts: string[]) {
+  const [tx, snaps] = await Promise.all([db.tx.toArray(), db.snapshots.toArray()])
+  let n = 0
+  for (const s of snaps) if (accounts.includes(s.account)) n += await applyOpening(openingChanges(s, tx, true))
+  return n
+}
+
+/** Po każdej zmianie danych: uzgadnia istniejące bilanse z raportem na chwilę raportu (np. po imporcie historii bilans maleje)
+ *  oraz tworzy bilans, gdy na rachunku znanym tylko z raportu pojawia się pierwsza operacja. Idempotentne. */
+export async function syncOpenings() {
+  const [tx, snaps] = await Promise.all([db.tx.toArray(), db.snapshots.toArray()])
+  let n = 0
+  for (const s of snaps) n += await applyOpening(openingChanges(s, tx, needsAutoOpening(s, tx)))
+  return n
 }

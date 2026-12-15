@@ -68,7 +68,9 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   }
   for (const e of engine.cash) {
     if (!keep(e.account)) continue
-    if (e.type === 'DEPOSIT') { deposits += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+    // bilans otwarcia gotówki: środki z raportu wniesione „w naturze”, nie wpłata i nie zysk
+    if (e.source === 'opening' && (e.type === 'DEPOSIT' || e.type === 'WITHDRAWAL')) { openingInKind += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+    else if (e.type === 'DEPOSIT') { deposits += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
     else if (e.type === 'WITHDRAWAL') { withdrawals += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
     else if (e.type === 'TRANSFER' && !whole) { transfersIn += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
   }

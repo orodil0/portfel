@@ -17,7 +17,7 @@ const rnd = (x: number) => Math.floor(x + 0.5)
 
 interface Lot { date: string; qty: number; unitPln: number; unitCcy: number; currency: string }
 export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number }
-export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number }
+export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
   fromReport?: string; category?: string }
@@ -68,7 +68,7 @@ export class TaxEngine {
       } else {
         const rate = this.fx.rate(r.currency, r.date)
         this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,
-          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate })
+          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate, source: r.source })
       }
     }
   }
