@@ -318,7 +318,11 @@ function Wrappers({ m }: { m: Model }) {
       <div className="card"><h3>Twoje ustawienia</h3>
         <div className="row"><span>Prowadzę działalność (wyższy limit IKZE)</span><input type="checkbox" checked={jdg} onChange={e => setMeta('jdg', e.target.checked)} /></div>
         <div className="row"><span>Moja stawka podatku (zwrot z IKZE)</span>
-          <select value={pitRate} onChange={e => setMeta('pitRate', +e.target.value)}>{PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}</select></div>
+          <select value={PIT_RATES.some(([, r]) => r === pitRate) ? pitRate : 'inna'} onChange={e => e.target.value !== 'inna' && setMeta('pitRate', +e.target.value)}>
+            {PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}<option value="inna">Inna stawka…</option></select></div>
+        <div className="row"><span>Stawka w % (możesz wpisać własną)</span>
+          <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
+        <p className="small muted">Na ryczałcie wpłatę na IKZE odliczasz od przychodu, więc zwrot to stawka ryczałtu. Na skali liczy się Twój najwyższy próg.</p>
       </div>
       <div className="card small muted">Limity i stawki zweryfikowane {VERIFIED}. Źródła: {SOURCES.map(([t, u], i) => <span key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noreferrer">{t}</a></span>)}.</div>
     </>

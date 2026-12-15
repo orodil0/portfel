@@ -27,7 +27,8 @@ export const OKI = { from: 2027, exemptAvg: 100_000, safeAvg: 25_000, assetTax: 
 
 /** Stawki do wyliczenia zwrotu z IKZE (odliczenie od dochodu lub przychodu na ryczałcie). */
 export const PIT_RATES: [string, number][] = [
-  ['Ryczałt 8,5%', 0.085], ['Skala lub ryczałt 12%', 0.12], ['Ryczałt 14%', 0.14], ['Ryczałt 15%', 0.15],
+  ['Ryczałt 2%', 0.02], ['Ryczałt 3%', 0.03], ['Ryczałt 5,5%', 0.055], ['Ryczałt 8,5%', 0.085], ['Ryczałt 10%', 0.10],
+  ['Skala lub ryczałt 12%', 0.12], ['Ryczałt 14%', 0.14], ['Ryczałt 15%', 0.15], ['Ryczałt 17%', 0.17],
   ['Liniowy 19%', 0.19], ['Skala 32%', 0.32],
 ]
 export const IKZE_EXIT = 0.10
