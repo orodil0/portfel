@@ -86,3 +86,19 @@ describe('wydzielenie', () => {
     expect(p.note).toContain('wydzielenie')
   })
 })
+
+import { rowProposal } from '../src/core/issues'
+describe('propozycja z nierozpoznanego wiersza', () => {
+  it('bez papieru: wpływ = wpłata z kwotą, do przejrzenia', () => {
+    const p = rowProposal({ where: 'linia 7', date: '2024-01-04', amount: 1, currency: 'PLN', raw: 'x', reason: 'r', level: 'error' }, 'plik.csv')!
+    expect(p).toMatchObject({ type: 'DEPOSIT', amount: 1, source: 'manual' })
+    expect(p.note).toContain('plik.csv, linia 7')
+  })
+  it('z papierem: wydatek = kupno, ilość do uzupełnienia', () => {
+    expect(rowProposal({ where: 'w', symbol: 'AAA', amount: -100, raw: 'x', reason: 'r', level: 'error' }, 'f')).toMatchObject({ type: 'BUY', symbol: 'AAA', quantity: 0 })
+  })
+  it('ostrzeżenia i wiersze bez danych nie dostają propozycji', () => {
+    expect(rowProposal({ where: 'w', amount: 1, raw: 'x', reason: 'r', level: 'warning' }, 'f')).toBeUndefined()
+    expect(rowProposal({ where: 'w', raw: 'x', reason: 'r', level: 'error' }, 'f')).toBeUndefined()
+  })
+})
