@@ -1,0 +1,87 @@
+/**
+ * Wynik portfela z oddzielonymi przepływami (etap 2).
+ * Wpłaty, wypłaty i przelewy z zewnątrz nie są zyskiem. Wynik = wartość dziś − wpłaty netto,
+ * rozbity na: handel (zrealizowany), niezrealizowany, dywidendy, odsetki, opłaty, podatki, różnice kursowe i inne.
+ * XIRR = roczna stopa zwrotu z uwzględnieniem terminów wpłat („mój wynik”).
+ * TWR (do porównań z benchmarkiem) wymaga historii wycen – etap 3.
+ */
+import type { Tx } from './types'
+import type { FX } from './fx'
+import type { Holding, TaxEngine } from './tax'
+
+export interface CashFlow { date: string; amount: number } // z perspektywy inwestora: wpłata < 0, wypłata i wartość końcowa > 0
+
+const YEAR_MS = 365.25 * 864e5
+/** Wewnętrzna stopa zwrotu dla nieregularnych przepływów. null, gdy nie da się policzyć. */
+export function xirr(flows: CashFlow[]): number | null {
+  const f = flows.filter(x => Math.abs(x.amount) > 1e-9).sort((a, b) => a.date.localeCompare(b.date))
+  if (f.length < 2 || !f.some(x => x.amount < 0) || !f.some(x => x.amount > 0)) return null
+  const t0 = Date.parse(f[0].date)
+  const ts = f.map(x => (Date.parse(x.date) - t0) / YEAR_MS)
+  if (ts[ts.length - 1] < 1 / 365) return null
+  const npv = (r: number) => f.reduce((s, x, i) => s + x.amount / Math.pow(1 + r, ts[i]), 0)
+  let lo = -0.9999, hi = 10
+  if (npv(lo) * npv(hi) > 0) return null
+  for (let i = 0; i < 200; i++) {
+    const mid = (lo + hi) / 2
+    if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid
+    if (hi - lo < 1e-9) break
+  }
+  return (lo + hi) / 2
+}
+
+export interface Performance {
+  deposits: number; withdrawals: number; transfersIn: number; openingInKind: number; netInvested: number
+  holdingsValue: number; cashValue: number; endValue: number; missingPrices: number
+  result: number; resultPct: number | null; xirr: number | null
+  parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
+  cash: { currency: string; amount: number; pln: number }[]
+}
+
+/**
+ * @param keep które rachunki wchodzą do zestawienia; przelewy (TRANSFER) między rachunkami z tego zbioru są neutralne,
+ *             a przelewy do/z rachunku spoza zbioru liczone są jak wpłata/wypłata.
+ */
+export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString()): Performance {
+  const all = new Set(tx.map(t => t.account))
+  const whole = [...all].every(keep)
+  const flows: CashFlow[] = []
+  let deposits = 0, withdrawals = 0, transfersIn = 0, openingInKind = 0
+  const bal = new Map<string, number>()
+  const addBal = (c: string, v: number) => bal.set(c, (bal.get(c) ?? 0) + v)
+
+  for (const t of tx) {
+    if (!keep(t.account)) continue
+    if (t.type === 'BUY') {
+      if (t.source === 'opening') { // bilans otwarcia: papiery wniesione „w naturze”, bez gotówki
+        const v = (t.quantity * t.price + t.fee) * fx.rate(t.currency, t.date)
+        openingInKind += v; flows.push({ date: t.date, amount: -v })
+      } else addBal(t.currency, -(t.quantity * t.price + t.fee))
+    } else if (t.type === 'SELL') addBal(t.currency, t.quantity * t.price - t.fee)
+    else addBal(t.currency, t.amount)
+  }
+  for (const e of engine.cash) {
+    if (!keep(e.account)) continue
+    if (e.type === 'DEPOSIT') { deposits += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+    else if (e.type === 'WITHDRAWAL') { withdrawals += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+    else if (e.type === 'TRANSFER' && !whole) { transfersIn += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+  }
+  const mine = holdings.filter(h => keep(h.account))
+  const holdingsValue = mine.reduce((s, h) => s + (h.value ?? 0), 0)
+  const missingPrices = mine.filter(h => h.value === null).length
+  const cash = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([currency, amount]) => ({ currency, amount, pln: amount * fx.rate(currency, today, false) }))
+  const cashValue = cash.reduce((s, c) => s + c.pln, 0)
+  const endValue = holdingsValue + cashValue
+  const netInvested = deposits + withdrawals + transfersIn + openingInKind
+  const result = endValue - netInvested
+  if (endValue > 0) flows.push({ date: today, amount: endValue })
+
+  const ev = engine.cash.filter(e => keep(e.account))
+  const sum = (...types: string[]) => ev.filter(e => types.includes(e.type)).reduce((s, e) => s + e.pln, 0)
+  const realized = engine.sales.filter(s => keep(s.account)).reduce((s, x) => s + x.income, 0)
+  const unrealized = mine.reduce((s, h) => s + (h.gain ?? 0), 0)
+  const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
+  parts.other = result - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
+  return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
+    result, resultPct: netInvested > 0 ? (result / netInvested) * 100 : null, xirr: xirr(flows), parts, cash }
+}

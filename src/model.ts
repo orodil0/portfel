@@ -22,6 +22,7 @@ export interface Model {
   snapshots: Snapshot[]
   tx: Tx[]
   fxErrors: string[]
+  fx: FX
 }
 
 /** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
@@ -43,7 +44,7 @@ export async function buildModel(): Promise<Model> {
   const priceMap = new Map(prices.map(p => [p.symbol, p]))
   const hypo = new TaxEngine(tx, asTaxable(accounts), fx, priceMap, losses)
   const holdings = engine.holdings().map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
-  return { engine, hypo, accounts, holdings, snapshots, tx, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+  return { engine, hypo, fx, accounts, holdings, snapshots, tx, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }
 
 export function reconcile(m: Model) {
