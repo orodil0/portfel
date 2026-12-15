@@ -43,3 +43,16 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--accent); color: var(--accent) }
 .staged { display: grid; gap: 6px; margin: 8px 0; }
 .staged .row { justify-content: space-between; align-items: center; }
+/* Pulpit B 2.0 */
+.num { font-variant-numeric: tabular-nums }
+.hero { background: #18181b; color: #fff; border-radius: 14px; padding: 18px 16px 14px; margin: 10px 0 } .hero .small { color: #9c9c96 }
+.hero .big { font-size: 28px; font-weight: 600 } .hero .row { align-items: baseline } .hero .up-pos { color: #6ee79a; font-weight: 600 } .hero .up-neg { color: #ff8a80; font-weight: 600 }
+.seg.dark { background: #2a2a2e; padding: 4px; border-radius: 10px; margin-top: 12px; gap: 2px; flex-wrap: nowrap } .seg.dark button { flex: 1; background: none; border: 0; color: #b8b8b2 } .seg.dark button.on { background: #fff; color: #18181b }
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin: 10px 0 } @media (min-width: 900px) { .tiles { grid-template-columns: repeat(4, minmax(0,1fr)) } }
+.tiles .kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .tiles .kpi b { font-size: 19px; display: block }
+.spark { width: 100%; height: 22px; margin-top: 4px } .spark path { fill: none; stroke: var(--muted); stroke-width: 2 } .spark .stroke-pos { stroke: var(--pos) } .spark .stroke-neg { stroke: var(--neg) } .row-spark { width: 60px; flex: none }
+.treemap { position: relative; height: 260px; border-radius: 10px; overflow: hidden } @media (min-width: 900px) { .treemap { height: 340px } }
+.tile { position: absolute; box-sizing: border-box; border: 2px solid var(--card); border-radius: 8px; padding: 6px 8px; overflow: hidden; font-size: 12px; line-height: 1.2; display: flex; flex-direction: column; gap: 2px; color: var(--text) }
+.tile.up { background: color-mix(in srgb, #1e7b3e calc(var(--k) * 100%), #ecedef) } .tile.down { background: color-mix(in srgb, #b42318 calc(var(--k) * 100%), #ecedef) } .tile.none { background: #ecedef; color: #6b6b66 }
+.tile.strong { color: #fff } .tile span { font-weight: 600; font-size: 13px } .tile b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@media (prefers-color-scheme: dark) { .tile.up { background: color-mix(in srgb, #2f9e57 calc(var(--k) * 100%), #2a2a2e) } .tile.down { background: color-mix(in srgb, #d64535 calc(var(--k) * 100%), #2a2a2e) } .tile.none { background: #2a2a2e; color: #9c9c9c } .tile:not(.none) { color: #fff } }
