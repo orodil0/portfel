@@ -1,4 +1,4 @@
-import type { Tx, TxType } from '../types'
+import type { ImportProblem, Tx, TxType } from '../types'
 import type { Sheet } from './xtb'
 
 /** Eksport XTB (xStation → Historia → xlsx, pełny zakres dat) jako księga transakcji.
@@ -15,7 +15,7 @@ export interface XtbLedger {
   reported: Record<string, number>
   /** Saldo gotówki według wiersza „Total”. */
   reportedCash: number | null
-  unknown: { type: string; comment: string }[]
+  unknown: ImportProblem[]
 }
 
 const str = (x: unknown) => (x === null || x === undefined ? '' : String(x).trim())
@@ -57,24 +57,28 @@ export function parseXtbLedger(sheets: Sheet[], fileName = ''): XtbLedger {
   const h = headerAt(co, 'Type')
   if (h >= 0) {
     const c = colMap(co[h])
-    for (const r of co.slice(h + 1)) {
+    for (let i = h + 1; i < co.length; i++) {
+      const r = co[i]
       const kind = str(r?.[0]), lower = kind.toLowerCase()
       if (lower === 'total') { reportedCash = num(r[c['Amount']]); continue }
       if (!kind || !isDate(r[c['Time']])) continue
       const date = (r[c['Time']] as Date).toISOString(), amount = num(r[c['Amount']]), comment = str(r[c['Comment']])
       const symbol = str(r[c['Ticker']]) || undefined, name = str(r[c['Instrument']]) || undefined
       const product = str(r[c['Product']]), id = str(r[c['ID']])
+      const where = `Cash Operations, wiersz ${i + 1}${id ? `, ID ${id}` : ''}`
+      const raw = (r ?? []).map(x => isDate(x) ? x.toISOString().slice(0, 19).replace('T', ' ') : str(x)).join(' | ')
+      const prob = { where, date, symbol: symbol ?? name, amount, currency, raw }
       const base = { account, date, symbol, name, currency, fee: 0, source: 'xtb' as const, extId: `xtb:${number}:${id}` }
       if (lower === 'stock purchase' || lower === 'stock sell') {
         const m = TRADE.exec(comment)
-        if (!m) { unknown.push({ type: kind, comment }); continue }
+        if (!m) { unknown.push({ ...prob, level: 'error', reason: `nie rozpoznano opisu transakcji „${comment}” – brak ilości lub ceny` }); continue }
         const qty = Number(m[4]), sell = m[1] === 'CLOSE'
         tx.push({ ...base, type: sell ? 'SELL' : 'BUY', symbol: symbol ?? m[3], quantity: qty, price: Math.abs(amount) / qty, amount: 0,
           note: [product === 'Investment Plans' ? 'Plan inwestycyjny' : '', `pozycja ${str(r[c['Position ID']])}`].filter(Boolean).join(' · ') })
         continue
       }
       const k = KINDS[lower]
-      if (!k) { unknown.push({ type: kind, comment }); tx.push({ ...base, type: amount < 0 ? 'FEE' : 'INTEREST', quantity: 0, price: 0, amount, note: `nieznany typ XTB: ${kind}` }); continue }
+      if (!k) { unknown.push({ ...prob, level: 'warning', extId: base.extId, reason: `nieznany typ operacji XTB „${kind}” – zaimportowano jako ${amount < 0 ? 'opłatę' : 'odsetki'}, sprawdź` }); tx.push({ ...base, type: amount < 0 ? 'FEE' : 'INTEREST', quantity: 0, price: 0, amount, note: `nieznany typ XTB: ${kind}` }); continue }
       tx.push({ ...base, type: k.type, quantity: 0, price: 0, amount, note: [k.note, comment].filter(Boolean).join(' · ').slice(0, 160) })
     }
   }

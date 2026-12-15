@@ -30,3 +30,6 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .tabbar button { flex:1; border:0; border-radius:0; background:none; padding: 8px 0 10px; font-size: 11px; color: var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px }
 .tabbar button.on { color: var(--accent) } .ico { font-size: 18px; line-height: 1 }
 @media (min-width: 900px) { .tabbar { position: sticky; top: 0; max-width: 1100px; margin: 0 auto; border: 0; border-bottom: 1px solid var(--line) } .app { padding-bottom: 30px } }
+
+.issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; gap: 4px; }
+.issue .raw { font-size: 11px; white-space: pre-wrap; word-break: break-all; opacity: .8; }
