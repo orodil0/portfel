@@ -4,6 +4,7 @@ import { buildModel, createOpening, reconcile, useLive, type Model } from './mod
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
+import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import { periodGain, pointAt, sampleDates, twr, valueSeries } from './core/history'
 import { cumulativeInflation } from './core/sources/eurostat'
@@ -95,8 +96,14 @@ function ImportBox() {
   const onFiles = async (files: FileList | null) => {
     if (!files) return
     const out: string[] = []
+    let imp: typeof import('./importer')
+    try { imp = await import('./importer') } catch (e: any) {
+      // Po wdrożeniu nowej wersji stara karta nie znajdzie modułu importu – przeładuj i poproś o ponowienie.
+      setLog(['⟳ Wczytuję nową wersję aplikacji… Po przeładowaniu wybierz pliki jeszcze raz.'])
+      if (!reloadForNewVersion()) setLog([`⚠ Nie udało się wczytać modułu importu (${String(e?.message ?? e)}). Odśwież stronę albo zamknij i otwórz aplikację.`])
+      return
+    }
     for (const f of Array.from(files)) {
-      const imp = await import('./importer')
       try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
         const msg = String(e?.message ?? e)
         await imp.recordFileFailure(f, msg).catch(() => {})
