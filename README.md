@@ -20,10 +20,6 @@ npm run build      # statyczne pliki w dist/
 - **GitHub Pages:** repo → Settings → Pages → GitHub Actions; workflow w `.github/workflows/deploy.yml`.
 - **Cloudflare Pages:** podłącz repo, build `npm run build`, katalog `dist`.
 
-## Sklepy (później)
-Capacitor (`@capacitor/ios`, `@capacitor/android`) opakowuje ten sam kod. Apple: 99 USD/rok + review,
-Google Play: 25 USD jednorazowo.
-
 ## Struktura
 - `src/core/` – czysta logika (parsery, FIFO, NBP, PIT-38), testowalna w Node
 - `src/importer.ts`, `src/db.ts` – import plików i baza IndexedDB (Dexie)
