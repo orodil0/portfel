@@ -1,5 +1,5 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Model } from '../model'
 import type { Performance } from '../core/performance'
 import { assets } from '../core/view'
@@ -54,7 +54,8 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
  * @param summary widok sumaryczny (wszystkie rachunki) – tylko w nim pokazujemy benchmark i podatek.
  * @param keep które rachunki wchodzą do widoku.
  */
-export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds }: { m: Model; keep: (a: string) => boolean; summary: boolean; perf: Performance; bondsTogether: boolean; onBonds: (together: boolean) => void }) {
+export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sections, extra }: { m: Model; keep: (a: string) => boolean; summary: boolean; perf: Performance; bondsTogether: boolean; onBonds: (together: boolean) => void
+  /** Widoczne sekcje w kolejności wybranej przez użytkownika. */ sections: string[]; extra: Record<string, ReactNode> }) {
   const [bench, setBench] = useState<BenchId>('SP500')
   const [period, setPeriod] = useState<PeriodId>('3M')
   const [mapMode, setMapMode] = useState<'buy' | 'period'>('buy')
@@ -132,16 +133,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds }: { 
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
 
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
-  return (
-    <>
-      <div className="hero">
-        <div className="small">Wartość portfela</div>
-        <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)}>{pc(my)}</span></div>
-        <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
-        <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
-        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
-      </div>
-      <div className="tiles">
+  const parts: Record<string, ReactNode> = {
+    tiles: (<div key="tiles" className="tiles">
         {summary ? <>
           <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
@@ -153,16 +146,16 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds }: { 
           {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
         <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}</span>
           {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
-      </div>
-      <div className="card">
+      </div>),
+    trend: (<div key="trend" className="card">
         <div className="row"><h3>{summary ? 'Trend vs benchmark' : 'Trend portfela'}</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}</div>
         {summary && <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
         {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--muted)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
           {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
-      </div>
-      {tiles.length > 0 && <div className="card"><h3>Mapa wyników</h3>
+      </div>),
+    map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">
           <button className={mapMode === 'buy' ? 'on' : ''} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
           <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Zmiana ceny w okresie {period}</button>
@@ -175,14 +168,25 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds }: { 
               title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}` : ''}, ${pc(t.ret)}`}>
               <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}</div>) })}
         </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${period}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>}
-      {rows.length > 0 && <div className="card"><h3>Liderzy i maruderzy</h3><div className="list">
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${period}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+    leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
         {rows.map(r => { const rel = !summary || bv === null ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
-      </div></div>}
+      </div></div>),
+  }
+  return (
+    <>
+      <div className="hero">
+        <div className="small">Wartość portfela</div>
+        <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)}>{pc(my)}</span></div>
+        <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
+        <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
+      </div>
+      {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
     </>
   )
 }
