@@ -1,0 +1,60 @@
+/** Widok portfela: suma wszystkich rachunków albo jeden portfel (broker lub rachunek) oraz grupowanie pozycji do wyświetlenia. */
+import type { Account } from './types'
+import type { Holding } from './tax'
+
+/** '*' = wszystkie rachunki, 'b:<broker>' = wszystkie rachunki u brokera, inaczej klucz rachunku. */
+export type Scope = string
+
+export function scopeOptions(accounts: Iterable<Account>): { value: Scope; label: string }[] {
+  const list = [...accounts]
+  const out = [{ value: '*', label: 'Wszystkie portfele (suma)' }]
+  const brokers = [...new Set(list.map(a => a.broker))]
+  for (const b of brokers) {
+    const mine = list.filter(a => a.broker === b)
+    if (mine.length > 1) out.push({ value: 'b:' + b, label: `${b} – ${mine.length} rachunki razem` })
+    for (const a of mine) out.push({ value: a.key, label: `${mine.length > 1 ? '  ' : ''}${a.label}${a.wrapper !== 'Zwykły' ? ` (${a.wrapper})` : ''}` })
+  }
+  return out
+}
+
+export function scopeKeep(scope: Scope, accounts: Map<string, Account>): (account: string) => boolean {
+  if (scope === '*') return () => true
+  if (scope.startsWith('b:')) { const b = scope.slice(2); return a => accounts.get(a)?.broker === b }
+  return a => a === scope
+}
+
+export const BOND = /^(EDO|TOS|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$/
+export const isBond = (h: Pick<Holding, 'symbol'> & { category?: string }) => BOND.test(h.symbol) || h.category === 'Obligacje skarbowe'
+export const BONDS = 'Obligacje skarbowe'
+
+/** Pozycja do wyświetlenia: jeden walor (z wielu rachunków) albo wszystkie obligacje skarbowe razem. */
+export interface Asset {
+  key: string; name: string; symbols: string[]; accounts: string[]; labels: string[]
+  quantity: number; value: number | null; cost: number
+  /** Wynik od zakupu; null, gdy nie znamy kosztu którejś części (np. pozycja tylko z raportu). */
+  gain: number | null; gainPct: number | null
+  parts: Holding[]
+}
+
+/**
+ * Grupuje pozycje. `byAccount` – osobny wiersz na rachunek (lista pozycji), inaczej walor sumowany ze wszystkich rachunków (mapa).
+ * `bondsTogether` – wszystkie obligacje skarbowe jako jeden walor.
+ */
+export function assets(holdings: Holding[], bondsTogether: boolean, byAccount = false): Asset[] {
+  const m = new Map<string, Asset>()
+  for (const h of holdings) {
+    const bond = bondsTogether && isBond(h)
+    const key = (bond ? BONDS : h.symbol) + (byAccount ? '§' + h.account : '')
+    const a = m.get(key) ?? { key, name: bond ? BONDS : h.symbol, symbols: [], accounts: [], labels: [], quantity: 0, value: 0, cost: 0, gain: 0, gainPct: null, parts: [] }
+    a.parts.push(h)
+    if (!a.symbols.includes(h.symbol)) a.symbols.push(h.symbol)
+    if (!a.accounts.includes(h.account)) { a.accounts.push(h.account); a.labels.push(h.label) }
+    a.quantity += h.quantity
+    a.value = a.value === null || h.value === null ? null : a.value + h.value
+    a.cost += h.cost
+    a.gain = a.gain === null || h.gain === null ? null : a.gain + h.gain
+    m.set(key, a)
+  }
+  return [...m.values()].map(a => ({ ...a, gainPct: a.gain !== null && a.cost > 0 ? (a.gain / a.cost) * 100 : null }))
+    .sort((x, y) => (y.value ?? 0) - (x.value ?? 0))
+}

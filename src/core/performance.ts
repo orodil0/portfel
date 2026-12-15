@@ -5,7 +5,7 @@
  * XIRR = roczna stopa zwrotu z uwzględnieniem terminów wpłat („mój wynik”).
  * TWR (do porównań z benchmarkiem) wymaga historii wycen – etap 3.
  */
-import type { Tx } from './types'
+import type { Snapshot, Tx } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
 
@@ -35,23 +35,29 @@ export interface Performance {
   holdingsValue: number; cashValue: number; endValue: number; missingPrices: number
   result: number; resultPct: number | null; xirr: number | null
   parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
-  cash: { currency: string; amount: number; pln: number }[]
+  /** Wolne środki per rachunek i waluta. */
+  cash: { account: string; currency: string; amount: number; pln: number; fromReport?: string }[]
+  /** Wartość rachunków bez historii operacji (z raportu): wchodzi do wartości portfela, ale nie do wyniku i XIRR. */
+  untracked: number
+  untrackedAccounts: string[]
 }
 
 /**
  * @param keep które rachunki wchodzą do zestawienia; przelewy (TRANSFER) między rachunkami z tego zbioru są neutralne,
  *             a przelewy do/z rachunku spoza zbioru liczone są jak wpłata/wypłata.
  */
-export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString()): Performance {
+export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = []): Performance {
   const all = new Set(tx.map(t => t.account))
   const whole = [...all].every(keep)
   const flows: CashFlow[] = []
   let deposits = 0, withdrawals = 0, transfersIn = 0, openingInKind = 0
-  const bal = new Map<string, number>()
-  const addBal = (c: string, v: number) => bal.set(c, (bal.get(c) ?? 0) + v)
+  const bal = new Map<string, number>() // klucz: rachunek§waluta
+  let acc = ''
+  const addBal = (c: string, v: number) => { const k = acc + '§' + c; bal.set(k, (bal.get(k) ?? 0) + v) }
 
   for (const t of tx) {
     if (!keep(t.account)) continue
+    acc = t.account
     if (t.type === 'BUY') {
       if (t.source === 'opening') { // bilans otwarcia: papiery wniesione „w naturze”, bez gotówki
         const v = (t.quantity * t.price + t.fee) * fx.rate(t.currency, t.date)
@@ -69,19 +75,26 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   const mine = holdings.filter(h => keep(h.account))
   const holdingsValue = mine.reduce((s, h) => s + (h.value ?? 0), 0)
   const missingPrices = mine.filter(h => h.value === null).length
-  const cash = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([currency, amount]) => ({ currency, amount, pln: amount * fx.rate(currency, today, false) }))
+  const cash: Performance['cash'] = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([k, amount]) => {
+    const [account, currency] = k.split('§')
+    return { account, currency, amount, pln: amount * fx.rate(currency, today, false) }
+  })
+  const rep = reports.filter(r => keep(r.account))
+  for (const r of rep) if (r.cash) cash.push({ account: r.account, currency: 'PLN', amount: r.cash, pln: r.cash, fromReport: r.asOf })
   const cashValue = cash.reduce((s, c) => s + c.pln, 0)
   const endValue = holdingsValue + cashValue
+  const untracked = mine.filter(h => h.fromReport).reduce((s, h) => s + (h.value ?? 0), 0) + rep.reduce((s, r) => s + (r.cash ?? 0), 0)
   const netInvested = deposits + withdrawals + transfersIn + openingInKind
-  const result = endValue - netInvested
-  if (endValue > 0) flows.push({ date: today, amount: endValue })
+  const result = endValue - untracked - netInvested
+  if (endValue - untracked > 0) flows.push({ date: today, amount: endValue - untracked })
 
   const ev = engine.cash.filter(e => keep(e.account))
   const sum = (...types: string[]) => ev.filter(e => types.includes(e.type)).reduce((s, e) => s + e.pln, 0)
   const realized = engine.sales.filter(s => keep(s.account)).reduce((s, x) => s + x.income, 0)
-  const unrealized = mine.reduce((s, h) => s + (h.gain ?? 0), 0)
+  const unrealized = mine.filter(h => !h.fromReport).reduce((s, h) => s + (h.gain ?? 0), 0)
   const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
   parts.other = result - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
-    result, resultPct: netInvested > 0 ? (result / netInvested) * 100 : null, xirr: xirr(flows), parts, cash }
+    result, resultPct: netInvested > 0 ? (result / netInvested) * 100 : null, xirr: xirr(flows), parts, cash,
+    untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))] }
 }

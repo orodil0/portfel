@@ -13,6 +13,8 @@ export interface XtbLedger {
   tx: Tx[]
   /** Stan pozycji według raportu XTB (do uzgodnienia z księgą na tę samą chwilę). */
   reported: Record<string, number>
+  /** Wycena otwartych pozycji z raportu XTB (w walucie rachunku) – źródło bieżących cen. */
+  values: Record<string, { value: number; volume: number; name: string }>
   /** Saldo gotówki według wiersza „Total”. */
   reportedCash: number | null
   unknown: ImportProblem[]
@@ -84,12 +86,18 @@ export function parseXtbLedger(sheets: Sheet[], fileName = ''): XtbLedger {
   }
 
   const reported: Record<string, number> = {}
+  const values: XtbLedger['values'] = {}
   const ho = headerAt(op, 'Product', 'Instrument/Position')
   if (ho >= 0) {
     const c = colMap(op[ho])
-    for (const r of op.slice(ho + 1)) if (str(r?.[c['Category']])) reported[str(r[c['Ticker']])] = (reported[str(r[c['Ticker']])] ?? 0) + num(r[c['Volume']])
+    for (const r of op.slice(ho + 1)) if (str(r?.[c['Category']])) {
+      const t = str(r[c['Ticker']])
+      reported[t] = (reported[t] ?? 0) + num(r[c['Volume']])
+      const v = values[t] ?? { value: 0, volume: 0, name: str(r[c['Instrument/Position']]) }
+      v.value += num(r[c['Value']]); v.volume += num(r[c['Volume']]); values[t] = v
+    }
   }
-  return { number, currency, asOf, tx, reported, reportedCash, unknown }
+  return { number, currency, asOf, tx, reported, values, reportedCash, unknown }
 }
 
 /** Uzgodnienie na tę samą chwilę (koniec eksportu): ilości z księgi vs raport XTB, saldo gotówki vs „Total”. */

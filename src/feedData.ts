@@ -34,7 +34,11 @@ export async function feedIdOf(symbol: string): Promise<string | null> {
   const idx = await loadIndex()
   if (!idx) return null
   const ids = new Set(idx.items.map(i => i.id))
-  return feedIdFor(symbol).find(c => ids.has(c)) ?? null
+  const hit = feedIdFor(symbol).find(c => ids.has(c))
+  if (hit) return hit
+  // nazwa skrócona z GPW (np. PKOBP → PKO.WA, CDPROJEKT → CDR.WA) – mBank i PKO podają nazwy, nie tickery
+  const name = symbol.toUpperCase().replace(/\.(PL|WA)$/, '')
+  return idx.items.find(i => i.label?.toUpperCase() === name && i.id.endsWith('.WA'))?.id ?? null
 }
 
 export async function seriesFor(symbol: string) {
@@ -43,7 +47,10 @@ export async function seriesFor(symbol: string) {
 }
 
 /** Inflacja HICP PL z Eurostatu, z kopią offline. */
-export async function loadInflation(from: string): Promise<Series | null> {
+/** Pobieramy od 2010 r. (ok. 200 liczb), żeby porównanie działało dla każdego okresu, także sprzed notowań. */
+const HICP_FROM = '2010-01'
+export async function loadInflation(from: string = HICP_FROM): Promise<Series | null> {
+  if (from > HICP_FROM) from = HICP_FROM
   const key = 'hicp:PL'
   const cached = await getMeta<Series | null>(key, null)
   if (cached && cached.fetchedAt === new Date().toISOString().slice(0, 10) && cached.points[0]?.date <= from.slice(0, 7)) return cached

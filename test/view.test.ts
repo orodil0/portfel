@@ -1,0 +1,62 @@
+import { describe, it, expect } from 'vitest'
+import { TaxEngine } from '../src/core/tax'
+import { FX } from '../src/core/fx'
+import { performance } from '../src/core/performance'
+import { reportHoldings } from '../src/core/reports'
+import { assets, scopeKeep, scopeOptions } from '../src/core/view'
+import type { Account, Snapshot, Tx } from '../src/core/types'
+
+// Dane zmyślone.
+const acc = (key: string, broker: string, wrapper: Account['wrapper'] = 'Zwykły'): Account => ({ key, broker, number: key, label: key, wrapper })
+const accounts = new Map([acc('X|1', 'X'), acc('X|2', 'X'), acc('P|9', 'P', 'IKE')].map(a => [a.key, a]))
+const b = { quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' as const }
+const tx: Tx[] = [
+  { ...b, account: 'X|1', date: '2025-01-02', type: 'DEPOSIT', amount: 1000 },
+  { ...b, account: 'X|1', date: '2025-01-03', type: 'BUY', symbol: 'AAA', quantity: 10, price: 50 },
+  { ...b, account: 'X|2', date: '2025-01-02', type: 'DEPOSIT', amount: 300 },
+]
+const fx = new FX({}, {})
+const prices = new Map([['AAA', { symbol: 'AAA', price: 60, currency: 'PLN', asOf: '2026-01-02', source: 't' }]])
+const engine = new TaxEngine(tx, accounts, fx, prices, [])
+const report: Snapshot = { account: 'P|9', broker: 'P', number: '9', asOf: '2026-01-02', cash: 50, positions: [
+  { symbol: 'EDO0130', name: 'EDO0130', quantity: 10, price: 105, currency: 'PLN', value: 1050, valueCurrency: 'PLN', cost: null, category: 'Obligacje skarbowe' },
+  { symbol: 'TOS0128', name: 'TOS0128', quantity: 5, price: 102, currency: 'PLN', value: 510, valueCurrency: 'PLN', cost: null },
+  { symbol: 'ETFX', name: 'ETFX', quantity: 2, price: 100, currency: 'PLN', value: 200, valueCurrency: 'PLN', cost: 150 },
+] }
+const holdings = [...engine.holdings('2026-01-02'), ...reportHoldings(report, engine, fx)]
+
+describe('widok portfela', () => {
+  it('zakres: suma, broker, rachunek', () => {
+    expect(scopeOptions(accounts.values()).map(o => o.value)).toEqual(['*', 'b:X', 'X|1', 'X|2', 'P|9'])
+    const k = scopeKeep('b:X', accounts)
+    expect([k('X|1'), k('X|2'), k('P|9')]).toEqual([true, true, false])
+    expect(scopeKeep('P|9', accounts)('X|1')).toBe(false)
+  })
+  it('pozycje z raportu: wartość znana, wynik tylko gdy jest koszt', () => {
+    const r = reportHoldings(report, engine, fx)
+    expect(r.find(h => h.symbol === 'ETFX')!.gain).toBe(50)
+    expect(r.find(h => h.symbol === 'EDO0130')!.gain).toBeNull()
+    expect(r.every(h => h.fromReport === '2026-01-02')).toBe(true)
+  })
+  it('wolne środki per rachunek; rachunek z raportu w wartości, ale nie w wyniku', () => {
+    const p = performance(engine, tx, holdings, fx, () => true, '2026-01-02', [report])
+    expect(p.cash.map(c => [c.account, c.amount])).toEqual([['X|1', 500], ['X|2', 300], ['P|9', 50]])
+    expect(p.untracked).toBe(1050 + 510 + 200 + 50)
+    expect(p.endValue).toBe(600 + 500 + 300 + 1810)
+    expect(p.result).toBeCloseTo(100) // tylko AAA: 600 − 500
+    expect(p.untrackedAccounts).toEqual(['P|9'])
+    const only = performance(engine, tx, holdings, fx, scopeKeep('X|2', accounts), '2026-01-02', [report])
+    expect(only.endValue).toBe(300)
+    expect(only.result).toBeCloseTo(0)
+  })
+  it('obligacje skarbowe jako jeden walor albo osobno', () => {
+    const together = assets(holdings, true)
+    const bonds = together.find(a => a.name === 'Obligacje skarbowe')!
+    expect(bonds.symbols.sort()).toEqual(['EDO0130', 'TOS0128'])
+    expect(bonds.value).toBe(1560)
+    expect(bonds.gain).toBeNull()
+    expect(assets(holdings, false).some(a => a.name === 'Obligacje skarbowe')).toBe(false)
+    const aaa = together.find(a => a.name === 'AAA')!
+    expect(aaa.gainPct).toBeCloseTo(20)
+  })
+})

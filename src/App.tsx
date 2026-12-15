@@ -8,6 +8,8 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
+import { assets, scopeKeep, scopeOptions } from './core/view'
+import type { Performance } from './core/performance'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
@@ -219,30 +221,55 @@ const groupSum = <T,>(xs: T[], k: (x: T) => string, v: (x: T) => number): [strin
   const m = new Map<string, number>(); for (const x of xs) m.set(k(x), (m.get(k(x)) ?? 0) + v(x)); return [...m]
 }
 
+function useStored(key: string, def: string): [string, (v: string) => void] {
+  const [v, setV] = useState(() => localStorage.getItem(key) ?? def)
+  return [v, (x: string) => { localStorage.setItem(key, x); setV(x) }]
+}
+
 function Portfolio({ m }: { m: Model }) {
-  const hv = m.holdings.filter(h => h.value !== null)
-  const missing = reconcile(m).filter(r => r.diff > 1e-9)
+  const [scopeRaw, setScope] = useStored('portfel:widok', '*')
+  const options = scopeOptions(m.accounts.values())
+  const scope = options.some(o => o.value === scopeRaw) ? scopeRaw : '*'
+  const keep = useMemo(() => scopeKeep(scope, m.accounts), [scope, m.accounts])
+  const bondsApart = useLive(() => getMeta('bondsApart', false)) ?? false
+  const setBonds = (together: boolean) => setMeta('bondsApart', !together)
+  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports)
+  const hs = m.holdings.filter(h => keep(h.account))
+  const hv = hs.filter(h => h.value !== null)
+  const missing = reconcile(m).filter(r => r.diff > 1e-9 && keep(r.account))
+  // do struktury portfela wliczamy wolne środki
+  const items = [...hv.map(h => ({ cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
+    ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
+  const rows = assets(hs, !bondsApart, true)
   return (
     <>
+      <div className="card viewbar"><label>Widok
+        <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+        <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span></div>
       {missing.length > 0 && <OpeningBanner m={m} />}
-      <Dashboard m={m} />
-      <Result m={m} />
+      <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds} />
+      <Result m={m} p={p} />
       <div className="grid">
-        <Bars title="Klasa aktywów" rows={groupSum(hv, h => h.assetClass, h => h.value!)} />
-        <Bars title="Opakowanie" rows={groupSum(hv, h => h.wrapper, h => h.value!)} />
-        <Bars title="Region" rows={groupSum(hv, h => h.region, h => h.value!)} />
-        <Bars title="Ekspozycja walutowa" rows={groupSum(hv, h => h.exposure, h => h.value!)} />
-        <Bars title="Rachunek" rows={groupSum(hv, h => h.label, h => h.value!)} />
+        <Bars title="Klasa aktywów" rows={groupSum(items, x => x.cls, x => x.value)} />
+        <Bars title="Opakowanie" rows={groupSum(items, x => x.wrapper, x => x.value)} />
+        <Bars title="Region" rows={groupSum(items, x => x.region, x => x.value)} />
+        <Bars title="Ekspozycja walutowa" rows={groupSum(items, x => x.exposure, x => x.value)} />
+        <Bars title="Rachunek" rows={groupSum(items, x => x.label, x => x.value)} />
       </div>
       <div className="card">
-        <h3>Pozycje</h3>
+        <div className="row"><h3>Pozycje</h3>
+          <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
         <div className="list">
-          {m.holdings.map(h => (
-            <div key={h.account + h.symbol} className="row">
-              <div><b>{h.symbol}</b><div className="muted small">{h.label} · {h.wrapper} · {qty(h.quantity)} szt.</div></div>
-              <div className="right"><b>{zl(h.value)}</b><div className={'small ' + sign(h.gain)}>{zl(h.gain)} ({pct(h.gainPct)})</div></div>
-            </div>
-          ))}
+          {rows.map(a => { const h = a.parts[0]; const bond = a.symbols.length > 1 || a.name !== h.symbol; return (
+            <div key={a.key} className="row">
+              <div><b>{a.name}</b><div className="muted small">{a.labels.join(', ')} · {h.wrapper}{bond ? ` · ${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : ` · ${qty(a.quantity)} szt.`}{h.fromReport ? ` · z raportu ${date(h.fromReport)}` : ''}</div></div>
+              <div className="right"><b>{zl(a.value)}</b><div className={'small ' + sign(a.gain)}>{a.gain === null ? (h.fromReport ? 'koszt zakupu nieznany' : 'brak ceny') : `${zl(a.gain)} (${pct(a.gainPct)})`}</div></div>
+            </div>) })}
+          {p.cash.map(c => (
+            <div key={c.account + c.currency} className="row">
+              <div><b>Wolne środki {c.currency}</b><div className="muted small">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}{c.fromReport ? ` · z raportu ${date(c.fromReport)}` : ''}</div></div>
+              <div className="right"><b>{zl(c.pln)}</b>{c.currency !== 'PLN' && <div className="small muted">{n2(c.amount)} {c.currency}</div>}</div>
+            </div>))}
         </div>
       </div>
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
@@ -250,23 +277,22 @@ function Portfolio({ m }: { m: Model }) {
   )
 }
 
-function Result({ m }: { m: Model }) {
-  const [f, setF] = useState('*')
-  const keep = (a: string) => f === '*' || (f.startsWith('w:') ? m.engine.wrapper(a) === f.slice(2) : a === f)
-  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep)
-  const wrappers = [...new Set([...m.accounts.values()].map(a => a.wrapper))]
+function Result({ m, p }: { m: Model; p: Performance }) {
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
+  const tracked = p.endValue - p.untracked
+  if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
+    <div className="card"><h3>Wynik od początku</h3>
+      <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji, żeby go policzyć.</p>
+    </div>)
   return (
-    <div className="card"><div className="row"><h3>Wynik od początku</h3>
-      <select value={f} onChange={e => setF(e.target.value)}><option value="*">Wszystkie rachunki</option>
-        {wrappers.length > 1 && wrappers.map(w => <option key={w} value={'w:' + w}>Tylko {w}</option>)}
-        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></div>
+    <div className="card"><h3>Wynik od początku</h3>
       <div className="kpis">
         <div className="kpi"><span>Wpłacono netto</span><b>{zl(p.netInvested)}</b></div>
-        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(p.endValue)}</b></div>
+        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
         <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wpłat</span></div>
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
+      {p.untracked > 0 && <p className="small warn">Bez historii operacji (brak danych o wpłatach): {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')} – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Zaimportuj historię operacji, żeby je policzyć.</p>}
       <details className="small"><summary>Skąd ten wynik</summary>
         {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
         {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
@@ -277,8 +303,6 @@ function Result({ m }: { m: Model }) {
         {row('Dywidendy', p.parts.dividends)}{row('Odsetki', p.parts.interest)}
         {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
         {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
-        <hr />
-        {p.cash.map(c => <div key={c.currency} className="row muted"><span>Gotówka {c.currency}</span><span>{n2(c.amount)} ≈ {zl(c.pln)}</span></div>)}
       </details>
       {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Ustaw ceny w zakładce Więcej.</p>}
       <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
@@ -349,7 +373,7 @@ function TaxView({ m }: { m: Model }) {
 /* ------------------------------------------------------------------ optymalizacja */
 function Optimize({ m }: { m: Model }) {
   const p = m.engine.pit38(YEAR)
-  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null).sort((a, b) => a.gain! - b.gain!)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
   const losses = taxed.filter(h => h.gain! < 0)
   const room = Math.max(0, p.income - p.lossDeduction)
   const usable = Math.min(-losses.reduce((s, h) => s + h.gain!, 0), room)
@@ -451,7 +475,7 @@ function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind
 
 function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
   const ov = useOkiOverrides()
-  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
   const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0), [years, setYears] = useState(20)
   const [ret, setRet] = useState(6), [div, setDiv] = useState(0), [qual, setQual] = useState(false)
