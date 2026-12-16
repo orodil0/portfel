@@ -47,6 +47,18 @@ describe('#32 A: ceny z pliku notowań per symbol', () => {
     expect(await again.refreshQuotes(['AAA.PL'], true)).toMatchObject({ ok: true, updated: 1 })
     clock.mockRestore()
   })
+  it('#66: odbudowa serii (nowa wersja pliku) odświeża tylko pamięć notowań – cena ręczna i operacje zostają', async () => {
+    vi.resetModules(); await db.meta.clear(); await db.prices.clear(); await db.tx.clear()
+    await db.prices.put({ symbol: 'AAA.PL', price: 77, currency: 'PLN', asOf: '2026-12-16T09:00:00Z', source: 'ręcznie' })
+    await db.tx.add({ account: 'A|1', date: '2026-12-01', type: 'BUY', symbol: 'AAA.PL', quantity: 1, price: 5, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+    let mod = await import('../src/feedData')
+    await mod.loadSeries('AAA.WA'); await mod.syncPrices(['AAA.PL'])
+    idx = { ...idx, updated: '2026-12-16T10:00:00Z' }
+    vi.resetModules(); mod = await import('../src/feedData')
+    await mod.loadSeries('AAA.WA'); await mod.syncPrices(['AAA.PL'])
+    expect(await db.prices.get('AAA.PL')).toMatchObject({ price: 77, source: 'ręcznie' })
+    expect(await db.tx.count()).toBe(1)
+  })
   it('nowa wersja pliku notowań tego samego dnia (dociągnięta historia) = nowe pobranie', async () => {
     vi.resetModules(); await db.meta.clear()
     let mod = await import('../src/feedData')
