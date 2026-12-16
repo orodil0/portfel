@@ -34,6 +34,8 @@ export interface Performance {
   deposits: number; withdrawals: number; transfersIn: number; openingInKind: number; netInvested: number
   holdingsValue: number; cashValue: number; endValue: number; missingPrices: number
   result: number; resultPct: number | null; xirr: number | null
+  /** Liczba pozycji z historii bez wyceny: kwota `result` jest wtedy zaniżona o nieznaną wartość, a % i XIRR nie są liczone (#58). */
+  incomplete: number
   /** Suma wniesionych pieniędzy i papierów (podstawa % wyniku). */
   paidIn: number
   parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
@@ -83,6 +85,8 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   for (const h of known) { openingInKind += h.cost; flows.push({ date: h.firstLot, amount: -h.cost }) }
   const holdingsValue = mine.reduce((s, h) => s + (h.value ?? 0), 0)
   const missingPrices = mine.filter(h => h.value === null).length
+  // pozycja kupiona w historii, której wartości nie znamy: brak ceny to nie strata – wynik jest wtedy niemiarodajny
+  const incomplete = mine.filter(h => h.value === null && !h.fromReport).length
   const cash: Performance['cash'] = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([k, amount]) => {
     const [account, currency] = k.split('§')
     return { account, currency, amount, pln: amount * fx.rate(currency, today, false) }
@@ -106,6 +110,6 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
-    result, resultPct: paidIn > 0 ? (result / paidIn) * 100 : null, paidIn, xirr: xirr(flows), parts, cash,
+    result, resultPct: paidIn > 0 && !incomplete ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete ? null : xirr(flows), incomplete, parts, cash,
     untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))] }
 }

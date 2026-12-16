@@ -18,7 +18,11 @@ export interface AccountState {
   empty: boolean
 }
 
-export function accountState(m: { engine: TaxEngine; tx: Tx[]; holdings: Holding[]; fx: FX; reports: Snapshot[] }, account: string): AccountState {
+export function accountState(m: { engine: TaxEngine; tx: Tx[]; holdings: Holding[]; fx: FX; reports: Snapshot[]; unpriced?: { account: string; items: { what: string; amount: number; currency: string | null }[] }[] }, account: string): AccountState {
+  // rachunek wyłączony z przeliczenia (brak kursu, #57): znamy tylko kwoty źródłowe – na pewno nie jest „pusty”
+  const u = m.unpriced?.find(x => x.account === account)
+  if (u) return { positions: u.items.filter(x => x.currency === null).map(x => ({ symbol: x.what, name: x.what, quantity: x.amount, value: null })),
+    cash: u.items.filter(x => x.what === 'wolne środki' && x.currency).map(x => ({ currency: x.currency!, amount: x.amount })), cashUnknown: false, empty: !u.items.length }
   const only = (a: string) => a === account
   const p = performance(m.engine, m.tx, m.holdings, m.fx, only, undefined, m.reports)
   const positions = m.holdings.filter(h => h.account === account && Math.abs(h.quantity) > 1e-6)

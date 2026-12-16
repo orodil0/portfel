@@ -6,34 +6,87 @@ const API = (c: string, s: string, e: string) => `https://api.nbp.pl/api/exchang
 const day = (d: Date) => d.toISOString().slice(0, 10)
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return day(d) }
 
-let nbpDown = false  // po pierwszym błędzie sieci nie ponawiamy w tej sesji
+/** Po błędzie sieci nie ponawiamy od razu, ale po kilku minutach próbujemy znowu (odzyskanie sieci bez restartu aplikacji). */
+let nbpDownAt = 0
+const RETRY_MS = 5 * 60_000
+/** Końcówka serii (dzisiejsza tabela jeszcze nieopublikowana): pytamy najwyżej raz na pół godziny na walutę. */
+const tailAsked = new Map<string, number>()
+const TAIL_MS = 30 * 60_000
+export function resetFxSession() { nbpDownAt = 0; tailAsked.clear() }
+
+const num = (d: string) => +d.replace(/-/g, '')
+const str = (n: number) => { const t = String(n); return `${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}` }
+/** Zakres dni faktycznie sprawdzony w NBP dla waluty (klucz „@EUR” w pamięci kursów): od–do jako RRRRMMDD. */
+const covKey = (ccy: string) => '@' + ccy
 
 export class FX {
   errors: string[] = []
+  private noted = new Set<string>()
   constructor(public cache: FxCache = {}, public fallback: Record<string, number> = {}, private fetcher: Fetcher | null = globalThis.fetch?.bind(globalThis) ?? null) {}
 
-  /** Pobiera przedział (z zapasem 14 dni wstecz), w kawałkach po 93 dni. */
-  async ensure(ccy: string, from: string, to: string) {
+  /** Zakres sprawdzony u źródła (nie mylić z datą ostatniego kursu w pamięci). */
+  covered(ccy: string): { from: string; to: string } | null {
+    const c = this.cache[covKey(ccy.toUpperCase())]
+    return c && c.from && c.to ? { from: str(c.from), to: str(c.to) } : null
+  }
+
+  /**
+   * Dociąga brakujące części przedziału (z zapasem 14 dni wstecz), w kawałkach po 93 dni.
+   * Pamięta, jaki zakres został POMYŚLNIE sprawdzony w NBP – sam ostatni kurs w pamięci nie dowodzi, że nowszej tabeli nie ma (#56).
+   * Błąd HTTP nie zamyka zakresu: zostaje do ponownego sprawdzenia.
+   */
+  async ensure(ccy: string, from: string, to: string, today = day(new Date())) {
     ccy = ccy.toUpperCase()
-    if (ccy === 'PLN' || !this.fetcher || nbpDown) return
+    if (ccy === 'PLN' || !this.fetcher) return
+    if (nbpDownAt && Date.now() - nbpDownAt < RETRY_MS) return
     const series = (this.cache[ccy] ??= {})
-    let s = addDays(from.slice(0, 10), -14)
-    const end = to.slice(0, 10)
-    const have = Object.keys(series).sort()
-    if (have.length && have[0] <= addDays(s, 5) && have[have.length - 1] >= addDays(end, -4)) return
-    while (s <= end) {
-      const e = addDays(s, 92) < end ? addDays(s, 92) : end
-      try {
-        const r = await this.fetcher(API(ccy, s, e))
-        if (r.ok) for (const row of (await r.json()).rates) series[row.effectiveDate] = row.mid
-        else if (r.status !== 404) this.errors.push(`NBP ${ccy} ${s}..${e}: HTTP ${r.status}`)
-      } catch (ex) {
-        this.errors.push(`NBP niedostępny (${ccy}): ${ex}`)
-        this.fetcher = null
-        nbpDown = true
-        return
+    const s = addDays(from.slice(0, 10), -14)
+    const end = to.slice(0, 10) > today ? today : to.slice(0, 10)
+    if (s > end) return
+    let cov = this.covered(ccy)
+    if (!cov) {
+      // pamięć sprzed śledzenia zakresu: uznajemy za sprawdzony ciąg kursów bez dziur dłuższych niż 6 dni (NBP nie ma takich przerw),
+      // bez ostatnich 30 dni – końcówkę i wszystko za pierwszą dziurą sprawdzamy ponownie
+      const have = Object.keys(series).sort()
+      if (have.length > 1) {
+        let last = have[0]
+        for (const d of have.slice(1)) { if ((Date.parse(d) - Date.parse(last)) / 864e5 > 6) break; last = d }
+        const to = addDays(last, -30)
+        if (to > have[0]) { this.cache[covKey(ccy)] = { from: num(have[0]), to: num(to) }; cov = this.covered(ccy) }
       }
-      s = addDays(e, 1)
+    }
+    const jobs: { from: string; to: string; side: 'all' | 'head' | 'tail' }[] = []
+    if (!cov) jobs.push({ from: s, to: end, side: 'all' })
+    else {
+      if (s < cov.from) jobs.push({ from: s, to: addDays(cov.from, -1), side: 'head' })
+      if (end > cov.to) {
+        const f = addDays(cov.to, 1)
+        // sama dzisiejsza tabela, której jeszcze nie ma: nie pytaj przy każdym przeliczeniu
+        if (!(f === today && Date.now() - (tailAsked.get(ccy) ?? 0) < TAIL_MS)) jobs.push({ from: f, to: end, side: 'tail' })
+      }
+    }
+    for (const job of jobs) {
+      let c = job.from, okTo: string | null = null, failed = false
+      while (c <= job.to) {
+        const e = addDays(c, 92) < job.to ? addDays(c, 92) : job.to
+        try {
+          const r = await this.fetcher(API(ccy, c, e))
+          if (r.ok) for (const row of (await r.json()).rates) series[row.effectiveDate] = row.mid
+          else if (r.status !== 404) { this.errors.push(`NBP ${ccy} ${c}..${e}: HTTP ${r.status}`); failed = true; break }
+        } catch (ex) {
+          this.errors.push(`NBP niedostępny (${ccy}): ${ex}`)
+          nbpDownAt = Date.now()
+          return
+        }
+        okTo = e
+        c = addDays(e, 1)
+      }
+      if (job.to === today) tailAsked.set(ccy, Date.now())
+      // dzisiejszy dzień uznajemy za sprawdzony dopiero, gdy tabela z dzisiaj faktycznie przyszła
+      const confirmed = okTo === null ? null : okTo === today && series[today] === undefined ? addDays(today, -1) : okTo
+      const cur = this.covered(ccy)
+      if (job.side === 'head') { if (!failed && cur) this.cache[covKey(ccy)] = { from: num(job.from), to: num(cur.to) } }
+      else if (confirmed && confirmed >= job.from) this.cache[covKey(ccy)] = { from: num(cur ? cur.from : job.from), to: num(confirmed) }
     }
   }
 
@@ -44,7 +97,15 @@ export class FX {
     const series = this.cache[ccy] ?? {}
     let best: string | null = null
     for (const k in series) if ((dayBefore ? k < key : k <= key) && (!best || k > best)) best = k
-    if (best && (Date.parse(key) - Date.parse(best)) / 864e5 <= 10) return series[best]
+    if (best && (Date.parse(key) - Date.parse(best)) / 864e5 <= 10) {
+      // kurs z pamięci, ale dni tuż przed datą nie zostały potwierdzone w NBP: mogła wyjść nowsza tabela
+      const cov = this.covered(ccy)
+      if (cov && cov.to < addDays(key, -1) && best <= cov.to && !this.noted.has(ccy)) {
+        this.noted.add(ccy)
+        this.errors.push(`Kurs ${ccy} na ${key}: użyto tabeli z ${best}; nowszych tabel NBP nie udało się potwierdzić (sprawdzono do ${cov.to})`)
+      }
+      return series[best]
+    }
     if (this.fallback[ccy]) {
       this.errors.push(`Brak kursu NBP ${ccy} na ${key}, użyto zapasowego ${this.fallback[ccy]}`)
       return this.fallback[ccy]

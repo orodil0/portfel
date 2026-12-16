@@ -175,8 +175,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
-        <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(perf.paidIn > 0 ? perf.result : null)}>{perf.paidIn > 0 ? zl(perf.result) : '—'}</b>
-          <span>{perf.paidIn > 0 ? <a href="#wynik" title="Procent od wniesionych pieniędzy; rocznie = XIRR. Kliknij, żeby zobaczyć rozbicie na rachunki.">{pc(perf.resultPct)}{perf.xirr !== null && <> · {pc(perf.xirr * 100)}/rok</>} ›</a> : 'brak danych o wpłatach'}</span></section>
+        <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete ? zl(perf.result) : '—'}</b>
+          <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Procent od wniesionych pieniędzy; rocznie = XIRR. Kliknij, żeby zobaczyć rozbicie na rachunki.">{pc(perf.resultPct)}{perf.xirr !== null && <> · {pc(perf.xirr * 100)}/rok</>} ›</a> : 'brak danych o wpłatach'}</span></section>
         {summary ? <>
           <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
@@ -240,7 +240,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${oldest.symbol})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {oldest.symbol}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
-        <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+        <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}

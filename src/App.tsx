@@ -36,11 +36,33 @@ function download(name: string, text: string, type = 'text/plain') {
   a.download = name; a.click(); URL.revokeObjectURL(a.href)
 }
 
+/** Rachunki bez kursu waluty (#57): pokazujemy to, co wiemy, w walucie źródłowej – bez przeliczenia na zł. */
+function UnpricedCard({ m }: { m: Model }) {
+  if (!m.unpriced.length) return null
+  return (
+    <div className="card warn">
+      <b>Bez przeliczenia na zł: {m.unpriced.map(u => u.label).join(', ')}</b>
+      <p className="small">Brakuje kursu waluty, więc te rachunki nie wchodzą do wartości, wyniku ani podatku poniżej. Pozostałe rachunki są policzone normalnie.
+        Gdy kurs wróci (internet albo kurs zapasowy w zakładce Więcej), kwoty przeliczą się same – bez ponownego importu.</p>
+      {m.unpriced.map(u => (
+        <div key={u.account} className="small">
+          <b>{u.label}</b> <span className="muted">– {u.reason}</span>
+          <ul>{u.items.map((x, i) => <li key={i}>{x.what}: <span className="num">{x.currency ? `${n2(x.amount)} ${x.currency}` : `${qty(x.amount)} szt.`}</span></li>)}
+            {!u.items.length && <li className="muted">brak pozycji i środków</li>}</ul>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function App() {
   const [tab, setTab] = useState<Tab>('portfel')
   const [model, setModel] = useState<Model | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  // #57: gdy przeliczenie się nie uda, na ekranie zostaje ostatnie udane – z wyraźną godziną, żeby stare kwoty nie udawały bieżących
+  const [built, setBuilt] = useState<string | null>(null)
+  const [stale, setStale] = useState(false)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
   const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts'), db.meta.get('reportDates'), db.meta.get('txEdits')]); return Math.random() })
@@ -48,8 +70,8 @@ export default function App() {
     if (stamp === undefined) return
     const id = ++buildSeq
     setBusy(true)
-    buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null) } })
-      .catch(e => { if (id === buildSeq) setErr(String(e)) }).finally(() => { if (id === buildSeq) setBusy(false) })
+    buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
+      .catch(e => { if (id === buildSeq) { setErr(String(e)); setStale(true) } }).finally(() => { if (id === buildSeq) setBusy(false) })
   }, [stamp])
 
   // raz na sesję: bieżące ceny pozycji z dziennego pliku notowań
@@ -64,8 +86,10 @@ export default function App() {
   return (
     <div className="app">
       <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
-      {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
+      {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}
+        {stale && model && built && <p className="small"><b>Widzisz ostatnie udane wyliczenie z {date(built)}, godz. {new Date(built).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}.</b> Dane zmieniły się od tego czasu – kwoty poniżej mogą być nieaktualne.</p>}</div>}
       <main>
+        {model && <UnpricedCard m={model} />}
         <ImportLog />
         <SettingsCheckBanner />
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
@@ -634,7 +658,8 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
       <div className="kpis">
         <div className="kpi"><span>Wniesiono</span><b>{zl(p.paidIn)}</b><span className="muted">wypłacono {zl(Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn)))}</span></div>
         <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
-        <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>
+        {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
+          : <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>}
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a> albo dodaj zakupy.</p>}
@@ -642,10 +667,10 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
           <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(Math.max(0, -q.withdrawals - Math.min(0, q.transfersIn)))}</td>
           <td className="r">{zl(tr)}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
-          <td className={'r ' + sign(q.result)}>{q.paidIn > 0 ? <>{zl(q.result)}<div>{pct(q.resultPct)}</div></> : '—'}</td>
+          <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? <>{zl(q.result)}<div>{pct(q.resultPct)}</div></> : '—'}</td>
           <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
       </tbody></table><p className="small muted">Przelewy między rachunkami XTB liczą się w rachunku jako wpłata lub wypłata, a w sumie się znoszą.</p></div>}
-      <details className="small" open><summary>Skąd ten wynik</summary>
+      <details className="small" open={!p.incomplete}><summary>Skąd ten wynik{p.incomplete > 0 && ' (niepełny – bez pozycji bez ceny)'}</summary>
         {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
         {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
         {p.openingInKind !== 0 && row('Papiery wniesione', p.openingInKind, 'bilans otwarcia i pozycje z raportu o znanym koszcie, np. obligacje po 100 zł', true)}
@@ -656,7 +681,8 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
         {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
       </details>
-      {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Uzupełnij je w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>}
+      {p.incomplete > 0 ? <p className="small warn">{p.incomplete} {p.incomplete === 1 ? 'pozycja kupiona w historii nie ma' : 'pozycji kupionych w historii nie ma'} ceny, więc nie znamy {p.incomplete === 1 ? 'jej' : 'ich'} wartości. Wynik, procent i XIRR nie są pokazywane, bo brak ceny to nie strata. Uzupełnij ceny w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>
+        : p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji z raportu bez ceny – nie wchodzą do wartości ani do wyniku. Uzupełnij je w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>}
       <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
     </div>
   )
