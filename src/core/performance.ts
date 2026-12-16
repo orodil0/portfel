@@ -8,6 +8,7 @@
 import type { Snapshot, Tx } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
+import { checkTransfers, type TransferCheck } from './transfers'
 
 export interface CashFlow { date: string; amount: number } // z perspektywy inwestora: wpłata < 0, wypłata i wartość końcowa > 0
 
@@ -44,15 +45,16 @@ export interface Performance {
   /** Wartość rachunków bez historii operacji (z raportu): wchodzi do wartości portfela, ale nie do wyniku i XIRR. */
   untracked: number
   untrackedAccounts: string[]
+  /** #64: przelewy własne bez pary; `preliminary` = wynik i XIRR wstępne do wyjaśnienia drugiej strony. */
+  transfers: TransferCheck
 }
 
 /**
- * @param keep które rachunki wchodzą do zestawienia; przelewy (TRANSFER) między rachunkami z tego zbioru są neutralne,
- *             a przelewy do/z rachunku spoza zbioru liczone są jak wpłata/wypłata.
+ * @param keep które rachunki wchodzą do zestawienia. Każdy przelew (TRANSFER) jest przepływem na swoim rachunku (#64):
+ *             obie strony w zbiorze znoszą się rachunkowo, samotna strona liczy się jak wpłata/wypłata – nigdy jak zysk.
+ *             Wynik nie zależy od tego, czy w bazie są inne, niezwiązane rachunki.
  */
 export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = []): Performance {
-  const all = new Set(tx.map(t => t.account))
-  const whole = [...all].every(keep)
   const flows: CashFlow[] = []
   let deposits = 0, withdrawals = 0, transfersIn = 0, openingInKind = 0
   const bal = new Map<string, number>() // klucz: rachunek§waluta
@@ -76,7 +78,7 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
     if (e.source === 'opening' && (e.type === 'DEPOSIT' || e.type === 'WITHDRAWAL')) { openingInKind += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
     else if (e.type === 'DEPOSIT') { deposits += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
     else if (e.type === 'WITHDRAWAL') { withdrawals += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
-    else if (e.type === 'TRANSFER' && !whole) { transfersIn += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
+    else if (e.type === 'TRANSFER') { transfersIn += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
   }
   const mine = holdings.filter(h => keep(h.account))
   // pozycje z raportu o znanym koszcie (obligacje: liczba × 100 zł, koszt wpisany ręcznie) wchodzą do wyniku:
@@ -111,5 +113,6 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
     result, resultPct: paidIn > 0 && !incomplete ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete ? null : xirr(flows), incomplete, parts, cash,
-    untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))] }
+    untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))],
+    transfers: checkTransfers(engine.cash.filter(e => e.type === 'TRANSFER'), keep) }
 }

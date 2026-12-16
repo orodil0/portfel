@@ -45,9 +45,10 @@ export function heldReturn(points: Point[], from: string, firstLot: string | und
 
 /**
  * Wartość wybranych rachunków (papiery + gotówka, w PLN) w podanych dniach oraz przepływy zewnętrzne od poprzedniej daty.
- * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione), a gdy `whole` = false także przelew własny.
+ * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione) i każdy przelew własny – ta sama reguła co w wyniku (#64):
+ * dwie strony w zbiorze znoszą się, samotna strona nie tworzy zysku. Parametr `_whole` zostaje dla zgodności wywołań.
  */
-export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: PriceAt, fx: FX, dates: string[], whole: boolean,
+export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: PriceAt, fx: FX, dates: string[], _whole: boolean,
   /** Ostatnia znana cena waloru bez notowań historycznych: wartość między zakupem a tą ceną rozkładamy liniowo (szacunek zamiast skoku w ostatnim dniu). */
   lastKnown?: (symbol: string) => { value: number; currency: string; date: string } | null) {
   const rates = new Map<string, number>()
@@ -76,7 +77,7 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
         add(qty, s, -t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
       } else {
         add(cash, t.currency, t.amount)
-        if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || (t.type === 'TRANSFER' && !whole)) ext(day(t.date), t.amount * r)
+        if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER') ext(day(t.date), t.amount * r)
       }
     }
     let value = 0
