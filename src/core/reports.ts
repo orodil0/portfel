@@ -1,10 +1,13 @@
 import type { Price, Snapshot } from './types'
+import { BOND_NOMINAL, bondInfo } from './bonds'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
 
 /** Pozycje rachunku znanego tylko z raportu. Koszt z raportu, gdy jest; bez niego wynik na pozycji jest nieznany.
  *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
-export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString()): Holding[] {
+export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
+
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>): Holding[] {
   const agg = new Map<string, Holding>()
   for (const p of s.positions) {
     const rate = p.valueCurrency === 'PLN' ? 1 : fx.rate(p.valueCurrency, s.asOf, false)
@@ -13,10 +16,17 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
       gain: 0, gainPct: null, fromReport: s.asOf, category: p.category }
     h.quantity += p.quantity; h.value! += p.value * rate
     if (p.noPrice) (h as any).noPrice = true
-    if (p.cost === null || h.gain === null) { h.gain = null; h.cost += p.value * rate } else h.cost += p.cost
+    // obligacje detaliczne bez kosztu w raporcie: koszt = liczba × 100 zł (cena emisyjna), zakup = wykup − okres serii
+    const bond = p.cost === null && p.valueCurrency === 'PLN' ? bondInfo(p.symbol) : null
+    const cost = bond ? p.quantity * BOND_NOMINAL : p.cost
+    if (bond) { h.costNominal = true; if (h.firstLot === s.asOf || bond.bought < h.firstLot) h.firstLot = bond.bought }
+    if (cost === null || h.gain === null) { h.gain = null; h.cost += p.value * rate } else h.cost += cost
     agg.set(p.symbol, h)
   }
   return [...agg.values()].map(h => {
+    // koszt wpisany przez użytkownika (raport go nie podaje): łącznie w zł dla pozycji na tym rachunku
+    const manual = costs?.[costKey(h.account, h.symbol)]
+    if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       const pr = prices?.get(h.symbol)

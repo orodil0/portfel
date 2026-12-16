@@ -11,8 +11,8 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
-import { MissingPrices, PriceList } from './ui/Prices'
-import { assets, scopeKeep, scopeOptions } from './core/view'
+import { MissingCosts, MissingPrices, PriceList } from './ui/Prices'
+import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
 import { reportState } from './core/reports'
 import { CLS_VERIFIED, classify, type Cls } from './core/classify'
@@ -37,7 +37,7 @@ export default function App() {
   const [err, setErr] = useState<string | null>(null)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback')]); return Math.random() })
+  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts')]); return Math.random() })
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
@@ -347,6 +347,7 @@ function Portfolio({ m }: { m: Model }) {
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
+      <MissingCosts holdings={hs} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
@@ -371,7 +372,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
-              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : 'koszt nieznany'}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}</div></>}</td></tr>) })}
+              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <> · śr. {pct(a.annualPct)}/rok</>}</div>{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td></tr>) })}
           {cash.map(c => (
             <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
@@ -910,6 +911,7 @@ function More({ m }: { m: Model | null }) {
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
+        {m && <MissingCosts holdings={m.holdings} />}
         <PriceList prices={prices} />
       </div>
       <FxCard />

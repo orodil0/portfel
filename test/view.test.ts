@@ -35,8 +35,13 @@ describe('widok portfela', () => {
   it('pozycje z raportu: wartość znana, wynik tylko gdy jest koszt', () => {
     const r = reportHoldings(report, engine, fx)
     expect(r.find(h => h.symbol === 'ETFX')!.gain).toBe(50)
-    expect(r.find(h => h.symbol === 'EDO0130')!.gain).toBeNull()
+    // obligacje bez kosztu w raporcie: koszt = liczba × 100 zł, zakup szacowany z serii (EDO = 10 lat przed wykupem)
+    const edo = r.find(h => h.symbol === 'EDO0130')!
+    expect(edo.gain).toBe(50)
+    expect(edo.costNominal).toBe(true)
+    expect(edo.firstLot).toBe('2020-01-01')
     expect(r.every(h => h.fromReport === '2026-01-02')).toBe(true)
+    expect(r.find(h => h.symbol === 'ETFX')!.firstLot).toBe('2026-01-02')
   })
   it('wolne środki per rachunek; rachunek z raportu w wartości, ale nie w wyniku', () => {
     const p = performance(engine, tx, holdings, fx, () => true, '2026-01-02', [report])
@@ -54,7 +59,9 @@ describe('widok portfela', () => {
     const bonds = together.find(a => a.name === 'Obligacje skarbowe')!
     expect(bonds.symbols.sort()).toEqual(['EDO0130', 'TOS0128'])
     expect(bonds.value).toBe(1560)
-    expect(bonds.gain).toBeNull()
+    expect(bonds.gain).toBe(60)
+    expect(bonds.gainPct).toBeCloseTo(4)
+    expect(bonds.annualPct).not.toBeNull()
     expect(assets(holdings, false).some(a => a.name === 'Obligacje skarbowe')).toBe(false)
     const aaa = together.find(a => a.name === 'AAA')!
     expect(aaa.gainPct).toBeCloseTo(20)

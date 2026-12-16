@@ -40,3 +40,20 @@ import { guessCurrency } from '../src/ui/Prices'
 describe('waluta podpowiadana dla brakującej ceny', () => {
   it('z końcówki symbolu', () => { expect(guessCurrency('ANT.US')).toBe('USD'); expect(guessCurrency('SAP.DE')).toBe('EUR'); expect(guessCurrency('CDR.PL')).toBe('PLN'); expect(guessCurrency('PKOBP')).toBe('PLN') })
 })
+import { costKey } from '../src/core/reports'
+describe('koszt zakupu wpisany dla pozycji z raportu', () => {
+  it('łączny koszt daje zysk; bez wpisu koszt nieznany', () => {
+    const s = buildManualReport(a, '2026-12-01', [row({ price: 15 })], null, undefined, '2026-12-16')
+    expect(reportHoldings(s, engine, fx)[0].gain).toBeNull()
+    const [h] = reportHoldings(s, engine, fx, undefined, '2026-12-16', { [costKey(a.key, 'X')]: 120 })
+    expect(h.cost).toBe(120)
+    expect(h.gain).toBe(30)
+    expect(h.costManual).toBe(true)
+  })
+  it('wpis nadpisuje koszt obligacji liczony z ceny emisyjnej (np. zamiana po 99,90 zł)', () => {
+    const s = buildManualReport(a, '2026-12-01', [row({ symbol: 'EDO0130', name: 'EDO0130', price: 110 })], null, undefined, '2026-12-16')
+    expect(reportHoldings(s, engine, fx)[0].gain).toBe(100)
+    const [h] = reportHoldings(s, engine, fx, undefined, '2026-12-16', { [costKey(a.key, 'EDO0130')]: 999 })
+    expect(h.gain).toBeCloseTo(101)
+  })
+})

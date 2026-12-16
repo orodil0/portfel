@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Model } from '../model'
 import type { Performance } from '../core/performance'
-import { assets } from '../core/view'
+import { assets, isBond } from '../core/view'
 import { periodGain, pointAt, sampleDates, twr, valueSeries } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
@@ -126,8 +126,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const restList = list.slice(14)
   const sumGain = (xs: typeof list) => xs.some(a => a.gain === null) ? null : xs.reduce((s, a) => s + a.gain!, 0)
   const sumCost = (xs: typeof list) => xs.reduce((s, a) => s + a.cost, 0)
-  const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', ') })),
-    ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '' } })()] : [])]
+  const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', '), annual: a.parts.every(isBond) ? a.annualPct : null })),
+    ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '', annual: null as number | null } })()] : [])]
   const rects = squarify(tiles.map(t => t.value))
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
@@ -165,8 +165,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / cap); return (
             <div key={t.name} className={'tile ' + (t.ret === null ? 'none' : t.ret >= 0 ? 'up' : 'down') + (k > 0.45 ? ' strong' : '')}
               style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
-              title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}` : ''}, ${pc(t.ret)}`}>
-              <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}</div>) })}
+              title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
+              <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
         </div>
         <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${period}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
