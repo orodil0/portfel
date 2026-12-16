@@ -114,3 +114,47 @@ export function reconcileXtb(l: XtbLedger) {
     .filter(d => Math.abs(d.ledger - d.reported) > 1e-6)
   return { diffs, cash: +cash.toFixed(2), reportedCash: l.reportedCash, cashDiff: l.reportedCash === null ? null : +(cash - l.reportedCash).toFixed(2) }
 }
+
+/** Ocena, czy import może bezpiecznie zastąpić dane XTB z wersji 0.1 (audyt #8, wariant właściciela). */
+export interface XtbReplaceRisk {
+  oldCount: number
+  rawCount: number
+  oldRange: [string, string] | null
+  fileRange: [string, string] | null
+  /** Stare operacje kupna/sprzedaży, których nie ma w pliku (data + papier + ilość). */
+  uncovered: { date: string; type: string; symbol: string; quantity: number }[]
+  /** Powody wątpliwości; pusta lista = zastąpienie bezpieczne. */
+  reasons: string[]
+}
+
+const day = (d: string) => d.slice(0, 10)
+const range = (tx: Tx[]): [string, string] | null => tx.length ? [day(tx.reduce((a, t) => t.date < a ? t.date : a, tx[0].date)), day(tx.reduce((a, t) => t.date > a ? t.date : a, tx[0].date))] : null
+
+/**
+ * Zastąpienie starej historii wymaga dowodu kompletności nowej: plik ma operacje, saldo kontrolne istnieje
+ * i zgadza się, pozycje zgadzają się z raportem, a każda stara operacja kupna/sprzedaży ma odpowiednik w pliku.
+ * Brak danych do porównania NIE oznacza zgodności.
+ */
+export function xtbReplaceRisk(old: Tx[], rawCount: number, l: XtbLedger, r = reconcileXtb(l)): XtbReplaceRisk {
+  const reasons: string[] = []
+  const trades = (tx: Tx[]) => {
+    const m = new Map<string, number>()
+    for (const t of tx) if ((t.type === 'BUY' || t.type === 'SELL') && t.symbol) {
+      const k = `${day(t.date)}|${t.type}|${t.symbol}`; m.set(k, (m.get(k) ?? 0) + t.quantity)
+    }
+    return m
+  }
+  const have = trades(l.tx)
+  const uncovered = [...trades(old)].filter(([k, q]) => (have.get(k) ?? 0) + 1e-6 < q)
+    .map(([k, q]) => { const [date, type, symbol] = k.split('|'); return { date, type, symbol, quantity: +(q - (have.get(k) ?? 0)).toFixed(6) } })
+  if (old.length || rawCount) {
+    if (!l.tx.length) reasons.push('plik nie zawiera żadnych operacji')
+    if (r.cashDiff === null) reasons.push('brak salda kontrolnego (wiersz Total) – nie da się sprawdzić kompletności')
+    else if (Math.abs(r.cashDiff) >= 0.01) reasons.push(`saldo gotówki z pliku różni się od raportu XTB o ${r.cashDiff}`)
+    if (r.diffs.length) reasons.push(`liczba papierów nie zgadza się z raportem (${r.diffs.map(d => d.symbol).join(', ')})`)
+    if (uncovered.length) reasons.push(`${uncovered.length} starych operacji kupna/sprzedaży nie ma w pliku`)
+    const o = range(old), f = range(l.tx)
+    if (o && f && o[0] < f[0]) reasons.push(`plik zaczyna się ${f[0]}, a dotychczasowa historia ${o[0]}`)
+  }
+  return { oldCount: old.length, rawCount, oldRange: range(old), fileRange: range(l.tx), uncovered, reasons }
+}
