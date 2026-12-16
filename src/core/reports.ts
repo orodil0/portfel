@@ -20,3 +20,13 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX): Holding[
     return h
   })
 }
+
+/** Stan rachunku z raportu na jego datę, w zł: papiery, gotówka, razem (#9 B). null = nieznane (brak salda albo ceny). */
+export function reportState(s: Snapshot, engine: TaxEngine, fx: FX) {
+  const hs = reportHoldings(s, engine, fx)
+  const securitiesKnown = hs.reduce((t, h) => t + (h.value ?? 0), 0)
+  const securities = hs.some(h => h.value === null) ? null : securitiesKnown
+  const c = s.cashCurrency ?? 'PLN'
+  const cash = s.cash === undefined ? null : c === 'PLN' ? s.cash : s.cash * fx.rate(c, s.asOf, false)
+  return { securities, securitiesKnown, cash, total: securities === null || cash === null ? null : securities + cash }
+}

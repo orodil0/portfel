@@ -12,6 +12,7 @@ import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
 import { assets, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
+import { reportState } from './core/reports'
 import { CLS_VERIFIED, classify, type Cls } from './core/classify'
 import type { Performance } from './core/performance'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
@@ -345,6 +346,7 @@ function Portfolio({ m }: { m: Model }) {
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
+      <ReportStates m={m} keep={keep} perf={p} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
   )
@@ -1041,5 +1043,30 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
       </details>}
       <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
     </div>
+  )
+}
+
+/** #9 B: bieżąca wycena rachunku obok ostatniego stanu z raportu (data, źródło, papiery + gotówka). Do kontroli – nie sumujemy. */
+function ReportStates({ m, keep, perf }: { m: Model; keep: (a: string) => boolean; perf: Performance }) {
+  const rows = m.snapshots.filter(s => keep(s.account) && m.accounts.has(s.account)).map(s => {
+    const r = reportState(s, m.engine, m.fx)
+    const hs = m.holdings.filter(h => h.account === s.account)
+    const now = hs.reduce((t, h) => t + (h.value ?? 0), 0) + perf.cash.filter(c => c.account === s.account).reduce((t, c) => t + c.pln, 0)
+    return { s, r, now, missing: hs.filter(h => h.value === null).length }
+  })
+  if (!rows.length) return null
+  return (
+    <details className="card"><summary><b>Stan z ostatnich raportów</b> <span className="small muted">– do porównania z bieżącą wyceną, nie dodaje się do sumy</span></summary>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th className="l">Raport</th><th>Papiery</th><th>Gotówka</th><th>Razem z raportu</th><th>Wycena bieżąca</th></tr></thead>
+        <tbody>{rows.map(({ s, r, now, missing }) => <tr key={s.account}>
+          <td className="l">{m.engine.label(s.account)}</td>
+          <td className="l">{(s as { manual?: boolean }).manual ? 'stan ręczny' : s.broker} · {date(s.asOf)}</td>
+          <td className="r">{r.securities === null ? `${zl(r.securitiesKnown)} + brak ceny` : zl(r.securities)}</td>
+          <td className="r">{r.cash === null ? 'nieznana' : zl(r.cash)}</td>
+          <td className="r">{r.total === null ? '—' : zl(r.total)}</td>
+          <td className="r">{zl(now)}{missing > 0 && <div className="muted">bez {missing} poz.</div>}</td>
+        </tr>)}</tbody></table></div>
+      <p className="small muted">Wartości z raportu w zł po kursie NBP z dnia raportu. Różnica między raportem a bieżącą wyceną to nie tylko zmiana cen – także wpłaty, wypłaty i transakcje po dacie raportu.</p>
+    </details>
   )
 }

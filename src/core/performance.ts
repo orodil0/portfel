@@ -82,10 +82,10 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
     return { account, currency, amount, pln: amount * fx.rate(currency, today, false) }
   })
   const rep = reports.filter(r => keep(r.account))
-  for (const r of rep) if (r.cash) cash.push({ account: r.account, currency: 'PLN', amount: r.cash, pln: r.cash, fromReport: r.asOf })
+  for (const r of rep) if (r.cash) { const c = r.cashCurrency ?? 'PLN', pln = c === 'PLN' ? r.cash : r.cash * fx.rate(c, r.asOf, false); cash.push({ account: r.account, currency: c, amount: r.cash, pln, fromReport: r.asOf }) }
   const cashValue = cash.reduce((s, c) => s + c.pln, 0)
   const endValue = holdingsValue + cashValue
-  const untracked = mine.filter(h => h.fromReport).reduce((s, h) => s + (h.value ?? 0), 0) + rep.reduce((s, r) => s + (r.cash ?? 0), 0)
+  const untracked = mine.filter(h => h.fromReport).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => c.fromReport).reduce((s, c) => s + c.pln, 0)
   const netInvested = deposits + withdrawals + transfersIn + openingInKind
   const result = endValue - untracked - netInvested
   if (endValue - untracked > 0) flows.push({ date: today, amount: endValue - untracked })
