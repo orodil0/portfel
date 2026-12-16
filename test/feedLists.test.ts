@@ -26,5 +26,12 @@ describe('szeroka lista notowań', () => {
     expect(feedIdFor('PEP.US')).toEqual(['PEP'])
     expect(feedIdFor('IUSA.DE')).toEqual(['IUSA.DE'])
     expect(feedIdFor('UDVD.UK')).toEqual(['UDVD.UK', 'UDVD'])
+    expect(feedIdFor('MC.FR')).toEqual(['MC.PA'])
+  })
+  it('aliasy tickerów GPW: jeden ticker na nazwę, bez kolizji z identyfikatorami list', () => {
+    const names = Object.values(cfg.gpwAliases as Record<string, string>)
+    expect(names.filter((x, i) => names.indexOf(x) !== i)).toEqual([])
+    expect(Object.keys(cfg.gpwAliases).filter(t => Object.values(cfg.gpwTickers).includes(t))).toEqual([])
+    expect(cfg.gpwAliases['11B']).toBe('11BIT')
   })
 })

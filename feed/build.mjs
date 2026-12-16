@@ -26,6 +26,7 @@ const back = haveGpw ? backfillRange(gpwEarliest, BACK_TO, BACK_CHUNK) : null
 const gpwDays = [...(back ? weekdays(back.from, back.to) : []), ...weekdays(haveGpw ? iso(new Date(Date.now() - REFRESH * 864e5)) : start, today)]
 if (back) log(`GPW: dociągam historię ${back.from} – ${back.to}`)
 const gpw = {}
+const aliasOf = Object.fromEntries(Object.entries(cfg.gpwAliases ?? {}).map(([ticker, name]) => [name, ticker])) // nazwa z archiwum → ticker brokera
 let gpwErr = 0
 for (const day of gpwDays) {
   const [y, m, d] = day.split('-')
@@ -36,7 +37,7 @@ for (const day of gpwDays) {
       for (const row of parseGpwArchive(await r.text())) {
         const ticker = cfg.gpwTickers[row.name]
         const id = (ticker ?? row.name) + (kind === 'indeks' ? '' : '.WA')
-        ;(gpw[id] ??= { id, label: row.name, kind, currency: row.currency ?? 'PLN', points: [] }).points.push({ date: day, value: row.close })
+        ;(gpw[id] ??= { id, label: row.name, kind, currency: row.currency ?? 'PLN', points: [], ...(kind === 'akcja' && aliasOf[row.name] ? { ticker: aliasOf[row.name] } : {}) }).points.push({ date: day, value: row.close })
       }
     } catch (e) { gpwErr++; log('GPW', day, type, String(e)) }
     await sleep(process.env.FEED_FAST ? 0 : 250)
@@ -100,7 +101,7 @@ for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, method: PRICE_METHOD,
     ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), points: points.map(p => [p.date, p.value]) }
   await writeFile(`${OUT}/${slug(s.id)}.json`, JSON.stringify({ ...doc, points: undefined, p: doc.points }))
-  index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, last: points.at(-1) })
+  index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, ...(s.ticker ? { ticker: s.ticker } : {}), last: points.at(-1) })
 }
 for (const [k, prev] of Object.entries(existing)) if (!index.some(i => slug(i.id) === k)) index.push({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency, last: prev.points.at(-1) })
 await writeFile(`${OUT}/index.json`, JSON.stringify({ updated: new Date().toISOString(), method: PRICE_METHOD, count: index.length, items: index.sort((a, b) => a.id.localeCompare(b.id)) }))

@@ -2,7 +2,7 @@ import { getJson, type Fetcher, type Point, type Series } from './types'
 
 /** Dzienny plik notowań budowany przez GitHub Actions (feed/build.mjs) i serwowany z tej samej domeny co aplikacja.
  *  Źródła: archiwum GPW (akcje, indeksy), FRED (S&P 500), Yahoo (ETF-y, zagranica) – w kolejności priorytetu. */
-export interface FeedItem { id: string; label: string; kind: 'akcja' | 'indeks' | 'inne'; currency: string | null; last?: Point }
+export interface FeedItem { /** Ticker używany przez brokerów, gdy różni się od identyfikatora (GPW: 11B → 11BIT.WA). */ ticker?: string; id: string; label: string; kind: 'akcja' | 'indeks' | 'inne'; currency: string | null; last?: Point }
 /** Metoda ceny, której oczekuje aplikacja (#66) – zgodna z PRICE_METHOD w feed/parse.mjs. */
 export const PRICE_METHOD = 2
 export interface FeedIndex { updated: string; method?: number; count: number; items: FeedItem[] }
@@ -28,6 +28,7 @@ export function feedIdFor(symbol: string): string[] {
   if (sfx === 'US') return [root]
   if (sfx === 'DE') return [`${root}.DE`]
   if (sfx === 'NL') return [`${root}.AS`]
+  if (sfx === 'FR') return [`${root}.PA`]
   // symbol bez giełdy (mBank, PKO, wpis ręczny): najpierw GPW, potem instrument bez przyrostka (USA, indeksy), na końcu Xetra
   return sfx ? [s, root] : [`${s}.WA`, s, `${s}.DE`]
 }

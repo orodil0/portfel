@@ -58,7 +58,10 @@ export async function feedIdOf(symbol: string): Promise<string | null> {
   if (hit) return hit
   // nazwa skrócona z GPW (np. PKOBP → PKO.WA, CDPROJEKT → CDR.WA) – mBank i PKO podają nazwy, nie tickery
   const name = symbol.toUpperCase().replace(/\.(PL|WA)$/, '')
-  return idx.items.find(i => i.label?.toUpperCase() === name && i.id.endsWith('.WA'))?.id ?? null
+  // ticker brokera inny niż nazwa z archiwum GPW (np. XTB: 11B.PL → 11BIT.WA) – tylko dla symboli z GPW albo bez giełdy
+  const gpwLike = !symbol.includes('.') || /\.(PL|WA)$/i.test(symbol)
+  return idx.items.find(i => i.label?.toUpperCase() === name && i.id.endsWith('.WA'))?.id
+    ?? (gpwLike ? idx.items.find(i => i.ticker === name && i.id.endsWith('.WA'))?.id : undefined) ?? null
 }
 
 export async function seriesFor(symbol: string) {
