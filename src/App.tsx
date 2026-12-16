@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
 import { buildManualReport, rowsFrom, type ManualRow } from './core/manualReport'
@@ -11,6 +12,7 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { syncPrices } from './feedData'
+import { UpdateBanner, VersionCard } from './ui/Update'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -38,6 +40,8 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('portfel')
   const [model, setModel] = useState<Model | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Miejsce na pasek widoku na samej górze strony (nad nagłówkiem i komunikatami). */
+  const [topbar, setTopbar] = useState<HTMLElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
@@ -61,14 +65,16 @@ export default function App() {
 
   return (
     <div className="app">
+      <div ref={setTopbar} style={{ display: 'contents' }} />
       <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
       <main>
+        <UpdateBanner />
         <ImportLog />
         <SettingsCheckBanner />
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
-            {tab === 'portfel' && <Portfolio m={model} />}
+            {tab === 'portfel' && <Portfolio m={model} topbar={topbar} />}
             {tab === 'podatek' && <TaxView m={model} />}
             {tab === 'optymalizacja' && <Optimize m={model} />}
             {tab === 'opakowania' && <Wrappers m={model} />}
@@ -335,7 +341,7 @@ function LayoutEditor({ layout, onDone }: { layout: Layout; onDone: () => void }
     </div>)
 }
 
-function Portfolio({ m }: { m: Model }) {
+function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
   const [scopeRaw, setScope] = useStored('portfel:widok', '*')
   const options = scopeOptions(m.accounts.values())
   const scope = options.some(o => o.value === scopeRaw) ? scopeRaw : '*'
@@ -372,12 +378,14 @@ function Portfolio({ m }: { m: Model }) {
   return (
     <>
       {/* Pasek narzędzi przyklejony do góry ekranu: wybór portfela; miejsce na kolejne przełączniki */}
+      {topbar && createPortal(
       <div className="toolbar" role="toolbar" aria-label="Widok portfela">
         <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
           <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
         <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}</span>
         <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
-      </div>
+      </div>,
+      topbar)}
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
       <WrapperCheck m={m} />
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
@@ -1079,6 +1087,7 @@ function More({ m }: { m: Model | null }) {
   const [restore, setRestore] = useState<Restore | null>(null)
   return (
     <>
+      <VersionCard />
       <ImportBox />
       <AccountsCard accounts={accounts} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
