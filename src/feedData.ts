@@ -9,11 +9,24 @@ const f = (url: string) => fetch(url)
 const fresh = (url: string) => fetch(url, { cache: 'no-cache' })
 let indexP: Promise<FeedIndex | null> | null = null
 const mem = new Map<string, Promise<Series | null>>()
+/** Po błędzie tego samego zasobu automatyczne próby czekają 5 minut; ręczne odświeżenie pomija odstęp (#32 B). */
+export const RETRY_MS = 5 * 60_000
+const failedAt = new Map<string, number>()
+/** Zasoby, dla których w tym odświeżeniu pokazujemy starą kopię zamiast świeżych danych. */
+const stale = new Set<string>()
+let force = false
+const blocked = (res: string) => !force && Date.now() - (failedAt.get(res) ?? -Infinity) < RETRY_MS
+const failed = (res: string) => { failedAt.set(res, Date.now()); stale.add(res) }
+const fine = (res: string) => { failedAt.delete(res); stale.delete(res) }
 
 export function loadIndex() {
-  // błąd sieci nie jest zapamiętywany na całą sesję – następne wywołanie spróbuje ponownie (#32)
-  return (indexP ??= feedIndex(fresh).then(async i => { await setMeta('feedIndex', i); return i })
-    .catch(async () => { indexP = null; return getMeta<FeedIndex | null>('feedIndex', null) }))
+  // błąd sieci nie jest zapamiętywany na całą sesję – kolejna próba po odstępie albo na żądanie użytkownika (#32)
+  const cached = () => getMeta<FeedIndex | null>('feedIndex', null)
+  if (!indexP && blocked('index')) { stale.add('index'); return cached() }
+  return (indexP ??= (async () => {
+    try { const i = await feedIndex(fresh); await setMeta('feedIndex', i); fine('index'); return i }
+    catch { indexP = null; failed('index'); return cached() }
+  })())
 }
 
 /** Szereg z pliku notowań; offline – ostatnia zapisana kopia. */
@@ -25,9 +38,11 @@ export function loadSeries(id: string): Promise<Series | null> {
       const cached = await getMeta<Series | null>(key, null)
       const idx = await loadIndex()
       // kopia aktualna tylko dla tej samej wersji pliku notowań (kilka aktualizacji dziennie, np. dociąganie historii)
-      if (cached && idx && (cached as Series & { feedUpdated?: string }).feedUpdated === idx.updated) return cached
+      if (cached && idx && !stale.has('index') && (cached as Series & { feedUpdated?: string }).feedUpdated === idx.updated) { fine(id); return cached }
+      if (blocked(id)) { mem.delete(id); stale.add(id); return cached }
       const v = idx ? `?v=${encodeURIComponent(idx.updated)}` : ''
-      try { const s = await feedSeries(id, u => f(u + v)); await setMeta(key, { ...s, feedUpdated: idx?.updated }); return s } catch { mem.delete(id); return cached }
+      try { const s = await feedSeries(id, u => f(u + v)); await setMeta(key, { ...s, feedUpdated: idx?.updated }); fine(id); return s }
+      catch { mem.delete(id); failed(id); return cached }
     })()
     mem.set(id, p)
   }
@@ -62,17 +77,20 @@ export async function loadInflation(from: string = HICP_FROM): Promise<Series | 
   try { const s = await eurostatHicp.series('PL', from, f); await setMeta(key, s); return s } catch { return cached }
 }
 
-/** Symbole już uzgodnione w tej sesji – nowe symbole (np. po pierwszym imporcie) pobieramy od razu (#32). */
+/** Symbole już uzgodnione w tym odświeżeniu – nowe symbole (np. po pierwszym imporcie) pobieramy od razu (#32). */
 const synced = new Set<string>()
-/** Raz na sesję: ustaw ceny pozycji z pliku notowań, jeśli są nowsze niż zapisane (także ręczne). */
+/** Ceny pozycji z pliku notowań, jeśli są nowsze niż zapisane. Cena nowsza albo ręczna z tej samej daty zostaje. */
 export async function syncPrices(symbols: string[]) {
   let n = 0
   for (const s of symbols) {
     if (synced.has(s)) continue
-    const series = await seriesFor(s)
+    const id = await feedIdOf(s)
+    if (!id) { if (!stale.has('index')) synced.add(s); continue } // nie ma go w pliku notowań – cena ręczna albo z raportu
+    const series = await loadSeries(id)
     const last = series?.points.at(-1)
-    if (!series || !last) continue // brak w indeksie albo chwilowy błąd – spróbujemy przy następnej zmianie danych
+    if (stale.has(id) || stale.has('index')) continue // stara kopia podczas awarii to nie odświeżenie – spróbujemy ponownie
     synced.add(s)
+    if (!series || !last) continue
     const cur = await db.prices.get(s)
     if (cur && cur.asOf.slice(0, 10) >= last.date) continue
     await db.prices.put({ symbol: s, price: last.value, currency: series.currency ?? cur?.currency ?? 'PLN', asOf: last.date, source: 'notowania' })
@@ -80,3 +98,26 @@ export async function syncPrices(symbols: string[]) {
   }
   return n
 }
+
+export interface QuotesRefresh { ok: boolean; updated: number; at: string; failed: number }
+/** Ostatnie w pełni udane odświeżenie notowań (ISO) – stara kopia użyta podczas awarii go nie przesuwa. */
+export const QUOTES_KEY = 'quotesRefreshed'
+let running: Promise<QuotesRefresh> | null = null
+/**
+ * Jawne odświeżenie (#32 B): sprawdza nową wersję pliku notowań także dla znanych symboli.
+ * `manual` (przycisk) pomija 5-minutowy odstęp po błędzie. Równoległe wywołania łączą się w jedno.
+ */
+export function refreshQuotes(symbols: string[], manual = false): Promise<QuotesRefresh> {
+  return (running ??= (async () => {
+    force = manual
+    try {
+      indexP = null; mem.clear(); synced.clear(); stale.clear()
+      const updated = await syncPrices(symbols)
+      const at = new Date().toISOString(), ok = stale.size === 0
+      if (ok) await setMeta(QUOTES_KEY, at)
+      return { ok, updated, at, failed: [...stale].filter(x => x !== 'index').length }
+    } finally { force = false; running = null }
+  })())
+}
+/** Czy dziś (czas lokalny) było już udane odświeżenie – do ponowienia raz dziennie po powrocie do karty. */
+export const refreshedToday = (last: string | null, now = new Date()) => !!last && new Date(last).toDateString() === now.toDateString()

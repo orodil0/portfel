@@ -1,15 +1,18 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Model } from '../model'
+import { useLive, type Model } from '../model'
+import { db } from '../db'
+import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, inCurrency, reportedSeries, periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { zl } from '../fmt'
+import { reportState } from '../core/reports'
 
 export const BENCH = [
   { id: 'SP500', label: 'S&P 500', long: 'S&P 500 (w zł)', fx: 'USD' },
@@ -79,7 +82,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const today = new Date().toISOString().slice(0, 10)
 
   // --- wynik okresu (TWR) i benchmark
-  let vsPts: ValuePoint[] = []
+  let vsPts: ValuePoint[] = [], reportedIn = 0
+  const valuations = useLive(() => db.valuations.toArray())
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = ''
   const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
@@ -93,10 +97,28 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       : `Wybrany początek ${dayPl(want)}, ale pierwsza operacja jest z ${dayPl(firstTx)} – wykres zaczyna się od niej.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     const dates = sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7)
-    const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
+    // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
+    const cur = new Map<string, { value: number; currency: string; asOf: string }>()
+    for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(h.symbol, { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
+    const priceAt = (s: string, d: string) => {
+      const c = cur.get(s)
+      if (c && d === today) return c
+      const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null
+      return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
+    }
     try {
-      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary)
-      mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost; vsPts = vs.points
+      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary, sym => { const c = cur.get(sym); return c ? { value: c.value, currency: c.currency, date: today } : null })
+      mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost
+      // wykres wartości obejmuje też rachunki znane tylko z raportów brokera – według dziennych wycen z raportów i ostatniego stanu
+      const reported = m.reports.filter(r => keep(r.account)).map(r => {
+        const pts = (valuations ?? []).filter(v => v.account === r.account && v.date < today).map(v => ({ date: v.date.slice(0, 10), value: v.total }))
+        const now = performance(m.engine, m.tx, m.holdings, m.fx, a => a === r.account, undefined, m.reports).endValue
+        const state = reportState(r, m.engine, m.fx).total
+        if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
+        return { points: [...pts, { date: today, value: now }] }
+      })
+      reportedIn = reported.length
+      vsPts = reported.length ? addSeries(vs.points, reportedSeries(reported, dates)) : vs.points
     } catch (e: any) { note = String(e?.message ?? e) }
     const b = summary ? data.bench : null
     if (summary && !b?.points.length) note += bench === 'HICP' ? ' Nie udało się pobrać danych o inflacji z Eurostatu – spróbuj później.' : ` Brak notowań benchmarku ${meta.label}.`
@@ -121,8 +143,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   let valLine: Point[] = [], paidLine: Point[] = [], valNote = ''
   if (vsPts.length > 1) try {
     const r = (d: string) => (valCcy === 'PLN' ? 1 : m.fx.rate(valCcy, d, false))
-    let paid = vsPts[0].value
-    vsPts.forEach((p, i) => { if (i) paid += p.flow; valLine.push({ date: p.date, value: p.value / r(p.date) }); paidLine.push({ date: p.date, value: paid / r(p.date) }) })
+    // kapitał liczony w walucie widoku: start po kursie z pierwszego dnia, każda wpłata i wypłata po kursie z dnia operacji (#65)
+    const c = inCurrency(vsPts, r); valLine = c.value; paidLine = c.paid
   } catch { valLine = []; paidLine = []; valNote = `Brak kursów NBP ${valCcy} dla tego okresu – sprawdź połączenie z internetem.` }
   const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
   const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
@@ -195,7 +217,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
-          {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
+          {atCost.length > 0 && <> Bez notowań historycznych, szacowane liniowo od kosztu zakupu do dzisiejszej ceny: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
       </div>),
     value: (<div key="value" className="card">
         <div className="row"><h3>Wartość portfela w czasie</h3>
@@ -207,8 +229,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
             lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
           : <p className="small muted">{valNote || (!hasTx ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
-        <p className="small muted">Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wartość na początku okresu plus wpłaty minus wypłaty – różnica między liniami to wynik.{valCcy !== 'PLN' && ` Przeliczone na ${valCcy} po średnim kursie NBP z każdego dnia, więc wykres pokazuje też zmiany kursu złotego.`}{atCost.length > 0 && ' Papiery bez notowań liczone po koszcie zakupu.'}
-          {vsPts.length > 1 && perf.endValue - vsPts.at(-1)!.value > 1 && <> Bez pozycji znanych tylko z raportów brokera (bez historii operacji, np. obligacje i ETF-y z raportu PKO): {zl(perf.endValue - vsPts.at(-1)!.value)} – dla nich nie da się odtworzyć wartości w czasie.</>}</p>
+        <p className="small muted">Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wartość na początku okresu plus wpłaty minus wypłaty – różnica między liniami to wynik.{valCcy !== 'PLN' && ` Wartość przeliczona na ${valCcy} po średnim kursie NBP z każdego dnia, wpłaty i wypłaty po kursie z dnia operacji – zmiana kursu złotego jest więc częścią wyniku, nie przepływem.`}{atCost.length > 0 && ` Bez notowań historycznych (${atCost.slice(0, 8).join(', ')}${atCost.length > 8 ? '…' : ''}): wartość między zakupem a dzisiejszą ceną rozłożona liniowo – to szacunek, nie rzeczywisty przebieg.`}
+          {reportedIn > 0 && ' Rachunki znane tylko z raportów brokera (bez historii operacji) wchodzą według wycen z raportów, a między raportami – liniowo (szacunek); ich pojawienie się w okresie liczę jak wpłatę, bo historia wpłat jest nieznana.'}
+          {vsPts.length > 1 && Math.abs(perf.endValue - vsPts.at(-1)!.value) > 1 && <> Różnica wobec wartości portfela: {zl(perf.endValue - vsPts.at(-1)!.value)} – pozycje bez ceny albo liczone po koszcie.</>}</p>
       </div>),
     map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">

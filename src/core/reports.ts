@@ -7,6 +7,9 @@ import type { Holding, TaxEngine } from './tax'
  *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
+/** Kategoria aktywa wpisanego kwotą w stanie ręcznym. */
+export const AMOUNT_ASSET = 'Aktywo (kwota)'
+
 export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>): Holding[] {
   const agg = new Map<string, Holding>()
   /** Wartość pozycji w walucie raportu – cena jednostkowa ma tę samą walutę co etykieta (#55). */
@@ -39,6 +42,15 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
       if (!pr) { h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
       h.price = pr.price; h.priceCurrency = pr.currency; h.priceAsOf = pr.asOf
       h.value = h.quantity * pr.price * (pr.currency === 'PLN' ? 1 : fx.rate(pr.currency, today, false))
+      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+      return h
+    }
+    // #9: notowanie nowsze niż raport daje wycenę bieżącą (stan z raportu pokazuje osobno `reportState`).
+    // Aktywa wyceniane kwotą (lokata, nieruchomość) nie mają notowań – zostają przy kwocie z raportu.
+    const cur = h.category === AMOUNT_ASSET ? undefined : prices?.get(h.symbol)
+    if (cur && cur.asOf.slice(0, 10) > s.asOf.slice(0, 10)) {
+      h.price = cur.price; h.priceCurrency = cur.currency; h.priceAsOf = cur.asOf
+      h.value = h.quantity * cur.price * (cur.currency === 'PLN' ? 1 : fx.rate(cur.currency, today, false))
       if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
       return h
     }

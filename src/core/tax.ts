@@ -27,7 +27,20 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   costNominal?: boolean
   /** Koszt wpisany ręcznie przez użytkownika (pozycja tylko z raportu). */
   costManual?: boolean }
-export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number }
+export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number
+  /** Wypłaty, których nie da się rozliczyć bez decyzji użytkownika (źródło nieznane, podatek bez dywidendy) – szacunek jest niepełny (#61). */
+  dividendsToVerify: number }
+
+/** Źródło dywidendy: krajowa (podatek pobrany u źródła, bez PIT-38) albo zagraniczna (dopłata do 19%). */
+export type DivSource = 'PL' | 'zagranica'
+export interface DividendRow { account: string; label: string; symbol: string; gross: number; wht: number
+  /** null = źródło nieznane: nie zgadujemy z waluty rozliczenia, dopłata nieustalona. */
+  source: DivSource | null
+  /** Skąd decyzja o źródle: wybór użytkownika albo propozycja aplikacji. */
+  basis: 'użytkownik' | 'symbol GPW (.PL)' | 'wypłata w walucie obcej' | 'brak danych'
+  domestic: boolean; due: number | null }
+export interface DividendIssue { account: string; label: string; symbol: string | null; amount: number
+  kind: 'źródło do potwierdzenia' | 'podatek bez dywidendy' | 'podatek bez symbolu' | 'dywidenda bez symbolu' }
 
 export class TaxEngine {
   lots = new Map<string, Lot[]>()
@@ -36,7 +49,9 @@ export class TaxEngine {
   warnings: string[] = []
   names = new Map<string, string>()
 
-  constructor(private tx: Tx[], private accounts: Map<string, Account>, private fx: FX, private prices: Map<string, Price>, private losses: Loss[]) {
+  constructor(private tx: Tx[], private accounts: Map<string, Account>, private fx: FX, private prices: Map<string, Price>, private losses: Loss[],
+    /** Źródło dywidend potwierdzone przez użytkownika: symbol → kraj (#61). */
+    private divSource: Record<string, DivSource> = {}) {
     this.run()
   }
 
@@ -103,20 +118,54 @@ export class TaxEngine {
       .reduce((s, l) => s + Math.max(0, Math.min(0.5 * l.amount, l.amount - (l.usedBefore || 0))), 0)
   }
 
-  dividends(year: number) {
+  private divGroups(year: number) {
     const c = this.cash.filter(e => e.year === year && TAXED.has(e.wrapper))
-    const groups = new Map<string, { account: string; symbol: string; gross: number; wht: number; currencies: Set<string> }>()
+    const groups = new Map<string, { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string> }>()
     for (const e of c) {
       if (e.type !== 'DIVIDEND' && e.type !== 'WHT') continue
-      const k = `${e.account}§${e.symbol}`
-      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? '?', gross: 0, wht: 0, currencies: new Set<string>() }
+      const k = `${e.account}§${e.symbol ?? ''}`
+      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? null, gross: 0, wht: 0, currencies: new Set<string>() }
       if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency) } else g.wht += -e.pln
       groups.set(k, g)
     }
-    return [...groups.values()].filter(g => g.gross > 0).map(g => {
-      const domestic = g.symbol.endsWith('.PL') || [...g.currencies].every(c => c === 'PLN')
-      return { account: g.account, label: this.label(g.account), symbol: g.symbol, gross: g.gross, wht: g.wht, domestic, due: domestic ? 0 : Math.max(0, RATE * g.gross - g.wht) }
+    return [...groups.values()]
+  }
+
+  /**
+   * Dywidendy na rachunkach opodatkowanych. Źródło (kraj) to jawna decyzja: wybór użytkownika, a bez niego propozycja –
+   * symbol GPW „.PL” = krajowa, wypłata w walucie obcej = zagraniczna. Wypłata w PLN bez takiej przesłanki
+   * (np. po przewalutowaniu u brokera) pozostaje „do potwierdzenia” i nie dostaje zerowej dopłaty (#61).
+   */
+  dividends(year: number): DividendRow[] {
+    return this.divGroups(year).filter(g => g.gross > 0).map(g => {
+      const symbol = g.symbol ?? '?'
+      const chosen = g.symbol ? this.divSource[g.symbol] : undefined
+      const foreignCcy = [...g.currencies].some(c => c !== 'PLN')
+      const source: DivSource | null = chosen ?? (g.symbol?.endsWith('.PL') ? 'PL' : foreignCcy ? 'zagranica' : null)
+      const basis: DividendRow['basis'] = chosen ? 'użytkownik' : source === 'PL' ? 'symbol GPW (.PL)' : source === 'zagranica' ? 'wypłata w walucie obcej' : 'brak danych'
+      return { account: g.account, label: this.label(g.account), symbol, gross: g.gross, wht: g.wht, source, basis, domestic: source === 'PL',
+        due: source === null ? null : source === 'PL' ? 0 : Math.max(0, RATE * g.gross - g.wht) }
     })
+  }
+
+  /** Wypłaty wymagające decyzji albo poprawki w imporcie – widoczne jako nieuzgodnione, nie znikają z zestawienia. */
+  dividendIssues(year: number): DividendIssue[] {
+    const out: DividendIssue[] = []
+    for (const g of this.divGroups(year)) {
+      const base = { account: g.account, label: this.label(g.account), symbol: g.symbol }
+      if (g.gross <= 0 && g.wht !== 0) out.push({ ...base, amount: -g.wht, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' })
+      else if (g.gross > 0 && !g.symbol) out.push({ ...base, amount: g.gross, kind: 'dywidenda bez symbolu' })
+    }
+    for (const d of this.dividends(year)) if (d.source === null && d.symbol !== '?') out.push({ account: d.account, label: d.label, symbol: d.symbol, amount: d.gross, kind: 'źródło do potwierdzenia' })
+    return out
+  }
+
+  /** Lata, w których jest co rozliczać albo sprawdzić: sprzedaże oraz dywidendy, pobrany podatek i opłaty (#62). */
+  taxYears(current: number): number[] {
+    const ys = new Set<number>([current])
+    for (const s of this.sales) if (TAXED.has(s.wrapper)) ys.add(s.year)
+    for (const e of this.cash) if (TAXED.has(e.wrapper) && (e.type === 'DIVIDEND' || e.type === 'WHT' || e.type === 'FEE')) ys.add(e.year)
+    return [...ys].sort((a, b) => b - a)
   }
 
   fees(year: number) {
@@ -131,8 +180,8 @@ export class TaxEngine {
     const lossDeduction = Math.min(this.lossAvailable(year), Math.max(0, income))
     const base = rnd(Math.max(0, income - lossDeduction))
     const taxSales = rnd(base * RATE)
-    const taxDividends = rnd(this.dividends(year).reduce((a, d) => a + d.due, 0))
-    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0 }
+    const taxDividends = rnd(this.dividends(year).reduce((a, d) => a + (d.due ?? 0), 0))
+    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length }
   }
 
   byBroker(year: number) {

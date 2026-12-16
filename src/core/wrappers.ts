@@ -68,17 +68,20 @@ export function contributions(engine: TaxEngine, year: number, jdg: boolean, man
   })
 }
 
-export interface SavingRow { year: number; sales: number; income: number; ikzeRefund: number; total: number }
+export interface SavingRow { year: number; sales: number; income: number; ikzeRefund: number; total: number
+  /** Wpłaty na IKZE w roku i ich część mieszcząca się w limicie – tylko ona daje odliczenie (#60). */
+  ikzePaid: number; ikzeDeductible: number }
 export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: number; unrealized: number; ikzeExit: number; ikzeValue: number; net: number }
 
 /**
  * 5b. Ile dały opakowania. `hypo` = ten sam silnik, ale wszystkie rachunki jako zwykłe.
  * - sprzedaże i dywidendy zagraniczne: różnica PIT-38 (hypo − real),
  * - dywidendy krajowe i odsetki na IKE/IKZE/OKI: 19%, które broker pobrałby na zwykłym rachunku,
- * - IKZE: zwrot podatku z odliczenia wpłat po stawce `pitRate`,
+ * - IKZE: zwrot podatku z odliczenia wpłat po stawce `pitRate` – najwyżej od limitu roku (`jdg` = limit dla działalności);
+ *   to górna granica przy wystarczającym dochodzie, a status `jdg` z ustawień stosujemy do wszystkich lat,
  * - niezrealizowane: 19% od dodatnich zysków IKE/OKI; IKZE: 10% od wartości przy wypłacie (koszt).
  */
-export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}): Savings {
+export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}, jdg = false): Savings {
   const ys = new Set<number>()
   for (const s of real.sales) if (s.wrapper !== 'Zwykły') ys.add(s.year)
   for (const e of real.cash) if (e.wrapper !== 'Zwykły') ys.add(e.year)
@@ -86,11 +89,15 @@ export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdi
   const years = [...ys].sort((a, b) => a - b).map(year => {
     const sales = Math.max(0, hypo.pit38(year).taxTotal - real.pit38(year).taxTotal)
     const wrappedCash = real.cash.filter(e => e.year === year && e.wrapper !== 'Zwykły')
-    const domesticDiv = hypo.dividends(year).filter(d => d.domestic && real.wrapper(d.account) !== 'Zwykły').reduce((s, d) => s + d.gross, 0)
+    // źródło niepotwierdzone (wypłata w zł bez przesłanek) liczymy jak krajowe: na zwykłym rachunku i tak obciążałoby ją do 19%
+    const domesticDiv = hypo.dividends(year).filter(d => d.source !== 'zagranica' && real.wrapper(d.account) !== 'Zwykły').reduce((s, d) => s + d.gross, 0)
     const interest = wrappedCash.filter(e => e.type === 'INTEREST').reduce((s, e) => s + e.pln, 0)
     const income = RATE * (domesticDiv + Math.max(0, interest))
-    const ikzeRefund = pitRate * (manual[paidKey('IKZE', year)] ?? importedPaid(real, 'IKZE', year))
-    return { year, sales, income, ikzeRefund, total: sales + income + ikzeRefund }
+    // odliczenie tylko do rocznego limitu (zwykłego albo dla działalności); wpis o wpłatach zostaje bez zmian
+    const ikzePaid = manual[paidKey('IKZE', year)] ?? importedPaid(real, 'IKZE', year)
+    const ikzeDeductible = Math.max(0, Math.min(ikzePaid, limitFor('IKZE', year, jdg) ?? ikzePaid))
+    const ikzeRefund = pitRate * ikzeDeductible
+    return { year, sales, income, ikzeRefund, ikzePaid, ikzeDeductible, total: sales + income + ikzeRefund }
   })
   const realized = years.reduce((s, y) => s + y.sales + y.income, 0)
   const ikzeRefund = years.reduce((s, y) => s + y.ikzeRefund, 0)
@@ -122,10 +129,11 @@ export function okiKind(cls: { assetClass: string; region: string; exposure: str
  * (przepisy opisywane niejednoznacznie), kwalifikowane – od nadwyżki ponad limity.
  */
 export function okiTax(avg: { inwestycyjne: number; bezpieczne: number; niekwalifikowane: number }, rate = OKI.assetTax[OKI.from]) {
-  const safeOver = Math.max(0, avg.bezpieczne - OKI.safeAvg)
-  const safeIn = avg.bezpieczne - safeOver
-  const invOver = Math.max(0, avg.inwestycyjne + safeOver - (OKI.exemptAvg - safeIn))
-  const base = invOver + avg.niekwalifikowane
+  // art. 26: zwolnienie części bezpiecznej do 25 tys. zł, części inwestycyjnej do reszty łącznego limitu 100 tys. zł.
+  // Nadwyżka części bezpiecznej NIE korzysta z wolnego limitu części inwestycyjnej (#59).
+  const safeIn = Math.min(Math.max(0, avg.bezpieczne), OKI.safeAvg)
+  const invIn = Math.min(Math.max(0, avg.inwestycyjne), OKI.exemptAvg - safeIn)
+  const base = (avg.bezpieczne - safeIn) + (avg.inwestycyjne - invIn) + avg.niekwalifikowane
   return { base, tax: base * rate }
 }
 

@@ -27,7 +27,8 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
 
   if (!years.length) return (<div className="card"><h3>Dywidendy</h3><p className="small muted">Brak wypłaconych dywidend w tym widoku.</p></div>)
 
-  const top = s.assets.slice(0, SLICES), rest = s.assets.slice(SLICES)
+  const positive = s.assets.filter(a => a.net > 0.005)
+  const top = positive.slice(0, SLICES), rest = positive.slice(SLICES)
   const restNet = rest.reduce((x, a) => x + a.net, 0)
   const slices = [...top.map((a, i) => ({ name: a.name, net: a.net, color: `var(--c${i + 1})` })),
     ...(rest.length ? [{ name: `Pozostałe (${rest.length})`, net: restNet, color: 'var(--muted)' }] : [])].filter(x => x.net > 0)
@@ -51,10 +52,10 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
         <label>do <input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} style={{ width: 'auto' }} /></label></div>}
       <p className="small">Okres {label}: brutto {zl(s.gross)} · podatek u źródła {zl(s.wht)} · <b>netto {zl(s.net)}</b></p>
       {arcs.length > 0 ? <div className="divs">
-        <svg viewBox="0 0 120 120" className="donut" role="img" aria-label="Udział walorów w dywidendach netto">
+        <svg viewBox="0 0 120 120" className="donut" role="img" aria-label="Udział walorów w dodatnich dywidendach netto">
           {arcs.map((a, i) => <path key={a.name} d={a.d} fill={a.color} stroke="var(--card)" strokeWidth="1.5" opacity={hover === null || hover === i ? 1 : 0.45}
             onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}><title>{`${a.name}: ${zl(a.net)} (${pct(a.share)})`}</title></path>)}
-          <text x="60" y="57" textAnchor="middle" className="donut-t">{hover === null ? 'netto' : arcs[hover].name.slice(0, 14)}</text>
+          <text x="60" y="57" textAnchor="middle" className="donut-t">{hover === null ? (s.others.length ? 'na wykresie' : 'netto') : arcs[hover].name.slice(0, 14)}</text>
           <text x="60" y="70" textAnchor="middle" className="donut-v">{hover === null ? zl(totalPos).replace(/,\d\d/, '') : pct(arcs[hover].share)}</text>
         </svg>
         <div className="list" style={{ flex: 1, minWidth: 220 }}>
@@ -62,7 +63,12 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
             <span><i className="dot" style={{ background: a.color }} />{a.name}</span>
             <span className="num">{zl(a.net)} <span className="muted small">{pct(a.share)}</span></span></div>)}
         </div>
-      </div> : <p className="small muted">Brak dywidend w tym okresie.</p>}
+      </div> : <p className="small muted">{s.others.length ? 'W tym okresie nie ma dodatnich wypłat przypisanych do walorów – są tylko pozycje wymienione niżej.' : 'Brak dywidend w tym okresie.'}</p>}
+      {s.others.length > 0 && <div className="small" data-testid="div-recon">
+        <div className="row"><span>Na wykresie: dodatnie kwoty netto walorów (100% udziałów)</span><span className="num">{zl(s.chart)}</span></div>
+        {s.others.map(o => <div key={o.label} className="row"><span>Poza wykresem: {o.label}</span><span className="num">{o.amount < 0 ? '−' : '+'}{zl(Math.abs(o.amount))}</span></div>)}
+        <div className="row"><b>Razem netto w okresie</b><b className="num">{zl(s.net)}</b></div>
+      </div>}
       {s.assets.length > 0 && <details><summary className="small">Wszystkie walory ({s.assets.length})</summary>
         <div className="scroll"><table className="t"><thead><tr><th>Walor</th><th>Rachunek</th><th className="r">Wypłat</th><th>Ostatnia</th><th className="r">Brutto</th><th className="r">Podatek u źródła</th><th className="r">Netto</th></tr></thead>
           <tbody>{s.assets.map(a => <tr key={a.symbol}><td>{a.name}{a.name !== a.symbol && <span className="muted small"> {a.symbol}</span>}</td><td className="small">{a.accounts.join(', ')}</td>

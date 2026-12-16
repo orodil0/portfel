@@ -17,7 +17,8 @@ export interface XtbLedger {
   /** Stan pozycji według raportu XTB (do uzgodnienia z księgą na tę samą chwilę). */
   reported: Record<string, number>
   /** Wycena otwartych pozycji z raportu XTB (w walucie rachunku) – źródło bieżących cen. */
-  values: Record<string, { value: number; volume: number; name: string }>
+  /** `missing`: raport nie podał wartości choć jednej partii – znamy liczbę sztuk, nie wycenę (to nie 0 zł, #9). */
+  values: Record<string, { value: number; volume: number; name: string; missing?: boolean }>
   /** IKE/IKZE/OKI według pliku – tylko propozycja, rodzaj rachunku wybiera użytkownik. */
   wrapper?: XtbWrapper
   /** Czy plik ma arkusz otwartych pozycji (bez niego stanu papierów nie da się sprawdzić). */
@@ -215,7 +216,10 @@ export function parseXtbLedger(sheets: Sheet[], fileName = '', layout?: XtbLayou
       if (!t || !vol || isNaN(vol) || !keep(r)) continue
       reported[t] = (reported[t] ?? 0) + vol
       const v = values[t] ?? { value: 0, volume: 0, name: str(g(r, 'name')) }
-      v.value += toNum(g(r, 'value')) || 0; v.volume += vol; values[t] = v
+      // brak kolumny albo pusta komórka wartości to brak wyceny; jawne 0 zostaje zerem
+      const cell = g(r, 'value'), val = cell === undefined || cell === null || String(cell).trim() === '' ? NaN : toNum(cell)
+      if (isNaN(val)) v.missing = true; else v.value += val
+      v.volume += vol; values[t] = v
     }
   }
   return { number, currency, asOf, asOfKnown: !!asOfCell, tx, reported, values, reportedCash, unknown, positionsChecked: !!layout.open, wrapper: xtbWrapper(sheets, layout.cash, fileName) }

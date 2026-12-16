@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { FX, type FxCache } from './core/fx'
-import { TaxEngine, type Holding } from './core/tax'
+import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
@@ -73,12 +73,20 @@ export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'a
 export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
 
+/** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
+export const MODEL_SETTINGS = ['classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+/** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
+export async function modelInputs() {
+  await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
+}
+
 /** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
 export async function buildModel(): Promise<Model> {
   const [rawTx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
   const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
   const reportDates = await getMeta<Record<string, string>>('reportDates', {})
+  const divSource = await getMeta<Record<string, DivSource>>('dividendSource', {})
   const tx = applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {}))
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = await getMeta<Record<string, number>>('fxFallback', {})
@@ -98,8 +106,8 @@ export async function buildModel(): Promise<Model> {
   for (;;) {
     const txIn = tx.filter(t => !skip.has(t.account)), snapsIn = snapshots.filter(s => !skip.has(s.account))
     try {
-      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses)
-      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses)
+      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource)
+      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource)
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
