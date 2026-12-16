@@ -3,7 +3,7 @@ import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
 import { buildManualReport, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
-import { buildModel, createOpening, reconcile, syncOpenings, useLive, type Model } from './model'
+import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
@@ -312,7 +312,7 @@ function Portfolio({ m }: { m: Model }) {
   const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports)
   const hs = m.holdings.filter(h => keep(h.account))
   const hv = hs.filter(h => h.value !== null)
-  const missing = reconcile(m).filter(r => r.diff > 1e-9 && keep(r.account))
+  const missing = reconIssues(reconcile(m)).filter(r => keep(r.account))
   // do struktury portfela wliczamy wolne środki
   const items = [...hv.map(h => ({ cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
     ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
@@ -340,7 +340,7 @@ function Portfolio({ m }: { m: Model }) {
         <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span>
         <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
-      {missing.length > 0 && <OpeningBanner m={m} />}
+      {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
@@ -482,20 +482,24 @@ function Result({ m, p }: { m: Model; p: Performance }) {
 }
 
 
-function OpeningBanner({ m }: { m: Model }) {
-  const rows = reconcile(m)
-  const miss = rows.filter(r => r.diff > 1e-9)
+function OpeningBanner({ m, rows }: { m: Model; rows: ReconRow[] }) {
   const [open, setOpen] = useState(false)
+  const accounts = [...new Set(rows.map(r => r.account))]
+  const what = (r: ReconRow) => r.symbol === null ? 'wolne środki (zł)' : r.symbol
+  const fmt = (r: ReconRow, v: number) => r.symbol === null ? zl(v) : qty(v)
   return (
     <div className="card warn">
-      <b>{miss.length} pozycji z raportów nie ma w historii transakcji (na dzień raportu).</b>
-      <p className="small">Najlepiej zaimportuj historię transakcji. Możesz też utworzyć bilans otwarcia: papiery i wolne środki z raportu na dzień raportu,
+      <b>Raport brokera różni się od historii transakcji (na dzień raportu): {rows.length} {rows.length === 1 ? 'różnica' : 'różnic'}.</b>
+      <p className="small">Najlepiej zaimportuj brakującą historię. Możesz też utworzyć bilans otwarcia dla jednego rachunku: papiery i wolne środki z raportu na dzień raportu,
         koszt z raportu, a gdy go brak – wycena. Bilans sam się zmniejszy, gdy później zaimportujesz historię, więc nic się nie podwoi.
         Na rachunku zwykłym popraw potem cenę i datę zakupu, inaczej podatek wyjdzie zaniżony.</p>
-      <button onClick={() => setOpen(!open)}>{open ? 'Ukryj' : 'Pokaż różnice'}</button>{' '}
-      <button className="primary" onClick={() => createOpening([...new Set(miss.map(r => r.account))])}>Utwórz bilans otwarcia</button>
-      {open && <table className="t small"><thead><tr><th>Rachunek</th><th>Symbol</th><th>Raport</th><th>Historia do dnia raportu</th></tr></thead>
-        <tbody>{miss.map(r => <tr key={r.account + r.symbol}><td>{r.label}</td><td>{r.symbol}</td><td>{qty(r.report)}</td><td>{qty(r.ledger)}</td></tr>)}</tbody></table>}
+      {rows.some(r => r.gap) && <p className="small"><b>Sprzedaż bez zakupu:</b> historia zaczyna się od sprzedaży papieru, którego zakupu nie ma. Bilans doda zakup przed tą sprzedażą –
+        sprawdź potem jego datę i koszt (Transakcje), bo od nich zależy podatek.</p>}
+      <button onClick={() => setOpen(!open)}>{open ? 'Ukryj' : 'Pokaż różnice'}</button>
+      {accounts.map(a => <span key={a}>{' '}<button className="primary" onClick={() => createOpening([a])}>Utwórz bilans: {m.engine.label(a)}</button></span>)}
+      {open && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th className="l">Pozycja</th><th>Raport</th><th>Historia do dnia raportu</th><th className="l">Uwagi</th></tr></thead>
+        <tbody>{rows.map(r => <tr key={r.account + (r.symbol ?? '$')}><td className="l">{r.label}</td><td className="l">{what(r)}</td><td className="r">{fmt(r, r.report)}</td><td className="r">{fmt(r, r.ledger)}</td>
+          <td className="l">{r.gap ? 'sprzedaż bez zakupu – do potwierdzenia' : r.symbol !== null && r.diff < 0 ? 'historia ma więcej niż raport – bilans tego nie poprawi, sprawdź operacje' : ''}</td></tr>)}</tbody></table></div>}
     </div>
   )
 }

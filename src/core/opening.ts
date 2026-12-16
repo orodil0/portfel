@@ -5,7 +5,10 @@
  * dla gotówki korekta = środki w raporcie − gotówka z historii do daty raportu. Wpisy bilansu (source 'opening') mają stałe extId,
  * więc ponowne uzgodnienie aktualizuje je zamiast dopisywać. Po imporcie prawdziwej historii bilans maleje do zera i znika –
  * nic się nie podwaja. Operacje po dacie raportu (np. sprzedaż) nie odtwarzają papierów.
- * Brak salda w raporcie (cash undefined) nie oznacza zera – wtedy gotówki nie korygujemy.
+ * Brak salda w raporcie (cash undefined) nie oznacza zera – wtedy gotówki nie korygujemy, a dotychczasowa korekta zostaje.
+ * Sprzedaż papieru, którego zakupu nie ma w historii (luka na początku), wymaga zakupu PRZED tą sprzedażą – bilans dostaje datę
+ * tuż przed pierwszą operacją na papierze i oznaczenie do potwierdzenia (weryfikacja audytora w #3).
+ * Papier sprzedany po raporcie i nieobecny w kolejnym raporcie nadal potrzebuje bilansu – inaczej sprzedaż straciłaby koszt.
  */
 import type { Snapshot, Tx } from './types'
 
@@ -26,6 +29,20 @@ export function ledgerAt(tx: Tx[], account: string, asOf: string) {
   return { qty, cash }
 }
 
+/** Papiery, których ilość w historii do chwili raportu spada poniżej zera (sprzedaż bez zakupu) – z datą pierwszej operacji. */
+export function gapsBefore(tx: Tx[], account: string, asOf: string) {
+  const run = new Map<string, number>(), first = new Map<string, string>(), gap = new Map<string, string>()
+  for (const t of [...tx].sort((a, b) => a.date.localeCompare(b.date))) {
+    if (t.account !== account || isOpening(t) || t.date > asOf || (t.type !== 'BUY' && t.type !== 'SELL')) continue
+    if (!first.has(t.symbol!)) first.set(t.symbol!, t.date)
+    const q = (run.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity)
+    run.set(t.symbol!, q)
+    if (q < -EPS && !gap.has(t.symbol!)) gap.set(t.symbol!, first.get(t.symbol!)!)
+  }
+  return gap
+}
+const before = (iso: string) => new Date(Date.parse(iso) - 1000).toISOString()
+
 export interface OpeningChanges { add: Tx[]; update: { id: number; changes: Partial<Tx> }[]; remove: number[] }
 
 /**
@@ -37,6 +54,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
   const out: OpeningChanges = { add: [], update: [], remove: [] }
   if (!create && mine.length === 0) return out
   const { qty, cash } = ledgerAt(tx, s.account, s.asOf)
+  const gaps = gapsBefore(tx, s.account, s.asOf)
 
   // pożądany stan: papiery
   const want = new Map<string, { q: number; v: number; cost: number | null; c: string }>()
@@ -45,32 +63,33 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
     a.q += p.quantity; a.v += p.value; a.cost = a.cost === null || p.cost === null ? null : a.cost + p.cost
     want.set(p.symbol, a)
   }
-  const used = new Set<number>()
+  // papiery z bilansu, których nie ma w raporcie (np. sprzedane po wcześniejszym raporcie) – bilans może być nadal potrzebny
+  for (const t of mine) if (t.type === 'BUY' && !want.has(t.symbol!)) want.set(t.symbol!, { q: 0, v: 0, cost: null, c: t.currency })
   for (const [symbol, a] of want) {
     const need = a.q - (qty.get(symbol) ?? 0)
+    const gap = gaps.get(symbol)
     const olds = mine.filter(t => t.type === 'BUY' && t.symbol === symbol)
     const [keep, ...dups] = olds
     dups.forEach(t => out.remove.push(t.id!)) // podwójne kliknięcie ze starszej wersji
-    for (const t of olds) used.add(t.id!)
     if (need <= EPS) { if (keep) out.remove.push(keep.id!); continue }
     if (keep) {
       const ch: Partial<Tx> = {}
       if (Math.abs(keep.quantity - need) > EPS) ch.quantity = need
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
+      if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
-    } else out.add.push({ account: s.account, date: s.asOf, type: 'BUY', symbol, name: symbol, quantity: need, price: (a.cost ?? a.v) / a.q,
+    } else if (a.q > EPS) out.add.push({ account: s.account, date: gap ? before(gap) : s.asOf, type: 'BUY', symbol, name: symbol, quantity: need, price: (a.cost ?? a.v) / a.q,
       currency: a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
-      note: a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })
+      note: gap ? 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt'
+        : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })
   }
-  // papiery bilansu, których nie ma już w raporcie
-  for (const t of mine) if (t.type === 'BUY' && !used.has(t.id!)) out.remove.push(t.id!)
 
   // gotówka
   const cashOld = mine.filter(t => t.type !== 'BUY')
   const [ck, ...cdups] = cashOld
   cdups.forEach(t => out.remove.push(t.id!))
   const adj = s.cash === undefined ? null : Math.round((s.cash - cash) * 100) / 100
-  if (adj === null) { if (ck) out.remove.push(ck.id!) } // nieznane saldo – nie zgadujemy
+  if (adj === null) { /* nieznane saldo – nie zgadujemy i nie kasujemy ostatniej znanej korekty */ }
   else if (Math.abs(adj) < 0.005) { if (ck) out.remove.push(ck.id!) }
   else {
     const type = adj > 0 ? 'DEPOSIT' : 'WITHDRAWAL'
@@ -81,9 +100,10 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
   return out
 }
 
-/** Rachunek z raportem, bez bilansu i bez zaimportowanej historii transakcji – pierwsza operacja na nim tworzy bilans automatycznie,
- *  żeby wartość nie spadała skokowo (wcześniej był liczony wprost z raportu). */
+/** Rachunek z raportem, bez bilansu i wyłącznie z ręcznymi operacjami – pierwsza operacja tworzy bilans automatycznie,
+ *  żeby wartość nie spadała skokowo (wcześniej był liczony wprost z raportu). Każdy import (także sama wpłata z CSV)
+ *  wymaga świadomego kliknięcia „Utwórz bilans” (weryfikacja audytora w #19). */
 export function needsAutoOpening(s: Snapshot, tx: Tx[]) {
   const mine = tx.filter(t => t.account === s.account)
-  return mine.length > 0 && !mine.some(isOpening) && !mine.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.source !== 'manual')
+  return mine.length > 0 && !mine.some(isOpening) && mine.every(t => t.source === 'manual')
 }
