@@ -3,7 +3,11 @@ name: Deploy
 on:
   push: { branches: [main] }
   schedule: [{ cron: "30 17 * * 1-5" }]   # dni robocze, 18:30 czasu polskiego zimą (po sesji GPW)
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      back_chunk:
+        description: "Ile dni historii GPW dociągnąć wstecz w tym uruchomieniu (2600 ≈ do 2019 w jednym przebiegu, ok. 40 min)"
+        default: "365"
 permissions: { contents: write, pages: write, id-token: write }
 concurrency: { group: deploy, cancel-in-progress: false }
 jobs:
@@ -21,7 +25,7 @@ jobs:
           if [ "${{ github.event_name }}" != push ] || [ ! -f public/data/q/index.json ]; then echo "refresh=true" >> "$GITHUB_OUTPUT"; fi
       - name: Odśwież notowania
         if: steps.data.outputs.refresh == 'true'
-        run: node feed/build.mjs --out public/data/q --days 400
+        run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "${{ inputs.back_chunk || '365' }}"
       - name: Zapisz notowania
         if: steps.data.outputs.refresh == 'true'
         working-directory: public/data

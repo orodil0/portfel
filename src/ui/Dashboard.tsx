@@ -70,15 +70,17 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const today = new Date().toISOString().slice(0, 10)
 
   // --- wynik okresu (TWR) i benchmark
-  let from = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = ''
+  let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = ''
   const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
   if (data && coverage) {
     const earliest = firstTx > coverage ? firstTx : coverage
     const days = PERIODS.find(p => p[0] === period)![1]
-    const want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : firstTx)
+    want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : firstTx)
     from = want < earliest ? earliest : want
-    if (from > want) note = `Wykres od ${dayPl(from)}: ${coverage > firstTx ? `notowania w aplikacji zaczynają się ${dayPl(coverage)}, a Twoje pierwsze operacje są z ${dayPl(firstTx)} (starsze notowania są dociągane stopniowo)` : 'wcześniej nie było operacji'}.`
+    if (from > want) clamp = coverage > firstTx && from === coverage
+      ? `Wybrany początek ${dayPl(want)}, ale notowania Twoich papierów są dostępne dopiero od ${dayPl(coverage)} – wykres zaczyna się od tej daty. Starsze notowania są właśnie dociągane; odśwież aplikację później.`
+      : `Wybrany początek ${dayPl(want)}, ale pierwsza operacja jest z ${dayPl(firstTx)} – wykres zaczyna się od niej.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     const dates = sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7)
     const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
@@ -160,8 +162,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {summary && <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
         <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}
           <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
-            <input type="date" aria-label="Własny początek okresu" value={customFrom ?? from} max={today} style={{ width: 'auto' }}
+            <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
               onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
+        {clamp && <p className="small warn">⚠ {clamp}</p>}
         {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
