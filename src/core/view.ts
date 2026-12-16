@@ -12,7 +12,8 @@ export function scopeOptions(accounts: Iterable<Account>): { value: Scope; label
   for (const b of brokers) {
     const mine = list.filter(a => a.broker === b)
     if (mine.length > 1) out.push({ value: 'b:' + b, label: `${b} – ${mine.length} rachunki razem` })
-    for (const a of mine) out.push({ value: a.key, label: `${mine.length > 1 ? '  ' : ''}${a.label}${a.wrapper !== 'Zwykły' ? ` (${a.wrapper})` : ''}` })
+    for (const a of [...mine.filter(x => !x.archived), ...mine.filter(x => x.archived)])
+      out.push({ value: a.key, label: `${mine.length > 1 ? '  ' : ''}${a.label}${a.wrapper !== 'Zwykły' ? ` (${a.wrapper})` : ''}${a.archived ? ' · archiwum' : ''}` })
   }
   return out
 }
