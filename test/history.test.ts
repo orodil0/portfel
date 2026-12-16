@@ -61,3 +61,37 @@ describe('#65: wartość i wpłaty w walucie widoku', () => {
     expect(() => inCurrency(pts, () => { throw new Error('Brak kursu EUR') })).toThrow(/Brak kursu/)
   })
 })
+
+import { addSeries, reportedSeries } from '../src/core/history'
+describe('wartość w czasie obejmuje rachunki znane tylko z raportów', () => {
+  const dates = ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']
+  it('rachunek istniejący przed okresem: wartość od pierwszego dnia, bez przepływu; zmiany wyceny to wynik', () => {
+    const s = reportedSeries([{ points: [{ date: '2025-12-20', value: 1000 }, { date: '2026-02-15', value: 1100 }, { date: '2026-04-01', value: 1200 }] }], dates)
+    expect(s.map(p => Math.round(p.value))).toEqual([1021, 1075, 1131, 1200]) // liniowo między raportami
+    expect(s.map(p => p.flow)).toEqual([0, 0, 0, 0])
+  })
+  it('rachunek pojawia się w trakcie okresu: jego pierwsza wycena liczy się jak wpłata, nie jak zysk', () => {
+    const s = reportedSeries([{ points: [{ date: '2026-02-10', value: 500 }, { date: '2026-03-20', value: 520 }] }], dates)
+    expect(s.map(p => p.value)).toEqual([0, 0, 510, 520])
+    expect(s.map(p => p.flow)).toEqual([0, 0, 500, 0])
+    expect(s[2].flows).toEqual([{ date: '2026-02-10', amount: 500 }])
+  })
+  it('suma z szeregiem z operacji: końcowa wartość = operacje + raporty', () => {
+    const tx = [{ date: '2026-01-01', value: 100, flow: 0 }, { date: '2026-02-01', value: 110, flow: 0 }, { date: '2026-03-01', value: 120, flow: 5 }, { date: '2026-04-01', value: 130, flow: 0 }]
+    const all = addSeries(tx, reportedSeries([{ points: [{ date: '2025-12-20', value: 1000 }] }, { points: [{ date: '2026-02-10', value: 500 }] }], dates))
+    expect(all.map(p => p.value)).toEqual([1100, 1110, 1620, 1630])
+    expect(all.map(p => p.flow)).toEqual([0, 0, 505, 0])
+  })
+})
+
+describe('walor bez notowań historycznych: bez skoku w ostatnim dniu', () => {
+  it('wartość rośnie liniowo od kosztu zakupu do ostatniej znanej ceny; koniec = bieżąca wycena', () => {
+    const t: Tx[] = [{ ...b, date: '2026-01-01', type: 'DEPOSIT', amount: 1000 }, { ...b, date: '2026-01-01', type: 'BUY', symbol: 'NOFEED', quantity: 10, price: 100 }]
+    const dates = ['2026-01-01', '2026-01-11', '2026-01-21', '2026-01-31']
+    const plain = valueSeries(t, () => true, () => null, new FX({}, {}, null), dates, true)
+    expect(plain.points.map(p => p.value)).toEqual([1000, 1000, 1000, 1000]) // dotychczas: po koszcie do końca
+    const est = valueSeries(t, () => true, () => null, new FX({}, {}, null), dates, true, () => ({ value: 130, currency: 'PLN', date: '2026-01-31' }))
+    expect(est.points.map(p => Math.round(p.value))).toEqual([1000, 1100, 1200, 1300])
+    expect(est.atCost).toEqual(['NOFEED'])
+  })
+})
