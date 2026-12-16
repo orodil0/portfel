@@ -22,6 +22,10 @@ const covKey = (ccy: string) => '@' + ccy
 export class FX {
   errors: string[] = []
   private noted = new Set<string>()
+  /** Posortowane daty kursów na walutę – jedno sortowanie zamiast skanu wszystkich dat przy każdym odczycie (#69). */
+  private index = new Map<string, { series: Record<string, number>; keys: string[] }>()
+  /** Po zmianie serii poza `ensure` (np. ręczne dopisanie kursu) – indeks dat buduje się od nowa. */
+  touch(ccy?: string) { if (ccy) this.index.delete(ccy.toUpperCase()); else this.index.clear() }
   constructor(public cache: FxCache = {}, public fallback: Record<string, number> = {}, private fetcher: Fetcher | null = globalThis.fetch?.bind(globalThis) ?? null) {}
 
   /** Zakres sprawdzony u źródła (nie mylić z datą ostatniego kursu w pamięci). */
@@ -71,7 +75,7 @@ export class FX {
         const e = addDays(c, 92) < job.to ? addDays(c, 92) : job.to
         try {
           const r = await this.fetcher(API(ccy, c, e))
-          if (r.ok) for (const row of (await r.json()).rates) series[row.effectiveDate] = row.mid
+          if (r.ok) { for (const row of (await r.json()).rates) series[row.effectiveDate] = row.mid; this.index.delete(ccy) }
           else if (r.status !== 404) { this.errors.push(`NBP ${ccy} ${c}..${e}: HTTP ${r.status}`); failed = true; break }
         } catch (ex) {
           this.errors.push(`NBP niedostępny (${ccy}): ${ex}`)
@@ -95,8 +99,13 @@ export class FX {
     if (ccy === 'PLN') return 1
     const key = when.slice(0, 10)
     const series = this.cache[ccy] ?? {}
-    let best: string | null = null
-    for (const k in series) if ((dayBefore ? k < key : k <= key) && (!best || k > best)) best = k
+    // ostatnia data < dnia (podatek: D−1) albo ≤ dnia (wycena) – wyszukiwanie binarne w posortowanych datach
+    let ix = this.index.get(ccy)
+    if (!ix || ix.series !== series) { ix = { series, keys: Object.keys(series).sort() }; this.index.set(ccy, ix) }
+    const keys = ix.keys
+    let lo = 0, hi = keys.length
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (dayBefore ? keys[mid] < key : keys[mid] <= key) lo = mid + 1; else hi = mid }
+    const best: string | null = lo > 0 ? keys[lo - 1] : null
     if (best && (Date.parse(key) - Date.parse(best)) / 864e5 <= 10) {
       // kurs z pamięci, ale dni tuż przed datą nie zostały potwierdzone w NBP: mogła wyjść nowsza tabela
       const cov = this.covered(ccy)

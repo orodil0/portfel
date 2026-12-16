@@ -5,7 +5,7 @@ import { fromLocalInput, toLocalInput, txProblems } from './core/validate'
 import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
-import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
+import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type Wrapper, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
@@ -65,7 +65,7 @@ export default function App() {
   const [stale, setStale] = useState(false)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts'), db.meta.get('reportDates'), db.meta.get('txEdits'), db.meta.get('dividendSource')]); return Math.random() })
+  const stamp = useLive(async () => { await modelInputs(); return Math.random() })
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq

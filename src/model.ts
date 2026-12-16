@@ -73,6 +73,13 @@ export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'a
 export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
 
+/** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
+export const MODEL_SETTINGS = ['classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+/** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
+export async function modelInputs() {
+  await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
+}
+
 /** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
 export async function buildModel(): Promise<Model> {
   const [rawTx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
