@@ -5,12 +5,14 @@ import { eurostatHicp } from './core/sources/eurostat'
 import type { Series } from './core/sources/types'
 
 const f = (url: string) => fetch(url)
+/** Indeks sprawdzamy zawsze na serwerze (bez kopii przeglądarki) – po dociągnięciu historii widać zmiany od razu. */
+const fresh = (url: string) => fetch(url, { cache: 'no-cache' })
 let indexP: Promise<FeedIndex | null> | null = null
 const mem = new Map<string, Promise<Series | null>>()
 
 export function loadIndex() {
   // błąd sieci nie jest zapamiętywany na całą sesję – następne wywołanie spróbuje ponownie (#32)
-  return (indexP ??= feedIndex(f).then(async i => { await setMeta('feedIndex', i); return i })
+  return (indexP ??= feedIndex(fresh).then(async i => { await setMeta('feedIndex', i); return i })
     .catch(async () => { indexP = null; return getMeta<FeedIndex | null>('feedIndex', null) }))
 }
 
@@ -22,8 +24,10 @@ export function loadSeries(id: string): Promise<Series | null> {
       const key = 'feed:' + id
       const cached = await getMeta<Series | null>(key, null)
       const idx = await loadIndex()
-      if (cached && idx && cached.fetchedAt >= idx.updated.slice(0, 10)) return cached
-      try { const s = await feedSeries(id, f); await setMeta(key, s); return s } catch { mem.delete(id); return cached }
+      // kopia aktualna tylko dla tej samej wersji pliku notowań (kilka aktualizacji dziennie, np. dociąganie historii)
+      if (cached && idx && (cached as Series & { feedUpdated?: string }).feedUpdated === idx.updated) return cached
+      const v = idx ? `?v=${encodeURIComponent(idx.updated)}` : ''
+      try { const s = await feedSeries(id, u => f(u + v)); await setMeta(key, { ...s, feedUpdated: idx?.updated }); return s } catch { mem.delete(id); return cached }
     })()
     mem.set(id, p)
   }
