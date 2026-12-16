@@ -87,12 +87,13 @@ async function saveSnapshot(s: Snapshot) {
   }
   if (old) fillCosts(s, old)
   await db.snapshots.put(s)
-  const agg = new Map<string, { v: number; q: number; c: string }>()
+  const agg = new Map<string, { v: number; q: number; c: string; unknown?: boolean }>()
   for (const p of s.positions) {
     const a = agg.get(p.symbol) ?? { v: 0, q: 0, c: p.valueCurrency }
-    a.v += p.value; a.q += p.quantity; agg.set(p.symbol, a)
+    a.v += p.value; a.q += p.quantity; if (p.noPrice) a.unknown = true; agg.set(p.symbol, a)
   }
-  for (const [symbol, a] of agg) if (a.q) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
+  // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
+  for (const [symbol, a] of agg) if (a.q && !a.unknown) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
 }
 /** Uzupełnia brakujący koszt nabycia z innego raportu tego rachunku, gdy ilość papieru się zgadza. */
 function fillCosts(into: Snapshot, from: Snapshot) {
@@ -219,10 +220,13 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     // #9 B: ostatni stan z raportu XTB (papiery + gotówka, data, źródło) – do kontroli obok bieżącej wyceny; ceny tylko gdy nowsze
     // #53: bez arkusza pozycji nie zapisujemy „pustego” stanu – ostatnim znanym raportem zostaje poprzedni, kompletny
     if (l.asOfKnown && l.positionsChecked) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
-      positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => ({ symbol, name: v.name || symbol, quantity: v.volume,
-        price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null })),
+      positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => v.missing
+        // raport bez wartości pozycji: zostaje liczba sztuk, wycena nieznana – bez ceny 0 i bez nadpisania dobrej ceny (#9)
+        ? { symbol, name: v.name || symbol, quantity: v.volume, price: null, currency: l.currency, value: 0, valueCurrency: l.currency, cost: null, noPrice: true }
+        : { symbol, name: v.name || symbol, quantity: v.volume,
+        price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null }),
       ...(l.reportedCash === null ? {} : { cash: l.reportedCash, cashCurrency: l.currency }) })
-    else for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
+    else for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0 && !v.missing) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const known = new Set(l.tx.map(t => t.symbol))
     const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)

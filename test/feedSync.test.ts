@@ -23,14 +23,29 @@ describe('#32 A: ceny z pliku notowań per symbol', () => {
     expect(await syncPrices(['AAA.PL', 'BBB.PL'])).toBe(1)
     expect((await db.prices.get('BBB.PL'))?.price).toBe(20)
   })
-  it('błąd sieci nie jest zapamiętany – po powrocie sieci cena się pobiera', async () => {
+  it('po błędzie sieci automatyczna próba czeka 5 minut; ręczne odświeżenie działa od razu', async () => {
     vi.resetModules() // nowa sesja, start bez sieci
     await db.prices.clear(); await db.meta.clear()
     const fresh = await import('../src/feedData')
+    const t0 = Date.now(), clock = vi.spyOn(Date, 'now')
     down = true
     expect(await fresh.syncPrices(['AAA.PL'])).toBe(0)
     down = false
+    const calls = fetchMock.mock.calls.length
+    clock.mockReturnValue(t0 + 60_000)
+    expect(await fresh.syncPrices(['AAA.PL'])).toBe(0) // minuta po błędzie: bez kolejnego żądania
+    expect(fetchMock.mock.calls.length).toBe(calls)
+    clock.mockReturnValue(t0 + fresh.RETRY_MS + 1000)
     expect(await fresh.syncPrices(['AAA.PL'])).toBe(1)
+    // ręcznie: od razu po błędzie
+    vi.resetModules(); await db.prices.clear(); await db.meta.clear()
+    const again = await import('../src/feedData')
+    clock.mockReturnValue(t0)
+    down = true
+    expect((await again.refreshQuotes(['AAA.PL'])).ok).toBe(false)
+    down = false
+    expect(await again.refreshQuotes(['AAA.PL'], true)).toMatchObject({ ok: true, updated: 1 })
+    clock.mockRestore()
   })
   it('nowa wersja pliku notowań tego samego dnia (dociągnięta historia) = nowe pobranie', async () => {
     vi.resetModules(); await db.meta.clear()
@@ -41,5 +56,63 @@ describe('#32 A: ceny z pliku notowań per symbol', () => {
     const n = fetchMock.mock.calls.length
     await mod.loadSeries('AAA.WA')
     expect(fetchMock.mock.calls.slice(n).some(c => String(c[0]).includes('AAA.WA.json?v=2026-12-15T21%3A30'))).toBe(true)
+  })
+})
+
+describe('#32 B: jawne odświeżanie notowań', () => {
+  const start = async () => { vi.resetModules(); await db.prices.clear(); await db.meta.clear(); return import('../src/feedData') }
+  const stamp = async () => (await db.meta.get('quotesRefreshed'))?.value as string | undefined
+  it('udane odświeżenie zapisuje datę; kolejne pobiera nowszą serię także dla znanego symbolu', async () => {
+    const mod = await start()
+    expect(await mod.refreshQuotes(['AAA.PL'])).toMatchObject({ ok: true, updated: 1 })
+    const first = await stamp()
+    expect(first).toBeTruthy()
+    expect(await mod.syncPrices(['AAA.PL'])).toBe(0) // w ramach jednego odświeżenia bez powtórzeń
+    const before = idx
+    idx = { ...idx, updated: '2026-12-16T20:00:00Z' }
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify(idx), { status: 200 }))
+      .mockImplementationOnce(async () => new Response(JSON.stringify({ id: 'AAA.WA', label: 'AAA', kind: 'akcja', currency: 'PLN', updated: '2026-12-16', p: [['2026-12-15', 10], ['2026-12-16', 11]] }), { status: 200 }))
+    expect(await mod.refreshQuotes(['AAA.PL'], true)).toMatchObject({ ok: true, updated: 1 })
+    expect((await db.prices.get('AAA.PL'))).toMatchObject({ price: 11, asOf: '2026-12-16' })
+    idx = before
+  })
+  it('awaria: stara kopia nie liczy się jako udane odświeżenie, data się nie przesuwa, ceny zostają', async () => {
+    const mod = await start()
+    await mod.refreshQuotes(['AAA.PL'])
+    const first = await stamp()
+    down = true
+    const r = await mod.refreshQuotes(['AAA.PL'], true)
+    expect(r.ok).toBe(false)
+    expect(await stamp()).toBe(first)
+    expect((await db.prices.get('AAA.PL'))?.price).toBe(10)
+  })
+  it('równoległe odświeżenia łączą się w jedno; nowsza i ręczna cena z tej samej daty zostają', async () => {
+    const mod = await start()
+    await db.prices.bulkPut([{ symbol: 'AAA.PL', price: 99, currency: 'PLN', asOf: '2026-12-15', source: 'ręcznie' }, { symbol: 'BBB.PL', price: 77, currency: 'PLN', asOf: '2026-12-20', source: 'XTB' }])
+    const n = fetchMock.mock.calls.length
+    const [a, b] = await Promise.all([mod.refreshQuotes(['AAA.PL', 'BBB.PL']), mod.refreshQuotes(['AAA.PL', 'BBB.PL'], true)])
+    expect(a).toBe(b)
+    expect(fetchMock.mock.calls.length - n).toBe(3) // indeks + 2 serie, raz
+    expect((await db.prices.get('AAA.PL'))?.price).toBe(99)
+    expect((await db.prices.get('BBB.PL'))?.price).toBe(77)
+  })
+  it('ponowienie raz dziennie: dziś już odświeżone → bez ponowienia; wczoraj → ponowić', async () => {
+    const mod = await start()
+    const now = new Date(2026, 11, 16, 9, 0)
+    expect(mod.refreshedToday(new Date(2026, 11, 16, 0, 5).toISOString(), now)).toBe(true)
+    expect(mod.refreshedToday(new Date(2026, 11, 15, 23, 55).toISOString(), now)).toBe(false)
+    expect(mod.refreshedToday(null, now)).toBe(false)
+  })
+  it('ostrzeżenie o niepełnej wycenie znika po pobraniu brakujących cen', async () => {
+    const mod = await start()
+    await Promise.all([db.tx.clear(), db.accounts.clear(), db.snapshots.clear()])
+    await db.accounts.put({ key: 'D|a', broker: 'D', number: 'a', label: 'Alfa', wrapper: 'Zwykły' })
+    await db.tx.add({ account: 'D|a', date: '2026-12-01T10:00:00.000Z', type: 'BUY', symbol: 'AAA.PL', quantity: 2, price: 9, currency: 'PLN', fee: 0, amount: 0, source: 'manual' } as any)
+    const { buildModel } = await import('../src/model')
+    const { performance } = await import('../src/core/performance')
+    const missing = async () => { const m = await buildModel(); return performance(m.engine, m.tx, m.holdings, m.fx, () => true, '2026-12-16', m.reports).missingPrices }
+    expect(await missing()).toBe(1)
+    await mod.syncPrices(['AAA.PL'])
+    expect(await missing()).toBe(0)
   })
 })

@@ -12,7 +12,7 @@ import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
-import { syncPrices } from './feedData'
+import { QuotesStatus, useQuotes } from './ui/Quotes'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -75,7 +75,7 @@ export default function App() {
   }, [stamp])
 
   // raz na sesję: bieżące ceny pozycji z dziennego pliku notowań
-  useEffect(() => { if (model) syncPrices([...new Set(model.holdings.map(h => h.symbol))]).catch(() => {}) }, [model])
+  useQuotes(model ? [...new Set(model.holdings.map(h => h.symbol))] : null)
   // bilans otwarcia uzgadniany z raportem na chwilę raportu po każdej zmianie danych (bez podwajania po imporcie historii)
   useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
 
@@ -414,6 +414,7 @@ function Portfolio({ m }: { m: Model }) {
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
       <MissingCosts holdings={hs} />
+      <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
