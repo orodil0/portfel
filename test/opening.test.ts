@@ -128,3 +128,16 @@ describe('uzgodnienie pokazuje gotówkę (#19)', async () => {
     expect(issues).toEqual([expect.objectContaining({ symbol: null, report: 400, ledger: 200, diff: 200 })])
   })
 })
+
+describe('bilans otwarcia: obligacje skarbowe bez kosztu', () => {
+  it('koszt 100 zł za sztukę i data zakupu z nazwy serii', () => {
+    const s: Snapshot = { account: 'P|1', broker: 'P', number: '1', asOf: '2026-12-15T12:00:00.000Z', positions: [
+      { symbol: 'EDO0732', name: 'EDO0732', quantity: 50, price: 134.88, currency: 'PLN', value: 6744, valueCurrency: 'PLN', cost: null }] }
+    const manual: Tx = { account: 'P|1', date: '2026-01-10T10:00:00.000Z', type: 'BUY', symbol: 'TOS0728', quantity: 1, price: 100, currency: 'PLN', fee: 0, amount: 0, source: 'manual' }
+    const { add } = openingChanges(s, [manual], true)
+    const b = add.find(t => t.symbol === 'EDO0732')!
+    expect(b.price).toBe(100)
+    expect(b.quantity).toBe(50)
+    expect(b.date.slice(0, 10)).toBe('2022-07-01')
+  })
+})

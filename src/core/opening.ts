@@ -10,6 +10,7 @@
  * tuż przed pierwszą operacją na papierze i oznaczenie do potwierdzenia (weryfikacja audytora w #3).
  * Papier sprzedany po raporcie i nieobecny w kolejnym raporcie nadal potrzebuje bilansu – inaczej sprzedaż straciłaby koszt.
  */
+import { BOND_NOMINAL, bondInfo } from './bonds'
 import type { Snapshot, Tx } from './types'
 
 const EPS = 1e-9
@@ -78,10 +79,17 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
-    } else if (a.q > EPS) out.add.push({ account: s.account, date: gap ? before(gap) : s.asOf, type: 'BUY', symbol, name: symbol, quantity: need, price: (a.cost ?? a.v) / a.q,
-      currency: a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
-      note: gap ? 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt'
-        : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })
+    } else if (a.q > EPS) {
+      // obligacje detaliczne bez kosztu w raporcie: 100 zł za sztukę, data zakupu z serii (wykup − okres)
+      const bond = a.cost === null && a.c === 'PLN' ? bondInfo(symbol) : null
+      const bondDate = bond && new Date(`${bond.bought}T12:00:00Z`).toISOString()
+      const date = gap ? before(gap) : bondDate && bondDate < s.asOf ? bondDate : s.asOf
+      out.add.push({ account: s.account, date, type: 'BUY', symbol, name: symbol, quantity: need, price: bond ? BOND_NOMINAL : (a.cost ?? a.v) / a.q,
+        currency: a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
+        note: gap ? 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt'
+          : bond ? 'bilans otwarcia z raportu – obligacja: koszt 100 zł za sztukę, data zakupu z nazwy serii'
+          : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })
+    }
   }
 
   // gotówka

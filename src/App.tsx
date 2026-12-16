@@ -9,6 +9,7 @@ import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, typ
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
+import type { Holding } from './core/tax'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
 import { MissingCosts, MissingPrices, PriceList } from './ui/Prices'
@@ -259,7 +260,7 @@ function Bars({ title, rows }: { title: string; rows: [string, number][] }) {
         <div key={k} className="bar" title={`${k}: ${zl(v)}`}>
           <span className="bl">{k}</span>
           <span className="bt"><span style={{ width: `${(v / max) * 100}%` }} /></span>
-          <span className="bv">{((v / total) * 100).toFixed(1).replace('.', ',')}%</span>
+          <span className="bv">{((v / total) * 100).toFixed(2).replace('.', ',')}%</span>
         </div>
       ))}
     </div>
@@ -323,7 +324,7 @@ function Portfolio({ m }: { m: Model }) {
     ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
   const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
   const extra = {
-    result: <Result m={m} p={p} />,
+    result: <Result m={m} p={p} keep={keep} />,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
     stocks: <><div className="grid">
@@ -360,6 +361,9 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   const rows = assets(hs, !bondsApart, true)
   const known = rows.filter(a => a.gain !== null)
   const tot = { value: rows.reduce((s, a) => s + (a.value ?? 0), 0), cost: known.reduce((s, a) => s + a.cost, 0), gain: known.reduce((s, a) => s + a.gain!, 0) }
+  const [editing, setEditing] = useState<string | null>(null)
+  const open = rows.find(a => a.key === editing)
+  if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
   return (
     <div className="card">
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
@@ -368,7 +372,8 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
         <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
         <tbody>
           {rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
-            <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}</td>
+            <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
+              <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
@@ -383,6 +388,39 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
       <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>
+    </div>)
+}
+
+/** Poprawianie pozycji: otwarte partie (data, jednostki, koszt) i transakcje kupna/sprzedaży z możliwością edycji i dopisania zakupu. */
+function PositionEditor({ m, parts, onDone }: { m: Model; parts: Holding[]; onDone: () => void }) {
+  const [form, setForm] = useState<Tx | null>(null)
+  if (form) return <TxForm m={m} init={form} onDone={() => setForm(null)} />
+  return (
+    <div className="card form" id="popraw-pozycje">
+      <div className="row"><h3>Popraw pozycję</h3><button onClick={onDone}>Zamknij</button></div>
+      <p className="small muted">Każdy zakup to osobna partia z własną datą i ceną – zysk i podatek liczą się według nich (FIFO). Gdy kupowałeś po różnych cenach, dodaj każdy zakup osobno.</p>
+      {parts.some(h => h.fromReport) && <p className="small warn">Pozycje z raportu z {date(parts.find(h => h.fromReport)!.fromReport)} – bez historii zakupów. Dopisz zakupy (data, jednostki, cena): to, czego nie wpiszesz, zostanie w bilansie otwarcia na dzień raportu, więc nic się nie podwoi. Po pierwszym dopisanym zakupie cały rachunek liczy się z historii i bilansu otwarcia (obligacje: 100 zł za sztukę, data z nazwy serii).</p>}
+      {parts.map(h => {
+        const lots = (m.engine.lots.get(`${h.account}§${h.symbol}`) ?? []).filter(l => l.qty > 1e-9)
+        const txs = m.tx.filter(t => t.account === h.account && t.symbol === h.symbol && (t.type === 'BUY' || t.type === 'SELL')).sort((a, b) => a.date.localeCompare(b.date))
+        const ccy = h.priceCurrency ?? m.accounts.get(h.account)?.currency ?? 'PLN'
+        return (
+          <div key={h.account + h.symbol} className="held">
+            <h4>{h.symbol}{h.name && h.name !== h.symbol ? ` · ${h.name}` : ''} <span className="muted small">{h.label} · {h.wrapper}</span></h4>
+            <p className="small">{qty(h.quantity)} szt. · koszt {h.gain === null && h.fromReport ? 'nieznany' : zl(h.cost)} · wartość {zl(h.value)}{h.costNominal && ' · koszt z ceny emisyjnej (100 zł), data zakupu z nazwy serii'}{h.costManual && ' · koszt wpisany ręcznie'}</p>
+            {lots.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Otwarta partia – zakup</th><th>Jednostki</th><th>Cena</th><th>Koszt jedn. (zł)</th></tr></thead><tbody>
+              {lots.map((l, i) => <tr key={i}><td className="l">{date(l.date)}</td><td className="r">{qty(l.qty)}</td><td className="r">{n2(l.unitCcy)} {l.currency}</td><td className="r">{n2(l.unitPln)}</td></tr>)}
+            </tbody></table></div>}
+            {txs.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Transakcja</th><th className="l">Data</th><th>Jednostki</th><th>Cena</th><th>Prowizja</th><th className="l">Źródło</th><th></th></tr></thead><tbody>
+              {txs.map(t => <tr key={t.id}><td className="l">{TX_PL[t.type]}</td><td className="l">{date(t.date)}</td><td className="r">{qty(t.quantity)}</td><td className="r">{n2(t.price)} {t.currency}</td><td className="r">{n2(t.fee)}</td>
+                <td className="l">{t.source === 'opening' ? 'bilans otwarcia' : t.source}</td>
+                <td>{t.source === 'xtb' ? <span className="muted">z eksportu XTB</span> : <button className="small" onClick={() => setForm(t)}>Edytuj</button>}</td></tr>)}
+            </tbody></table></div>}
+            <button onClick={() => setForm({ ...blank(h.account), symbol: h.symbol, name: h.name, currency: ccy, note: 'zakup dopisany ręcznie' })}>+ Dodaj zakup</button>{' '}
+            <button onClick={() => setForm({ ...blank(h.account), type: 'SELL', symbol: h.symbol, name: h.name, currency: ccy, note: 'sprzedaż dopisana ręcznie' })}>+ Dodaj sprzedaż</button>
+          </div>)
+      })}
+      <p className="small muted">Transakcje z XTB pochodzą z eksportu i przy ponownym imporcie zostałyby odtworzone – popraw je u źródła albo dopisz korektę.</p>
     </div>)
 }
 
@@ -406,13 +444,18 @@ function CashEdit({ account, currency, amount }: { account: string; currency: st
 
 function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boolean; hs: Model['holdings'] }) {
   const [all, setAll] = useState(false)
-  const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${h.symbol}`)))
+  const [year, setYear] = useState<number | 'all'>('all')
+  const years = [...new Set(m.engine.sales.filter(s => keep(s.account)).map(s => s.year))].sort((a, b) => b - a)
+  const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${h.symbol}`)), year === 'all' ? undefined : year)
   const shown = all ? rows : rows.slice(0, 15)
   const sum = (k: 'revenue' | 'cost' | 'income' | 'dividends') => rows.reduce((s, r) => s + r[k], 0)
   return (
     <div className="card">
       <h3>Zamknięte pozycje <span className="muted small">– zysk zrealizowany</span></h3>
-      {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku.</p> : <>
+      {years.length > 0 && <div className="seg" role="group" aria-label="Okres zamkniętych pozycji">
+        <button className={year === 'all' ? 'on' : ''} onClick={() => setYear('all')}>Cały okres</button>
+        {years.map(y => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}</button>)}</div>}
+      {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
           <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk zrealizowany</th><th className="r">Dywidendy</th></tr></thead>
           <tbody>{shown.map(r => (
@@ -427,7 +470,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         </table></div>
         {rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? 'Pokaż mniej' : `Pokaż wszystkie (${rows.length})`}</button>}
       </>}
-      <p className="small muted">Zysk zrealizowany = przychód ze sprzedaży − koszt FIFO z prowizjami, w zł po kursach NBP z dnia przed transakcją – tak jak w PIT-38. Dywidendy netto (po podatku u źródła) pokazane osobno.</p>
+      <p className="small muted">Zysk zrealizowany = przychód ze sprzedaży − koszt FIFO z prowizjami, w zł po kursach NBP z dnia przed transakcją – tak jak w PIT-38. Dywidendy netto (po podatku u źródła) pokazane osobno.{year !== 'all' && ` Rok ${year}: tylko sprzedaże i dywidendy z tego roku; koszt to koszt sprzedanych jednostek, także kupionych wcześniej.`}</p>
     </div>)
 }
 
@@ -444,7 +487,7 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
       <div className="scroll"><table className="t">
         <thead><tr><th>Waluta</th><th className="r">Wartość</th><th className="r">Udział</th><th className="r">Gdy kurs zmieni się o {shock > 0 ? '+' : ''}{shock}%</th><th className="r">Wpływ kursu od zakupu</th></tr></thead>
         <tbody>{rows.map(r => (
-          <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(1).replace('.', ',')}%</td>
+          <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
             <td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td>
             <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
         <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(hit)}>{zl(hit)}</th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
@@ -456,26 +499,35 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
     </div>)
 }
 
-function Result({ m, p }: { m: Model; p: Performance }) {
+function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) => boolean }) {
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
+  const accs = [...m.accounts.keys()].filter(keep)
+  const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports) })) : []
   if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
-    <div className="card"><h3>Wynik od początku</h3>
+    <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji, żeby go policzyć.</p>
     </div>)
   return (
-    <div className="card"><h3>Wynik od początku</h3>
+    <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <div className="kpis">
-        <div className="kpi"><span>Wpłacono netto</span><b>{zl(p.netInvested)}</b></div>
+        <div className="kpi"><span>Wniesiono</span><b>{zl(p.paidIn)}</b><span className="muted">wypłacono {zl(Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn)))}</span></div>
         <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
-        <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wpłat</span></div>
+        <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
-      {p.untracked > 0 && <p className="small warn">Bez historii operacji (brak danych o wpłatach): {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')} – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Zaimportuj historię operacji, żeby je policzyć.</p>}
-      <details className="small"><summary>Skąd ten wynik</summary>
+      {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a> albo dodaj zakupy.</p>}
+      {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wniesiono</th><th>Wypłacono</th><th>Wartość</th><th>Wynik</th><th>XIRR</th></tr></thead><tbody>
+        {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
+          <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(Math.max(0, -q.withdrawals - Math.min(0, q.transfersIn)))}</td>
+          <td className="r">{zl(tr)}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
+          <td className={'r ' + sign(q.result)}>{q.paidIn > 0 ? <>{zl(q.result)}<div>{pct(q.resultPct)}</div></> : '—'}</td>
+          <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
+      </tbody></table><p className="small muted">Przelewy między rachunkami XTB liczą się w rachunku jako wpłata lub wypłata, a w sumie się znoszą.</p></div>}
+      <details className="small" open><summary>Skąd ten wynik</summary>
         {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
         {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
-        {p.openingInKind !== 0 && row('Bilans otwarcia (papiery wniesione)', p.openingInKind, undefined, true)}
+        {p.openingInKind !== 0 && row('Papiery wniesione', p.openingInKind, 'bilans otwarcia i pozycje z raportu o znanym koszcie, np. obligacje po 100 zł', true)}
         <hr />
         {row('Zysk zrealizowany na sprzedaży', p.parts.realized, 'po prowizjach')}
         {row('Zysk niezrealizowany', p.parts.unrealized, 'bieżące ceny')}

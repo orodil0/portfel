@@ -11,10 +11,11 @@ export interface Closed {
 }
 
 /** Zysk zrealizowany na sprzedaży (po prowizjach, w zł po kursach NBP), zgrupowany po rachunku i walorze. Dywidendy osobno. */
-export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean, held: Set<string>): Closed[] {
+/** `year` – tylko sprzedaże i dywidendy z tego roku (jak w PIT-38); bez roku – cały okres. */
+export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean, held: Set<string>, year?: number): Closed[] {
   const m = new Map<string, Closed>()
   for (const s of engine.sales) {
-    if (!keep(s.account)) continue
+    if (!keep(s.account) || (year !== undefined && s.year !== year)) continue
     const key = `${s.account}§${s.symbol}`
     const c = m.get(key) ?? { key, account: s.account, label: engine.label(s.account), symbol: s.symbol, name: engine.names.get(s.symbol) ?? s.symbol,
       quantity: 0, revenue: 0, cost: 0, income: 0, incomePct: null, dividends: 0, first: s.firstLot ?? s.date, last: s.date, sales: 0, partial: held.has(key) }
@@ -24,7 +25,7 @@ export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean,
     m.set(key, c)
   }
   for (const e of engine.cash) {
-    if (!keep(e.account) || !e.symbol || (e.type !== 'DIVIDEND' && e.type !== 'WHT')) continue
+    if (!keep(e.account) || !e.symbol || (e.type !== 'DIVIDEND' && e.type !== 'WHT') || (year !== undefined && e.year !== year)) continue
     const c = m.get(`${e.account}§${e.symbol}`)
     if (c) c.dividends += e.pln
   }

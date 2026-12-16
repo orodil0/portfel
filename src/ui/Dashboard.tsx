@@ -20,8 +20,8 @@ type BenchId = (typeof BENCH)[number]['id']
 const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['1R', 365], ['Max', 0]] as const
 type PeriodId = (typeof PERIODS)[number][0]
 
-const pc = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(1).replace('.', ',') + '%')
-const pp = (v: number) => Math.abs(v).toFixed(1).replace('.', ',') + ' pp'
+const pc = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(2).replace('.', ',') + '%')
+const pp = (v: number) => Math.abs(v).toFixed(2).replace('.', ',') + ' pp'
 const cls = (v: number | null | undefined) => (v === null || v === undefined ? '' : v < -0.005 ? 'neg' : v > 0.005 ? 'pos' : '')
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const spark = (pts: Point[], w = 60, h = 22) => {
@@ -135,11 +135,12 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
+        <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(perf.paidIn > 0 ? perf.result : null)}>{perf.paidIn > 0 ? zl(perf.result) : '—'}</b>
+          <span>{perf.paidIn > 0 ? <a href="#wynik" title="Procent od wniesionych pieniędzy; rocznie = XIRR. Kliknij, żeby zobaczyć rozbicie na rachunki.">{pc(perf.resultPct)}{perf.xirr !== null && <> · {pc(perf.xirr * 100)}/rok</>} ›</a> : 'brak danych o wpłatach'}</span></section>
         {summary ? <>
           <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
         </> : <>
-          <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(hasTx ? perf.result : null)}>{!hasTx ? '—' : zl(perf.result)}</b><span>{!hasTx ? 'brak danych o wpłatach' : 'bez wpłat i wypłat'}</span></section>
           <section className="kpi"><span>Wolne środki</span><b className="num">{zl(cashTotal)}</b><span>{perf.cash.map(c => c.currency).filter((c, i, a) => a.indexOf(c) === i).join(', ') || 'brak'}</span></section>
         </>}
         <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}</span>

@@ -46,9 +46,11 @@ describe('widok portfela', () => {
   it('wolne środki per rachunek; rachunek z raportu w wartości, ale nie w wyniku', () => {
     const p = performance(engine, tx, holdings, fx, () => true, '2026-01-02', [report])
     expect(p.cash.map(c => [c.account, c.amount])).toEqual([['X|1', 500], ['X|2', 300], ['P|9', 50]])
-    expect(p.untracked).toBe(1050 + 510 + 200 + 50)
+    // pozycje z raportu o znanym koszcie (ETFX z raportu, obligacje po 100 zł) wchodzą do wyniku; gotówka z raportu – nie
+    expect(p.untracked).toBe(50)
     expect(p.endValue).toBe(600 + 500 + 300 + 1810)
-    expect(p.result).toBeCloseTo(100) // tylko AAA: 600 − 500
+    expect(p.result).toBeCloseTo(100 + 50 + 50 + 10) // AAA 600 − 500, ETFX 200 − 150, EDO 1050 − 1000, TOS 510 − 500
+    expect(p.parts.unrealized).toBeCloseTo(210)
     expect(p.untrackedAccounts).toEqual(['P|9'])
     const only = performance(engine, tx, holdings, fx, scopeKeep('X|2', accounts), '2026-01-02', [report])
     expect(only.endValue).toBe(300)
@@ -65,5 +67,20 @@ describe('widok portfela', () => {
     expect(assets(holdings, false).some(a => a.name === 'Obligacje skarbowe')).toBe(false)
     const aaa = together.find(a => a.name === 'AAA')!
     expect(aaa.gainPct).toBeCloseTo(20)
+  })
+})
+
+describe('wynik: % od sumy wniesionych pieniędzy', () => {
+  it('prawie wszystko wypłacone – % nie wychodzi absurdalny', () => {
+    const acc = new Map([['Z|1', { key: 'Z|1', broker: 'Z', number: '1', label: 'Z', wrapper: 'Zwykły' } as Account]])
+    const t: Tx[] = [
+      { account: 'Z|1', date: '2025-01-02', type: 'DEPOSIT', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 1000 } as Tx,
+      { account: 'Z|1', date: '2025-06-02', type: 'WITHDRAWAL', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: -950 } as Tx,
+    ]
+    const e = new TaxEngine(t, acc, new FX({}, {}), new Map(), [])
+    const p = performance(e, t, [], new FX({}, {}), () => true, '2026-01-02')
+    expect(p.result).toBeCloseTo(0)
+    expect(p.paidIn).toBe(1000)
+    expect(p.resultPct).toBeCloseTo(0)
   })
 })
