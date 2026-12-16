@@ -648,7 +648,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         {years.map(y => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}</button>)}</div>}
       {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
-          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk w walucie</th><th className="r">Zysk zrealizowany (zł, PIT-38)</th><th className="r">Dywidendy</th></tr></thead>
+          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk w walucie</th><th className="r">Zysk zrealizowany (zł, PIT-38)</th><th className="r" title="Dywidendy netto przypadające na sprzedane sztuki">Dywidendy sprzedanej części</th></tr></thead>
           <tbody>{shown.map(r => (
             <tr key={r.key}><td><b>{r.symbol}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
               <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
@@ -668,7 +668,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         </table></div>
         {rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? 'Pokaż mniej' : `Pokaż wszystkie (${rows.length})`}</button>}
       </>}
-      <p className="small muted">Zysk w walucie = przychód − koszt FIFO z prowizjami w walucie transakcji; „× kurs NBP” przelicza go po średnim kursie NBP z dnia przed każdą sprzedażą. Zysk zrealizowany (zł) = jak w PIT-38: przychód po kursie z dnia przed sprzedażą, koszt po kursie z dnia przed zakupem – różnica między nimi to wpływ zmiany kursu waluty. Dywidendy netto (po podatku u źródła) pokazane osobno.{year !== 'all' && ` Rok ${year}: tylko sprzedaże i dywidendy z tego roku; koszt to koszt sprzedanych jednostek, także kupionych wcześniej.`}</p>
+      <p className="small muted">Zysk w walucie = przychód − koszt FIFO z prowizjami w walucie transakcji; „× kurs NBP” przelicza go po średnim kursie NBP z dnia przed każdą sprzedażą. Zysk zrealizowany (zł) = jak w PIT-38: przychód po kursie z dnia przed sprzedażą, koszt po kursie z dnia przed zakupem – różnica między nimi to wpływ zmiany kursu waluty. Dywidendy netto (po podatku u źródła) pokazane osobno – tylko część przypadająca na sprzedane sztuki: każda wypłata jest dzielona proporcjonalnie między sztuki trzymane w dniu wypłaty, a część sztuk, które nadal masz, tu nie wchodzi.{year !== 'all' && ` Rok ${year}: tylko sprzedaże i dywidendy z tego roku; koszt to koszt sprzedanych jednostek, także kupionych wcześniej.`}</p>
     </div>)
 }
 
