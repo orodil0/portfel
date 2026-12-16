@@ -33,6 +33,7 @@ export interface Model {
 export async function buildModel(): Promise<Model> {
   const [tx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
   const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
+  const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = await getMeta<Record<string, number>>('fxFallback', {})
   const fx = new FX(cache, fallback)
@@ -50,7 +51,7 @@ export async function buildModel(): Promise<Model> {
   const withTx = new Set(tx.map(t => t.account))
   const reports = snapshots.filter(s => !withTx.has(s.account) && accounts.has(s.account))
   for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap))]
+  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts))]
     .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
   return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }

@@ -1,9 +1,10 @@
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
-import { db } from '../db'
+import { db, getMeta, setMeta } from '../db'
+import { costKey } from '../core/reports'
 import type { Holding } from '../core/tax'
 import type { Price } from '../core/types'
-import { date, n2, qty } from '../fmt'
+import { date, n2, qty, zl } from '../fmt'
 
 export const PRICE_CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 const num = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
@@ -93,5 +94,55 @@ export function PriceList({ prices }: { prices: Price[] }) {
         </tbody></table></div>
       </details>
     </>
+  )
+}
+
+export async function saveReportCost(account: string, symbol: string, total: number | null) {
+  const cur = await getMeta<Record<string, number>>('reportCosts', {})
+  const next = { ...cur }
+  if (total === null) delete next[costKey(account, symbol)]; else next[costKey(account, symbol)] = Math.round(total * 100) / 100
+  await setMeta('reportCosts', next)
+}
+
+/** Pozycje z raportu bez kosztu zakupu: pole na koszt łączny albo średnią cenę. Wpisane koszty można usunąć. */
+export function MissingCosts({ holdings }: { holdings: Holding[] }) {
+  const rows = holdings.filter(h => h.fromReport && h.value !== null && h.gain === null)
+  const manual = holdings.filter(h => h.costManual)
+  const [val, setVal] = useState<Record<string, string>>({})
+  const [mode, setMode] = useState<Record<string, 'total' | 'unit'>>({})
+  const [err, setErr] = useState<string | null>(null)
+  if (!rows.length && !manual.length) return null
+  const k = (h: Holding) => costKey(h.account, h.symbol)
+  const save = async (h: Holding) => {
+    const v = num(val[k(h)] ?? '')
+    if (v === null || v < 0) { setErr(`${h.symbol}: wpisz koszt (0 lub więcej).`); return }
+    setErr(null)
+    await saveReportCost(h.account, h.symbol, (mode[k(h)] ?? 'total') === 'unit' ? v * h.quantity : v)
+  }
+  const taxable = rows.some(h => h.wrapper === 'Zwykły')
+  return (
+    <div className="card warn" id="brakujacy-koszt"><h3>Brak kosztu zakupu ({rows.length})</h3>
+      {rows.length > 0 && <>
+        <p className="small">Te pozycje znamy tylko z raportu brokera – jest ilość i wycena, ale nie cena zakupu, więc nie da się policzyć zysku. Wpisz koszt łączny (z prowizjami) albo średnią cenę za sztukę w zł. Gdy kupowałeś po różnych cenach, średnia ważona = łączny koszt ÷ liczba sztuk.</p>
+        {taxable && <p className="small">Na rachunku zwykłym do podatku lepiej dodać same zakupy (Transakcje › Dodaj) – z datą i ceną każdego zakupu. Koszt wpisany tutaj służy tylko do pokazania zysku.</p>}
+        <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Rachunek</th><th>Jednostki</th><th>Wycena</th><th>Koszt w zł</th><th></th><th></th></tr></thead><tbody>
+          {rows.map(h => <tr key={k(h)}>
+            <td className="l"><b>{h.symbol}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
+            <td className="l">{h.label} · {h.wrapper}</td>
+            <td className="r">{qty(h.quantity)}</td>
+            <td className="r">{zl(h.value)}</td>
+            <td><input type="text" inputMode="decimal" aria-label={`Koszt ${h.symbol}`} placeholder="koszt" value={val[k(h)] ?? ''}
+              onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 90 }} /></td>
+            <td><select aria-label={`Rodzaj kosztu ${h.symbol}`} value={mode[k(h)] ?? 'total'} onChange={e => setMode({ ...mode, [k(h)]: e.target.value as 'total' | 'unit' })}>
+              <option value="total">łącznie</option><option value="unit">za sztukę</option></select></td>
+            <td><button onClick={() => save(h)}>Zapisz</button></td>
+          </tr>)}
+        </tbody></table></div>
+        {err && <p className="small">⚠ {err}</p>}
+      </>}
+      {manual.length > 0 && <details className="small"><summary>Koszty wpisane ręcznie ({manual.length})</summary>
+        {manual.map(h => <div key={k(h)} className="row"><span>{h.symbol} · {h.label}: {zl(h.cost)}</span><button onClick={() => saveReportCost(h.account, h.symbol, null)}>Usuń</button></div>)}
+      </details>}
+    </div>
   )
 }

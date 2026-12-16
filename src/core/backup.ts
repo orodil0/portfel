@@ -25,6 +25,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   okiOverrides: mapOf(x => typeof x === 'string'),
   classOverrides: mapOf(isObj),
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
+  /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
+  reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }

@@ -20,7 +20,11 @@ export interface Sale { year: number; date: string; account: string; broker: str
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
-  fromReport?: string; category?: string }
+  fromReport?: string; category?: string
+  /** Koszt policzony z ceny emisyjnej obligacji (liczba × 100 zł), bo raport go nie podaje. */
+  costNominal?: boolean
+  /** Koszt wpisany ręcznie przez użytkownika (pozycja tylko z raportu). */
+  costManual?: boolean }
 export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number }
 
 export class TaxEngine {

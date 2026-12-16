@@ -1,6 +1,7 @@
 /** Widok portfela: suma wszystkich rachunków albo jeden portfel (broker lub rachunek) oraz grupowanie pozycji do wyświetlenia. */
 import type { Account } from './types'
 import type { Holding } from './tax'
+import { annualized } from './bonds'
 
 /** '*' = wszystkie rachunki, 'b:<broker>' = wszystkie rachunki u brokera, inaczej klucz rachunku. */
 export type Scope = string
@@ -34,6 +35,8 @@ export interface Asset {
   quantity: number; value: number | null; cost: number
   /** Wynik od zakupu; null, gdy nie znamy kosztu którejś części (np. pozycja tylko z raportu). */
   gain: number | null; gainPct: number | null
+  /** Średni wynik roczny od zakupu (ważony kosztem części); null, gdy nieznany. */
+  annualPct: number | null
   parts: Holding[]
 }
 
@@ -46,7 +49,7 @@ export function assets(holdings: Holding[], bondsTogether: boolean, byAccount = 
   for (const h of holdings) {
     const bond = bondsTogether && isBond(h)
     const key = (bond ? BONDS : h.symbol) + (byAccount ? '§' + h.account : '')
-    const a = m.get(key) ?? { key, name: bond ? BONDS : h.symbol, symbols: [], accounts: [], labels: [], quantity: 0, value: 0, cost: 0, gain: 0, gainPct: null, parts: [] }
+    const a = m.get(key) ?? { key, name: bond ? BONDS : h.symbol, symbols: [], accounts: [], labels: [], quantity: 0, value: 0, cost: 0, gain: 0, gainPct: null, annualPct: null, parts: [] }
     a.parts.push(h)
     if (!a.symbols.includes(h.symbol)) a.symbols.push(h.symbol)
     if (!a.accounts.includes(h.account)) { a.accounts.push(h.account); a.labels.push(h.label) }
@@ -56,6 +59,18 @@ export function assets(holdings: Holding[], bondsTogether: boolean, byAccount = 
     a.gain = a.gain === null || h.gain === null ? null : a.gain + h.gain
     m.set(key, a)
   }
-  return [...m.values()].map(a => ({ ...a, gainPct: a.gain !== null && a.cost > 0 ? (a.gain / a.cost) * 100 : null }))
+  return [...m.values()].map(a => ({ ...a, gainPct: a.gain !== null && a.cost > 0 ? (a.gain / a.cost) * 100 : null, annualPct: annualOf(a.parts) }))
     .sort((x, y) => (y.value ?? 0) - (x.value ?? 0))
+}
+
+/** Średni wynik roczny grupy: wyniki roczne części ważone kosztem (np. różne serie obligacji kupione w różnych latach). */
+export function annualOf(parts: Holding[], today = new Date().toISOString()): number | null {
+  let w = 0, sum = 0
+  for (const h of parts) {
+    if (h.value === null || h.gain === null) return null
+    const r = annualized(h.value, h.cost, h.firstLot, today)
+    if (r === null) return null
+    w += h.cost; sum += r * h.cost
+  }
+  return w > 0 ? sum / w : null
 }
