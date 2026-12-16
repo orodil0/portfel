@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
 import { fromLocalInput, toLocalInput, txProblems } from './core/validate'
-import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from './core/manualReport'
+import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
@@ -1278,7 +1278,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
       {asking && <div className="held small">
         <p>Na rachunku <b>{asking.a.label}</b> coś jeszcze zostało{asking.left.report ? ` (stan z ${date(asking.left.report.asOf)}, ${asking.left.report.source})` : ' (według historii operacji)'}:</p>
         <ul>
-          {asking.left.positions.map(p => <li key={p.symbol}>{p.name} × {p.quantity}{p.value === null ? ' – wartość nieznana (brak ceny)' : ` – ${zl(p.value)}`}</li>)}
+          {asking.left.positions.map((p, i) => <li key={i}>{p.name} × {p.quantity}{p.value === null ? ' – wartość nieznana (brak ceny)' : ` – ${zl(p.value)}`}</li>)}
           {asking.left.cash.map(c => <li key={c.currency}>gotówka: {c.amount.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} {c.currency}</li>)}
           {asking.left.cashUnknown && <li>gotówka nieznana – raport nie podaje salda</li>}
         </ul>
@@ -1340,7 +1340,7 @@ function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => vo
         const s = buildManualReport(a, asOf, rows, num(cash), now && foreignPrevious(now) ? { ...now, previous: undefined } : now)
         if (s.account !== a.key || (s.previous && s.previous.account !== a.key)) throw new Error('Niezgodny rachunek stanu – przerwano bez zmian.')
         await db.snapshots.put(s)
-        for (const p of s.positions) if (!p.noPrice && p.price !== null) {
+        for (const p of snapshotPrices(s)) {
           const old = await db.prices.get(p.symbol)
           if (!old || old.asOf <= s.asOf || old.source === 'ręcznie') await db.prices.put({ symbol: p.symbol, price: p.price, currency: p.currency, asOf: s.asOf, source: 'ręcznie' })
         }
@@ -1356,7 +1356,7 @@ function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => vo
         if (!p) throw new Error('Brak poprzedniego stanu.')
         if (p.account !== a.key) throw new Error('Poprzedni stan należy do innego rachunku – nie można go przywrócić.')
         await db.snapshots.put(p)
-        for (const x of p.positions) if (!x.noPrice && x.price !== null) {
+        for (const x of snapshotPrices(p)) {
           const old = await db.prices.get(x.symbol)
           // nie cofamy ceny nowszej niż przywracany stan, jeśli pochodzi z innego źródła niż cofany zapis
           if (!old || old.asOf <= p.asOf || (old.source === 'ręcznie' && old.asOf === now!.asOf)) await db.prices.put({ symbol: x.symbol, price: x.price, currency: x.currency, asOf: p.asOf, source: p.manual ? 'ręcznie' : p.broker })

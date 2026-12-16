@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from '../src/core/manualReport'
+import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../src/core/manualReport'
 import { reportHoldings } from '../src/core/reports'
 import { openingChanges } from '../src/core/opening'
 import { TaxEngine } from '../src/core/tax'
@@ -42,8 +42,30 @@ describe('ręczny stan rachunku (plan B2)', () => {
 
   it('błędy z numerem wiersza; data z przyszłości odrzucona', () => {
     expect(() => buildManualReport(a, '2026-12-20', [], null, undefined, '2026-12-16')).toThrow(/przyszłości/)
-    expect(() => buildManualReport(a, '2026-12-01', [row({}), row({})], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: X występuje dwa razy/)
     expect(() => buildManualReport(a, '2026-12-01', [row({ quantity: 0 })], null, undefined, '2026-12-16')).toThrow(/Wiersz 1: liczba jednostek/)
+  })
+
+  it('ten sam walor w kilku partiach (np. obligacje kupione dwukrotnie) – przyjęty i sumowany', () => {
+    const lots = [row({ symbol: 'TOS0728', name: 'TOS0728', quantity: 50, price: 104, cost: 5000 }), row({}), row({ symbol: 'TOS0728', name: 'TOS0728', quantity: 82, price: 102, cost: 8200 })]
+    const s = buildManualReport(a, '2026-12-01', lots, null, undefined, '2026-12-16')
+    expect(s.positions.filter(p => p.symbol === 'TOS0728').map(p => p.quantity)).toEqual([50, 82])
+    expect(rowsFrom(s).filter(r => r.symbol === 'TOS0728').map(r => [r.quantity, r.price, r.cost])).toEqual([[50, 104, 5000], [82, 102, 8200]])
+    const h = reportHoldings(s, engine, fx).find(x => x.symbol === 'TOS0728')!
+    expect([h.quantity, h.value, h.cost]).toEqual([132, 50 * 104 + 82 * 102, 13200])
+    expect(h.gain).toBeCloseTo(364)
+    const price = snapshotPrices(s).find(p => p.symbol === 'TOS0728')!
+    expect(price.price).toBeCloseTo((50 * 104 + 82 * 102) / 132)
+    const c = openingChanges(s, [], true)
+    expect(c.add.filter(t => t.symbol === 'TOS0728').map(t => [t.quantity, t.price])).toEqual([[132, 100]])
+  })
+
+  it('partie: aktywo wyceniane kwotą tylko raz, jedna waluta na walor, partia bez ceny nie trafia do tabeli cen', () => {
+    const amount = row({ kind: 'amount', symbol: '', name: 'Lokata', price: 1000 })
+    expect(() => buildManualReport(a, '2026-12-01', [amount, amount], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: LOKATA występuje dwa razy/)
+    expect(() => buildManualReport(a, '2026-12-01', [row({}), row({ currency: 'EUR' })], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: X ma inną walutę niż w wierszu 1/)
+    const s = buildManualReport(a, '2026-12-01', [row({}), row({ price: null })], null, undefined, '2026-12-16')
+    expect(snapshotPrices(s)).toEqual([])
+    expect(reportHoldings(s, engine, fx)[0].value).toBeNull()
   })
 
   it('późniejsze operacje liczą się od tego stanu (bilans otwarcia)', () => {
