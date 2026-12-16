@@ -78,14 +78,17 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (Math.abs(keep.quantity - need) > EPS) ch.quantity = need
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
+      // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
+      if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
     } else if (a.q > EPS) {
       // obligacje detaliczne bez kosztu w raporcie: 100 zł za sztukę, data zakupu z serii (wykup − okres)
       const bond = a.cost === null && a.c === 'PLN' ? bondInfo(symbol) : null
       const bondDate = bond && new Date(`${bond.bought}T12:00:00Z`).toISOString()
       const date = gap ? before(gap) : bondDate && bondDate < s.asOf ? bondDate : s.asOf
+      // koszt z raportu jest w zł: przenosimy go do historii w zł, bez drugiego przeliczenia po kursie waluty wyceny (#55)
       out.add.push({ account: s.account, date, type: 'BUY', symbol, name: symbol, quantity: need, price: bond ? BOND_NOMINAL : (a.cost ?? a.v) / a.q,
-        currency: a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
+        currency: a.cost !== null ? 'PLN' : a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
         note: gap ? 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt'
           : bond ? 'bilans otwarcia z raportu – obligacja: koszt 100 zł za sztukę, data zakupu z nazwy serii'
           : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })

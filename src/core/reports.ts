@@ -9,12 +9,16 @@ export const costKey = (account: string, symbol: string) => `${account}§${symbo
 
 export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>): Holding[] {
   const agg = new Map<string, Holding>()
+  /** Wartość pozycji w walucie raportu – cena jednostkowa ma tę samą walutę co etykieta (#55). */
+  const ccyValue = new Map<string, number>(), mixed = new Set<string>()
   for (const p of s.positions) {
     const rate = p.valueCurrency === 'PLN' ? 1 : fx.rate(p.valueCurrency, s.asOf, false)
     const h = agg.get(p.symbol) ?? { account: s.account, broker: engine.broker(s.account), label: engine.label(s.account), wrapper: engine.wrapper(s.account),
       symbol: p.symbol, name: p.name, quantity: 0, cost: 0, value: 0, price: null, priceCurrency: p.currency, priceAsOf: s.asOf, firstLot: s.asOf,
       gain: 0, gainPct: null, fromReport: s.asOf, category: p.category }
+    if (!agg.has(p.symbol)) h.priceCurrency = p.valueCurrency
     h.quantity += p.quantity; h.value! += p.value * rate
+    ccyValue.set(p.symbol, (ccyValue.get(p.symbol) ?? 0) + p.value); if (p.valueCurrency !== h.priceCurrency) mixed.add(p.symbol)
     if (p.noPrice) (h as any).noPrice = true
     // obligacje detaliczne bez kosztu w raporcie: koszt = liczba × 100 zł (cena emisyjna), zakup = wykup − okres serii
     const bond = p.cost === null && p.valueCurrency === 'PLN' ? bondInfo(p.symbol) : null
@@ -38,7 +42,9 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
       if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
       return h
     }
-    h.price = h.quantity ? h.value! / h.quantity : null
+    // cena w walucie wyceny z raportu (np. 10 EUR), a przy mieszanych walutach – jednoznacznie w zł
+    if (mixed.has(h.symbol)) { h.price = h.quantity ? h.value! / h.quantity : null; h.priceCurrency = 'PLN' }
+    else h.price = h.quantity ? ccyValue.get(h.symbol)! / h.quantity : null
     if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
     return h
   })

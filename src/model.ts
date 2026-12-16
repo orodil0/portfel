@@ -7,6 +7,7 @@ import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
+import { performance } from './core/performance'
 import { gapsBefore, needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
@@ -27,7 +28,45 @@ export interface Model {
   fx: FX
   /** Rachunki bez historii operacji, znane tylko z raportu (np. PKO „wycena na dzień”): wartość i gotówka bez wpłat. */
   reports: Snapshot[]
+  /** Rachunki wyłączone z przeliczenia na zł z powodu braku kursu waluty (#57): kwoty w walucie źródłowej, bez kursu 0 ani 1. */
+  unpriced: Unpriced[]
 }
+export interface Unpriced { account: string; label: string; reason: string
+  /** Znane kwoty i ilości bez przeliczenia: wycena z raportu, wolne środki, liczba sztuk. */
+  items: { what: string; amount: number; currency: string | null }[] }
+
+const MISSING_RATE = /^Brak kursu ([A-Z]{3}) /
+/** Rachunki, których wycena zależy od waluty: operacje, ceny posiadanych walorów, pozycje i saldo z raportu. */
+function accountsUsing(ccy: string, tx: Tx[], snapshots: Snapshot[], prices: { symbol: string; currency: string }[]): Set<string> {
+  const priced = new Set(prices.filter(p => p.currency.toUpperCase() === ccy).map(p => p.symbol))
+  const out = new Set<string>()
+  for (const t of tx) if (t.currency.toUpperCase() === ccy || (t.symbol && priced.has(t.symbol))) out.add(t.account)
+  for (const s of snapshots) if ((s.cash !== undefined && (s.cashCurrency ?? 'PLN').toUpperCase() === ccy)
+    || s.positions.some(p => p.valueCurrency.toUpperCase() === ccy || p.currency.toUpperCase() === ccy || priced.has(p.symbol))) out.add(s.account)
+  return out
+}
+/** Co wiemy o wyłączonym rachunku bez żadnego kursu: raport (gdy nie ma operacji) albo salda i sztuki z historii. */
+export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): Unpriced['items'] {
+  const mine = tx.filter(t => t.account === account), items: Unpriced['items'] = []
+  if (!mine.length) {
+    for (const s of snapshots) if (s.account === account) {
+      for (const p of s.positions) items.push(p.noPrice ? { what: p.name || p.symbol, amount: p.quantity, currency: null } : { what: p.name || p.symbol, amount: p.value, currency: p.valueCurrency })
+      if (s.cash !== undefined) items.push({ what: 'wolne środki', amount: s.cash, currency: s.cashCurrency ?? 'PLN' })
+    }
+    return items
+  }
+  const cash = new Map<string, number>(), qty = new Map<string, number>()
+  for (const t of mine) {
+    if (t.type === 'BUY' || t.type === 'SELL') {
+      qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
+      if (t.source !== 'opening') cash.set(t.currency, (cash.get(t.currency) ?? 0) + (t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee))
+    } else cash.set(t.currency, (cash.get(t.currency) ?? 0) + t.amount)
+  }
+  for (const [symbol, q] of qty) if (Math.abs(q) > 1e-9) items.push({ what: symbol, amount: q, currency: null })
+  for (const [c, v] of cash) if (Math.abs(v) >= 0.005) items.push({ what: 'wolne środki', amount: Math.round(v * 100) / 100, currency: c })
+  return items
+}
+
 
 /** Korekta wpisu z importu, który przy ponownym imporcie jest odtwarzany (XTB) – trzymana po extId poza tabelą transakcji. */
 export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'amount' | 'note'>>
@@ -52,15 +91,32 @@ export async function buildModel(): Promise<Model> {
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
   await setMeta('fx', fx.cache)
   const accounts = new Map(accs.map(a => [a.key, a]))
-  const engine = new TaxEngine(tx, accounts, fx, new Map(prices.map(p => [p.symbol, p])), losses)
   const priceMap = new Map(prices.map(p => [p.symbol, p]))
-  const hypo = new TaxEngine(tx, asTaxable(accounts), fx, priceMap, losses)
-  const withTx = new Set(tx.map(t => t.account))
-  const reports = snapshots.filter(s => !withTx.has(s.account) && accounts.has(s.account))
-  for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
-    .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
-  return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+  // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
+  // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
+  const skip = new Map<string, string>()
+  for (;;) {
+    const txIn = tx.filter(t => !skip.has(t.account)), snapsIn = snapshots.filter(s => !skip.has(s.account))
+    try {
+      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses)
+      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses)
+      const withTx = new Set(txIn.map(t => t.account))
+      const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
+      for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
+      const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
+        .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
+      hypo.holdings()
+      performance(engine, txIn, holdings, fx, () => true, today, reports) // próba: salda gotówki i raportów też wymagają kursów
+      await setMeta('fx', fx.cache)
+      const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+    } catch (e: any) {
+      const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
+      const hit = ccy ? [...accountsUsing(ccy, txIn, snapsIn, prices)] : []
+      if (!hit.length) throw e
+      for (const a of hit) skip.set(a, String(e.message))
+    }
+  }
 }
 
 /** Uzgodnienie z raportem NA CHWILĘ RAPORTU (#3): ilość w raporcie vs historia z bilansem do daty raportu. */
@@ -110,8 +166,11 @@ async function applyOpening(c: OpeningChanges) {
 }
 
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
+/** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
+async function editedTx() { return applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {})) }
+
 export async function createOpening(accounts: string[]) {
-  const [tx, snaps] = await Promise.all([db.tx.toArray(), db.snapshots.toArray()])
+  const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
   let n = 0
   for (const s of snaps) if (accounts.includes(s.account)) n += await applyOpening(openingChanges(s, tx, true))
   return n
@@ -120,7 +179,7 @@ export async function createOpening(accounts: string[]) {
 /** Po każdej zmianie danych: uzgadnia istniejące bilanse z raportem na chwilę raportu (np. po imporcie historii bilans maleje)
  *  oraz tworzy bilans, gdy na rachunku znanym tylko z raportu pojawia się pierwsza operacja. Idempotentne. */
 export async function syncOpenings() {
-  const [tx, snaps] = await Promise.all([db.tx.toArray(), db.snapshots.toArray()])
+  const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
   let n = 0
   for (const s of snaps) n += await applyOpening(openingChanges(s, tx, needsAutoOpening(s, tx)))
   return n
