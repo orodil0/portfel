@@ -50,7 +50,7 @@ export async function buildModel(): Promise<Model> {
   const withTx = new Set(tx.map(t => t.account))
   const reports = snapshots.filter(s => !withTx.has(s.account) && accounts.has(s.account))
   for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx))]
+  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap))]
     .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
   return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }

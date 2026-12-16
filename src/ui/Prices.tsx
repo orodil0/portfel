@@ -1,0 +1,97 @@
+/** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
+import { useState } from 'react'
+import { db } from '../db'
+import type { Holding } from '../core/tax'
+import type { Price } from '../core/types'
+import { date, n2, qty } from '../fmt'
+
+export const PRICE_CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
+const num = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
+
+export async function saveManualPrice(symbol: string, price: number, currency: string) {
+  await db.prices.put({ symbol: symbol.trim(), price, currency, asOf: new Date().toISOString(), source: 'ręcznie' })
+}
+
+/** Waluta notowania z końcówki symbolu brokera (XTB: .US, .DE…), gdy nie znamy ceny. */
+export function guessCurrency(symbol: string): string {
+  const sfx = symbol.toUpperCase().split('.').at(-1)
+  return ({ US: 'USD', DE: 'EUR', NL: 'EUR', FR: 'EUR', IT: 'EUR', ES: 'EUR', BE: 'EUR', PT: 'EUR', FI: 'EUR', IE: 'EUR', AT: 'EUR', UK: 'GBP', CH: 'CHF' } as Record<string, string>)[sfx ?? ''] ?? 'PLN'
+}
+interface Missing { symbol: string; name?: string; accounts: string[]; quantity: number; currency: string }
+/** Pozycje bez ceny, zgrupowane po symbolu (jedna cena dla wszystkich rachunków). */
+export function missingOf(holdings: Holding[]): Missing[] {
+  const by = new Map<string, Missing>()
+  for (const h of holdings) {
+    if (h.value !== null) continue
+    const m = by.get(h.symbol) ?? { symbol: h.symbol, name: h.name, accounts: [], quantity: 0, currency: h.priceCurrency ?? guessCurrency(h.symbol) }
+    m.quantity += h.quantity
+    if (!m.accounts.includes(h.label)) m.accounts.push(h.label)
+    by.set(h.symbol, m)
+  }
+  return [...by.values()].sort((a, b) => a.symbol.localeCompare(b.symbol))
+}
+
+/** Tabela brakujących cen z polami do wpisania. Po zapisie pozycja znika z tabeli i wchodzi do wyceny. */
+export function MissingPrices({ holdings, title = 'Brakujące ceny' }: { holdings: Holding[]; title?: string }) {
+  const rows = missingOf(holdings)
+  const [val, setVal] = useState<Record<string, string>>({})
+  const [cur, setCur] = useState<Record<string, string>>({})
+  const [err, setErr] = useState<string | null>(null)
+  if (!rows.length) return null
+  const save = async (r: Missing) => {
+    const p = num(val[r.symbol] ?? '')
+    if (p === null || p <= 0) { setErr(`${r.symbol}: wpisz cenę większą od zera.`); return }
+    setErr(null)
+    await saveManualPrice(r.symbol, p, cur[r.symbol] ?? r.currency)
+  }
+  const saveAll = async () => { for (const r of rows) if (num(val[r.symbol] ?? '') !== null) await save(r) }
+  const filled = rows.filter(r => num(val[r.symbol] ?? '') !== null).length
+  return (
+    <div className="card warn" id="brakujace-ceny"><h3>{title} ({rows.length})</h3>
+      <p className="small">Bez ceny wartość tych pozycji nie wchodzi do sumy portfela ani wyniku. Wpisz cenę za jednostkę – zapisze się jako cena ręczna z dzisiejszą datą (nowsze notowanie z pliku ją zastąpi).</p>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Nazwa</th><th className="l">Rachunek</th><th>Jednostki</th><th>Cena</th><th>Waluta</th><th></th></tr></thead><tbody>
+        {rows.map(r => <tr key={r.symbol}>
+          <td className="l"><b>{r.symbol}</b></td>
+          <td className="l">{r.name ?? ''}</td>
+          <td className="l">{r.accounts.join(', ')}</td>
+          <td className="r">{qty(r.quantity)}</td>
+          <td><input type="text" inputMode="decimal" aria-label={`Cena ${r.symbol}`} placeholder="cena" value={val[r.symbol] ?? ''}
+            onChange={e => setVal({ ...val, [r.symbol]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(r) }} style={{ width: 90 }} /></td>
+          <td><select aria-label={`Waluta ${r.symbol}`} value={cur[r.symbol] ?? r.currency} onChange={e => setCur({ ...cur, [r.symbol]: e.target.value })}>
+            {[...new Set([r.currency, ...PRICE_CURRENCIES])].map(c => <option key={c}>{c}</option>)}</select></td>
+          <td><button onClick={() => save(r)}>Zapisz</button></td>
+        </tr>)}
+      </tbody></table></div>
+      {err && <p className="small">⚠ {err}</p>}
+      {filled > 1 && <button className="primary" onClick={saveAll}>Zapisz wszystkie wpisane ({filled})</button>}
+    </div>
+  )
+}
+
+/** Wszystkie ceny z możliwością poprawy w wierszu i dodania nowej. */
+export function PriceList({ prices }: { prices: Price[] }) {
+  const [edit, setEdit] = useState<Record<string, string>>({})
+  const [ns, setNs] = useState(''), [np, setNp] = useState(''), [nc, setNc] = useState('PLN')
+  const [q, setQ] = useState('')
+  const shown = prices.filter(p => !q || p.symbol.toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.symbol.localeCompare(b.symbol))
+  const save = async (p: Price) => { const v = num(edit[p.symbol] ?? ''); if (v !== null && v > 0) { await saveManualPrice(p.symbol, v, p.currency); setEdit({ ...edit, [p.symbol]: '' }) } }
+  const add = async () => { const v = num(np); if (ns.trim() && v !== null && v > 0) { await saveManualPrice(ns, v, nc); setNs(''); setNp('') } }
+  return (
+    <>
+      <div className="three"><label>Symbol<input value={ns} onChange={e => setNs(e.target.value)} /></label>
+        <label>Cena<input type="text" inputMode="decimal" value={np} onChange={e => setNp(e.target.value)} /></label>
+        <label>Waluta<select value={nc} onChange={e => setNc(e.target.value)}>{PRICE_CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label></div>
+      <button onClick={add}>Dodaj / ustaw cenę</button>
+      <details className="small"><summary>Wszystkie ceny ({prices.length}) – popraw w wierszu</summary>
+        <input placeholder="szukaj symbolu" value={q} onChange={e => setQ(e.target.value)} />
+        <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th>Cena</th><th>Waluta</th><th>Z dnia</th><th className="l">Źródło</th><th>Nowa cena</th><th></th></tr></thead><tbody>
+          {shown.map(p => <tr key={p.symbol}>
+            <td className="l">{p.symbol}</td><td className="r">{n2(p.price)}</td><td>{p.currency}</td><td>{date(p.asOf)}</td><td className="l">{p.source}</td>
+            <td><input type="text" inputMode="decimal" aria-label={`Nowa cena ${p.symbol}`} value={edit[p.symbol] ?? ''} onChange={e => setEdit({ ...edit, [p.symbol]: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter') save(p) }} style={{ width: 90 }} /></td>
+            <td><button onClick={() => save(p)}>Zapisz</button></td></tr>)}
+        </tbody></table></div>
+      </details>
+    </>
+  )
+}
