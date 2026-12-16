@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { FX } from '../src/core/fx'
-import { heldReturn, periodGain, pointAt, sampleDates, twr, valueSeries } from '../src/core/history'
+import { heldReturn, positionReturn, periodGain, pointAt, sampleDates, twr, valueSeries } from '../src/core/history'
 import type { Tx } from '../src/core/types'
 
 // Dane zmyślone, PLN.
@@ -172,5 +172,32 @@ describe('#93: TWR nie zależy od gęstości próbek wykresu', () => {
     expect(flowDays(t, () => true)).toEqual(['2026-01-01', '2026-01-03'])
     expect(withFlowDays(['2026-01-01', '2026-01-08', '2026-01-15'], ['2026-01-01', '2026-01-03', '2026-01-09', '2026-02-01'])).toEqual(['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-08', '2026-01-09', '2026-01-15'])
     expect(flowDays(t, a => a === 'inny')).toEqual([])
+  })
+})
+
+describe('wynik pozycji dokupowanej w kilku terminach – jedna liczba ważona kapitałem', () => {
+  const pts = [{ date: '2020-01-02', value: 100 }, { date: '2024-01-02', value: 300 }, { date: '2026-12-15', value: 330 }]
+  const lots = [{ date: '2020-01-02T10:00:00', qty: 1, unitPln: 100 }, { date: '2024-01-02T10:00:00', qty: 1, unitPln: 300 }]
+  it('zakupy po 100 i 300, kurs 330: +65%, a nie +230% od pierwszego zakupu', () => {
+    const r = positionReturn(lots, pts, '2020-01-02')!
+    expect(r.ret).toBeCloseTo(65); expect(r.added).toBe(true)
+    expect(heldReturn(pts, '2020-01-02', lots[0].date)!.ret).toBeCloseTo(230)
+  })
+  it('okres zaczyna się po obu zakupach: sama zmiana kursu', () => {
+    const r = positionReturn(lots, pts, '2024-01-05')!
+    expect(r.ret).toBeCloseTo(10); expect(r.added).toBe(false); expect(r.since).toBe('2024-01-05')
+  })
+  it('okres między zakupami: stara partia od kursu z początku okresu, nowa od kosztu', () => {
+    const r = positionReturn(lots, [...pts.slice(0, 1), { date: '2022-01-03', value: 200 }, ...pts.slice(1)], '2022-01-03')!
+    expect(r.ret).toBeCloseTo((660 / 500 - 1) * 100); expect(r.added).toBe(true)
+  })
+  it('pozycja powstała w okresie: od pierwszego zakupu; wartość dziś z tabeli cen i kurs waluty', () => {
+    const r = positionReturn(lots.slice(1), pts, '2020-01-02', () => 1, 360)!
+    expect(r.ret).toBeCloseTo(20); expect(r.since).toBe('2024-01-02'); expect(r.added).toBe(false)
+    expect(positionReturn(lots, pts, '2024-01-05', d => (d === '2024-01-05' ? 4 : 4.4))!.ret).toBeCloseTo(21)
+  })
+  it('brak notowania na początku okresu dla starej partii albo brak partii = brak wyniku', () => {
+    expect(positionReturn(lots, pts.slice(1), '2021-01-01')).toBeNull()
+    expect(positionReturn([], pts, '2020-01-02')).toBeNull()
   })
 })

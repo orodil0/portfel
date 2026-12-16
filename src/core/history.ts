@@ -75,6 +75,30 @@ export function heldReturn(points: Point[], from: string, firstLot: string | und
 }
 
 /**
+ * Wynik TRZYMANEJ pozycji w okresie, ważony kapitałem – jedna liczba dla waloru kupowanego w kilku terminach.
+ * Partia sprzed okresu startuje od wartości po kursie z początku okresu, partia kupiona w okresie – od swojego kosztu;
+ * wynik = wartość dziś / suma tych wartości początkowych − 1. Dla okresu obejmującego wszystkie zakupy to dokładnie „wynik od zakupu”.
+ * @param lots otwarte partie (koszt w zł z prowizją) @param rate kurs waluty notowania na dzień @param endValue wartość pozycji dziś w zł (domyślnie z ostatniego notowania)
+ * @returns ret w %, since = początek pomiaru (pierwszy zakup, gdy pozycja powstała w okresie), added = czy w okresie dokupiono
+ */
+export function positionReturn(lots: { date: string; qty: number; unitPln: number }[], points: Point[], from: string, rate: (d: string) => number = () => 1, endValue?: number): { ret: number; since: string; added: boolean; line: Point[] } | null {
+  const open = lots.filter(l => l.qty > 1e-9)
+  const p1 = points.at(-1)
+  if (!open.length || !p1) return null
+  const first = open.map(l => l.date.slice(0, 10)).sort()[0]
+  const since = first > from ? first : from
+  if (p1.date < since) return null
+  const old = open.filter(l => l.date.slice(0, 10) < from)
+  const p0 = old.length ? pointAt(points, from, 10) : null
+  if (old.length && !p0) return null
+  let start = 0, qty = 0
+  for (const l of open) { qty += l.qty; start += l.date.slice(0, 10) < from ? l.qty * p0! * rate(from) : l.qty * l.unitPln }
+  if (!(start > 0)) return null
+  const end = endValue ?? qty * p1.value * rate(p1.date)
+  return { ret: (end / start - 1) * 100, since, added: first <= from && open.some(l => l.date.slice(0, 10) > from), line: points.filter(p => p.date >= since) }
+}
+
+/**
  * Wartość wybranych rachunków (papiery + gotówka, w PLN) w podanych dniach oraz przepływy zewnętrzne od poprzedniej daty.
  * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione) i każdy przelew własny – ta sama reguła co w wyniku (#64):
  * dwie strony w zbiorze znoszą się, samotna strona nie tworzy zysku. Parametr `_whole` zostaje dla zgodności wywołań.
