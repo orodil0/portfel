@@ -77,3 +77,8 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
   .toolbar label { flex: 1 1 auto; min-width: 0 } .toolbar select { max-width: none; width: 100%; min-width: 0 }
   .toolbar .lbl, .toolbar-actions .txt { display: none } .toolbar-value { font-size: 14px; white-space: nowrap }
 }
+.divs { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; --c1:#257de0; --c2:#f47230; --c3:#00b894; --c4:#f2a600; --c5:#ee7fac; --c6:#6a4ce2 }
+@media (prefers-color-scheme: dark) { .divs { --c1:#338ced; --c2:#e76624; --c3:#00a888; --c4:#d28e05; --c5:#e24d8b; --c6:#9887ef } }
+.donut { width: 170px; height: 170px; flex: none } .donut path { cursor: default; transition: opacity .15s }
+.donut-t { font-size: 8px; fill: var(--muted) } .donut-v { font-size: 11px; font-weight: 600; fill: var(--text) }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px }
