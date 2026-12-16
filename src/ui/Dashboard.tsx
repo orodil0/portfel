@@ -7,7 +7,7 @@ import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, confirmedSeries, heldReturn, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, confirmedSeries, flowDays, heldReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -120,7 +120,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       ? `Wybrany początek ${dayPl(want)}, ale notowania Twoich papierów są dostępne dopiero od ${dayPl(cov)} – wykres zaczyna się od tej daty. Starsze notowania są właśnie dociągane; odśwież aplikację później.`
       : `Wybrany początek ${dayPl(want)}, ale najstarsze dane (operacja albo wycena z raportu) są z ${dayPl(from)} – wykres zaczyna się od tej daty.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
-    const dates = sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7)
+    // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
+    const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? c.flows.map(f => f.date) : [] })
+    const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(m.tx, keep), ...capDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
     for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(h.symbol, { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })

@@ -144,3 +144,33 @@ describe('wynik pozycji w okresie liczony najwcześniej od zakupu', () => {
     expect(heldReturn(pts, '2024-01-02', '2025-03-01')).toBeNull()
   })
 })
+
+import { flowDays, withFlowDays } from '../src/core/history'
+describe('#93: TWR nie zależy od gęstości próbek wykresu', () => {
+  // dane fikcyjne: 100 zł w papierze, 02.01 wzrost do 110, 03.01 wpłata 100 zł, potem bez zmian
+  const t: Tx[] = [{ ...b, date: '2026-01-01', type: 'DEPOSIT', amount: 100 }, { ...b, date: '2026-01-01', type: 'BUY', symbol: 'X', quantity: 1, price: 100 },
+    { ...b, date: '2026-01-03', type: 'DEPOSIT', amount: 100 }]
+  const price = (_s: string, d: string) => ({ value: d >= '2026-01-02' ? 110 : 100, currency: 'PLN' })
+  const fx0 = new FX({}, {}, null)
+  const end = (days: number, step: number, fix: boolean) => {
+    const to = new Date(Date.parse('2026-01-01') + days * 864e5).toISOString().slice(0, 10)
+    const sample = sampleDates('2026-01-01', to, step)
+    const vs = valueSeries(t, () => true, price, fx0, fix ? withFlowDays(sample, flowDays(t, () => true)) : sample, true)
+    return { twr: twr(vs.points).at(-1)!.value, gain: periodGain(vs.points) }
+  }
+  it('błąd sprzed poprawki: przy kroku 3 dni wzrost sprzed wpłaty dzielił się przez kapitał z wpłatą (5% zamiast 10%)', () => {
+    expect(end(200, 1, false).twr).toBeCloseTo(10, 9)
+    expect(end(201, 3, false).twr).toBeCloseTo(5, 9)
+  })
+  it('po poprawce: 10% i 10 zł dla każdego kroku – granice 200/201 i 800/801 dni', () => {
+    for (const [days, step] of [[200, 1], [201, 3], [800, 3], [801, 7], [3000, 7]]) {
+      const r = end(days, step, true)
+      expect(r.twr).toBeCloseTo(10, 9); expect(r.gain).toBeCloseTo(10, 9)
+    }
+  })
+  it('daty: dzień przepływu i dzień przed nim, tylko wewnątrz okresu, bez powtórzeń', () => {
+    expect(flowDays(t, () => true)).toEqual(['2026-01-01', '2026-01-03'])
+    expect(withFlowDays(['2026-01-01', '2026-01-08', '2026-01-15'], ['2026-01-01', '2026-01-03', '2026-01-09', '2026-02-01'])).toEqual(['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-08', '2026-01-09', '2026-01-15'])
+    expect(flowDays(t, a => a === 'inny')).toEqual([])
+  })
+})

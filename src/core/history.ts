@@ -25,6 +25,23 @@ export function sampleDates(from: string, to: string, step = 7): string[] {
   return out
 }
 
+/** Dni, w których kapitał wchodzi do portfela albo z niego wychodzi (te same operacje, które `valueSeries` liczy jako przepływ). */
+export function flowDays(tx: Tx[], keep: (account: string) => boolean): string[] {
+  return [...new Set(tx.filter(t => keep(t.account) && (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER' || (t.type === 'BUY' && t.source === 'opening'))).map(t => day(t.date)))].sort()
+}
+
+/**
+ * Daty do liczenia stopy zwrotu (#93): próbki wykresu plus każdy dzień przepływu i dzień przed nim.
+ * TWR traktuje przepływ jak wniesiony na początku odcinka, więc odcinek z przepływem musi zaczynać się wyceną z poprzedniego dnia –
+ * inaczej wzrost sprzed wpłaty dzieli się przez kapitał powiększony o wpłatę i wynik zależy od gęstości próbek.
+ */
+export function withFlowDays(sample: string[], flows: string[]): string[] {
+  if (sample.length < 2) return sample
+  const from = sample[0], to = sample[sample.length - 1], out = new Set(sample)
+  for (const f of flows) if (f > from && f <= to) { out.add(f); const prev = addDays(f, -1); if (prev > from) out.add(prev) }
+  return [...out].sort()
+}
+
 /** Ostatnia wartość nie późniejsza niż `date`, najwyżej `maxAge` dni wstecz. Punkty posortowane rosnąco. */
 export function pointAt(points: Point[], date: string, maxAge = 10): number | null {
   let lo = 0, hi = points.length - 1, best = -1
