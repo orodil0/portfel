@@ -2,9 +2,15 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
+const BUILD = `${(process.env.GITHUB_SHA ?? 'lokalna').slice(0, 7)} · ${stamp} UTC`
+/** version.json obok aplikacji – otwarta karta porównuje go ze swoją wersją i proponuje przeładowanie. */
+const versionFile = { name: 'version-file', generateBundle(this: any) { this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD }) }) } }
+
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(process.env.VITEST ? 'dev' : BUILD) },
   base: process.env.BASE_PATH ?? '/',
-  plugins: [react(), VitePWA({
+  plugins: [react(), versionFile, VitePWA({
     registerType: 'autoUpdate',
     includeAssets: ['icon.svg', 'icon-192.png', 'icon-512.png'],
     manifest: {
