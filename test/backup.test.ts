@@ -47,7 +47,7 @@ describe('kopia v2 (audyt #20 A)', () => {
 })
 
 describe('starsza kopia v1', () => {
-  const v1 = () => ({ app: 'portfel', version: 1, exportedAt: '2026-01-01T00:00:00Z', tx: [tx(3)], accounts: [], raw: [], snapshots: [], prices: [], losses: [] })
+  const v1 = () => ({ app: 'portfel', version: 1, exportedAt: '2026-01-01T00:00:00Z', tx: [tx(3)], accounts: [{ key: 'XTB|1', label: 'XTB', wrapper: 'Zwykły' }], raw: [], snapshots: [], prices: [], losses: [] })
 
   it('zostawia ustawienia urządzenia i oznacza je do sprawdzenia', async () => {
     await seed(); await importAll(v1(), { v1Settings: 'keep' })
@@ -89,6 +89,26 @@ describe('wadliwy plik nie zmienia danych', () => {
     await expect(importAll(f)).rejects.toThrow()
     expect(await db.tx.count()).toBe(2)
     expect(await getMeta('pitRate', null)).toBe(0.32)
+  })
+
+  const v2 = (txs: unknown[]) => ({ app: 'portfel', version: 2, settings: {}, tx: txs, accounts: [{ key: 'XTB|1', label: 'XTB', wrapper: 'Zwykły' }] })
+  const extra: [string, unknown, RegExp][] = [
+    ['powtórzone id (weryfikacja audytora)', v2([{ ...tx(1), id: 1, extId: undefined }, { ...tx(2), id: 1, extId: undefined }]), /nr 1 i 2: ten sam klucz 1/],
+    ['zakup bez ilości i ceny', v2([{ ...tx(1), type: 'BUY', symbol: 'X', quantity: 0, price: undefined }]), /bez ilości.*bez ceny/],
+    ['błędna data', v2([{ ...tx(1), date: '2026-13-45x' }]), /błędna data/],
+    ['operacja bez rachunku', v2([{ ...tx(1), account: 'NIE|MA' }]), /nie istnieje w kopii/],
+    ['raport bez daty i pozycji', { ...v2([]), snapshots: [{ account: 'XTB|1' }] }, /raport nr 1: błędna data; raport nr 1: brak listy pozycji/],
+  ]
+  for (const [name, f, msg] of extra) it(name, async () => {
+    await seed()
+    await expect(importAll(f)).rejects.toThrow(msg)
+    expect(await db.tx.count()).toBe(2)
+    expect(await getMeta('pitRate', null)).toBe(0.32)
+  })
+
+  it('dwie identyczne operacje z różnymi id są dopuszczalne', async () => {
+    await importAll(v2([{ ...tx(1), id: 1, extId: undefined }, { ...tx(1), id: 2, extId: undefined }]))
+    expect(await db.tx.count()).toBe(2)
   })
 
   it('błąd w trakcie zapisu (duplikat extId) wycofuje całość', async () => {
