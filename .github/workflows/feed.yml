@@ -1,0 +1,32 @@
+name: Notowania
+# Dzienny plik notowań na gałęzi "data". Osobno od publikacji aplikacji, żeby długie pobieranie historii
+# nie wstrzymywało wdrożenia poprawek. Po udanym przebiegu Deploy publikuje stronę ze świeżymi danymi.
+on:
+  schedule: [{ cron: "30 17 * * 1-5" }]   # dni robocze, 18:30 czasu polskiego zimą (po sesji GPW)
+  workflow_dispatch:
+    inputs:
+      back_chunk:
+        description: "Ile dni historii GPW dociągnąć wstecz w tym uruchomieniu (2600 ≈ do 2019 w jednym przebiegu, ponad 2 godziny)"
+        default: "365"
+permissions: { contents: write }
+concurrency: { group: feed, cancel-in-progress: false }
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Pobierz zapisane notowania (gałąź data)
+        run: git fetch origin data:data 2>/dev/null && git worktree add public/data data || (git worktree add --orphan -b data public/data && echo "nowa gałąź data")
+      - name: Odśwież notowania
+        run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "${{ inputs.back_chunk || '365' }}"
+      - name: Zapisz notowania
+        working-directory: public/data
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -q -m "Notowania $(date -u +%F)"
+          git push -q origin data
