@@ -32,6 +32,8 @@ export interface Tx {
   amount: number             // zdarzenia gotówkowe, znak jak na rachunku
   source: 'xtb' | 'mbank' | 'csv' | 'manual' | 'opening'
   extId?: string
+  /** Plik, z którego pochodzi wpis (import CSV) – do wykrywania niejednoznacznych powtórzeń. */
+  file?: string
   note?: string
 }
 
@@ -77,4 +79,6 @@ export interface ImportIssue extends ImportProblem {
   at: string
   status: 'open' | 'fixed' | 'ignored'
   fixTxId?: number
+  /** Historia zmian statusu (#10 B): kiedy, na jaki, dlaczego. */
+  history?: { at: string; status: 'open' | 'fixed' | 'ignored'; why: string }[]
 }

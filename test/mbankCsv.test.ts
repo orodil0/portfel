@@ -5,14 +5,14 @@ import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv, warsaw
 const head = (kind: string, from: string, to: string) =>
   `mBank S.A.\n\neMAKLER - ${kind}\n\n#Imię i nazwisko\nJan Testowy\n\n#Nr rachunku mBM\n11112222\n\n#Data od\n${from}\n#Data do\n${to}\n\n`
 
-const TRANS = head('Historia transakcji', '01.01.2024', '31.12.2024') +
+export const TRANS = head('Historia transakcji', '01.01.2024', '31.12.2024') +
   'Czas transakcji;Papier;Giełda;K/S;Liczba;Kurs;Waluta;Prowizja;Waluta;Wartość;Waluta\n' +
   '10.07.2024 11:00:00;ALFA;WWA-GPW;S;4;60,00;PLN;3,00;PLN;240,00;PLN\n' +
   '10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN\n' +
   '10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN\n' +
   '12.02.2024 12:00:00;ETFX GR ETF;DEU-XETRA;K;10;20,00;EUR;14,00;PLN;860,00;PLN\n'
 
-const FIN = head('Historia finansowa', '01.01.2024', '31.12.2024') +
+export const FIN = head('Historia finansowa', '01.01.2024', '31.12.2024') +
   'Data;Opis;Kwota\n' +
   '20.12.2024 15:00:00;Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |DV1;21,5\n' +
   '20.06.2024 15:00:00;Dywidenda: DP: 2024-06-10 IE0000000001 (ETFX GR ETF);20,00\n' +

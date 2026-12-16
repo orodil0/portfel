@@ -1,6 +1,7 @@
 import readXlsx from 'read-excel-file/universal-single-thread'
-import * as pdfjs from 'pdfjs-dist'
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+// Wersja legacy pdf.js: zawiera polyfille (np. Uint8Array.toHex), bez których starsze Chromium/Brave odrzucają PDF (#33).
+import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
+import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { db } from './db'
 import { detectXtb, type Sheet } from './core/parsers/xtb'
 import { parseXtbLedger, reconcileXtb, xtbReplaceRisk, type XtbReplaceRisk } from './core/parsers/xtbLedger'
@@ -32,12 +33,15 @@ export async function recordIssues(file: string, broker: string, account: string
       const k = key(p); keys.add(k)
       const old = await db.issues.where('key').equals(k).first()
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
-      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status: old && !changed ? old.status : 'open', fixTxId: old?.fixTxId }
-      if (old) await db.issues.update(old.id!, row); else await db.issues.add(row)
+      const status = old && !changed ? old.status : 'open'
+      const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
+      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, history }
+      if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
+    // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
     if (mismatchScope) {
       const stale = (await db.issues.where('account').equals(mismatchScope).toArray()).filter(i => i.level === 'mismatch' && i.status === 'open' && !keys.has(i.key))
-      await db.issues.bulkDelete(stale.map(i => i.id!))
+      for (const i of stale) await db.issues.update(i.id!, { status: 'fixed', history: [...(i.history ?? []), { at, status: 'fixed', why: `uzgodnione z raportem przy imporcie ${file}` }] })
     }
   })
   return probs.length
@@ -199,16 +203,42 @@ export async function importFile(file: File, opt: { force?: boolean } = {}): Pro
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { text = new TextDecoder('windows-1250').decode(buf) }
     if (detectMbankCsv(text)) return importMbank(text, file.name)
     const rows = parseCsv(text)
-    let n = 0
-    for (const r of rows) {
+    let n = 0, same = 0
+    const probs = new Map<string, ImportProblem[]>()
+    // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import tych samych danych
+    // nic nie dubluje; klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
+    const seen = new Map<string, number>()
+    for (const [i, r] of rows.entries()) {
       const account = await ensureAccount(r.broker, r.number)
       const { broker, number, ...rest } = r
-      const extId = 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|'))
-      if (await db.tx.where('extId').equals(extId).count()) continue
-      await db.tx.add({ ...rest, account, source: 'csv', extId } as Tx)
+      const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
+      const k = (seen.get(base) ?? 0) + 1
+      seen.set(base, k)
+      const extId = `csv2:${base}:${k}`
+      const have = await db.tx.where('extId').equals(extId).first()
+      if (have) {
+        same++
+        if (have.file && have.file !== file.name) {
+          const list = probs.get(account) ?? []
+          list.push({ where: `wiersz ${i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
+            raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' '),
+            reason: `taki sam wiersz był już w pliku ${have.file} – uznany za tę samą transakcję. Jeśli to osobne wykonanie, dodaj je z tej propozycji`,
+            proposal: { ...rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobne wykonanie z ${file.name}, wiersz ${i + 2}` } })
+          probs.set(account, list)
+        }
+        continue
+      }
+      if (k === 1) {
+        const legacy = 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|'))
+        const old = await db.tx.where('extId').equals(legacy).first()
+        if (old) { await db.tx.update(old.id!, { extId, file: old.file ?? file.name }); same++; continue }
+      }
+      await db.tx.add({ ...rest, account, source: 'csv', extId, file: file.name } as Tx)
       n++
     }
-    return `CSV: ${n} nowych transakcji (z ${rows.length})`
+    let warn = 0
+    for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
+    return `CSV: ${n} nowych transakcji (z ${rows.length})${same ? `, ${same} już było w aplikacji` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
 }
@@ -233,7 +263,9 @@ async function importMbank(text: string, fileName: string): Promise<string> {
   const snap = await db.snapshots.get(account)
   const all = await db.tx.where('account').equals(account).toArray()
   // Porównujemy tylko gdy historia sięga daty raportu – wcześniejsze roczniki dałyby fałszywe różnice.
-  if (snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)) {
+  // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
+  const ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
+  if (ran && snap) {
     const { qty } = mbankPosition(all)
     const rep: Record<string, number> = {}
     for (const p of snap.positions) rep[p.symbol] = (rep[p.symbol] ?? 0) + p.quantity
@@ -246,6 +278,8 @@ async function importMbank(text: string, fileName: string): Promise<string> {
         : { ...base, reason: 'ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii' })
     }
   }
-  const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], snap ? account : undefined)
-  return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${issuesNote(n)}`
+  const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? account : undefined)
+  const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
+    : f.kind === 'transakcje' ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
+  return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(n)}`
 }

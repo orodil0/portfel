@@ -9,8 +9,9 @@ let indexP: Promise<FeedIndex | null> | null = null
 const mem = new Map<string, Promise<Series | null>>()
 
 export function loadIndex() {
+  // błąd sieci nie jest zapamiętywany na całą sesję – następne wywołanie spróbuje ponownie (#32)
   return (indexP ??= feedIndex(f).then(async i => { await setMeta('feedIndex', i); return i })
-    .catch(async () => getMeta<FeedIndex | null>('feedIndex', null)))
+    .catch(async () => { indexP = null; return getMeta<FeedIndex | null>('feedIndex', null) }))
 }
 
 /** Szereg z pliku notowań; offline – ostatnia zapisana kopia. */
@@ -22,7 +23,7 @@ export function loadSeries(id: string): Promise<Series | null> {
       const cached = await getMeta<Series | null>(key, null)
       const idx = await loadIndex()
       if (cached && idx && cached.fetchedAt >= idx.updated.slice(0, 10)) return cached
-      try { const s = await feedSeries(id, f); await setMeta(key, s); return s } catch { return cached }
+      try { const s = await feedSeries(id, f); await setMeta(key, s); return s } catch { mem.delete(id); return cached }
     })()
     mem.set(id, p)
   }
@@ -57,16 +58,17 @@ export async function loadInflation(from: string = HICP_FROM): Promise<Series | 
   try { const s = await eurostatHicp.series('PL', from, f); await setMeta(key, s); return s } catch { return cached }
 }
 
-let synced = false
+/** Symbole już uzgodnione w tej sesji – nowe symbole (np. po pierwszym imporcie) pobieramy od razu (#32). */
+const synced = new Set<string>()
 /** Raz na sesję: ustaw ceny pozycji z pliku notowań, jeśli są nowsze niż zapisane (także ręczne). */
 export async function syncPrices(symbols: string[]) {
-  if (synced) return 0
-  synced = true
   let n = 0
   for (const s of symbols) {
+    if (synced.has(s)) continue
     const series = await seriesFor(s)
     const last = series?.points.at(-1)
-    if (!series || !last) continue
+    if (!series || !last) continue // brak w indeksie albo chwilowy błąd – spróbujemy przy następnej zmianie danych
+    synced.add(s)
     const cur = await db.prices.get(s)
     if (cur && cur.asOf.slice(0, 10) >= last.date) continue
     await db.prices.put({ symbol: s, price: last.value, currency: series.currency ?? cur?.currency ?? 'PLN', asOf: last.date, source: 'notowania' })
