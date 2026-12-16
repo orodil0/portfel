@@ -14,7 +14,7 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { QuotesStatus, useQuotes } from './ui/Quotes'
-import { useNewVersion, VersionCard } from './ui/Update'
+import { UpdateBar, useNewVersion, VersionCard } from './ui/Update'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -64,7 +64,7 @@ export default function App() {
   /** Miejsce na pasek widoku na samej górze strony (nad nagłówkiem i komunikatami). */
   const [topbar, setTopbar] = useState<HTMLElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  // nowa wersja interfejsu: kropka przy „Więcej”, szczegóły i przycisk w kafelku „Wersja aplikacji”
+  // nowa wersja interfejsu: belka na samej górze, kropka przy „Więcej”, szczegóły w kafelku „Wersja aplikacji”
   const newVersion = useNewVersion()
   // #57: gdy przeliczenie się nie uda, na ekranie zostaje ostatnie udane – z wyraźną godziną, żeby stare kwoty nie udawały bieżących
   const [built, setBuilt] = useState<string | null>(null)
@@ -90,7 +90,8 @@ export default function App() {
   const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
 
   return (
-    <div className="app">
+    <div className={'app' + (newVersion ? ' has-update' : '')}>
+      <UpdateBar next={newVersion} />
       <div ref={setTopbar} style={{ display: 'contents' }} />
       <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}

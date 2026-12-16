@@ -23,7 +23,13 @@ export function ReloadButton({ primary }: { primary?: boolean }) {
   return <button className={primary ? 'primary' : ''} disabled={busy} onClick={() => { setBusy(true); reloadInterface() }}>{busy ? 'Przeładowuję…' : 'Przeładuj interfejs'}</button>
 }
 
-/** Kafelek „Wersja aplikacji” (zakładka Więcej): tu pojawia się też informacja o nowej wersji – bez osobnego kafelka na górze. */
+/** Wąska belka na samej górze każdej zakładki: nowa wersja + przycisk. Szczegóły zostają w kafelku „Wersja aplikacji”. */
+export function UpdateBar({ next }: { next: string | null }) {
+  if (!next) return null
+  return (<div className="updatebar" role="status"><span><b>Jest nowa wersja aplikacji.</b><span className="more"> Dane zostają na urządzeniu.</span></span><ReloadButton primary /></div>)
+}
+
+/** Kafelek „Wersja aplikacji” (zakładka Więcej): tu pojawia się też informacja o nowej wersji (obok belki na górze). */
 export function VersionCard({ next }: { next: string | null }) {
   return (<div className={'card' + (next ? ' update' : '')} role={next ? 'status' : undefined}><h3>Wersja aplikacji</h3>
     {next && <p><b>Jest nowa wersja aplikacji.</b> <span className="small muted">Twoje dane zostają na urządzeniu – wymieniany jest tylko interfejs.</span></p>}
