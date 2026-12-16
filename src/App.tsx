@@ -171,8 +171,8 @@ function HeldImport({ h }: { h: Held }) {
         <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
         {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
       </ul>
-      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku operacje ({r.uncovered.length})</summary>
-        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {u.type === 'BUY' ? 'kupno' : 'sprzedaż'} {u.symbol} × {u.quantity}</div>)}</details>}
+      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku wpisy ({r.uncovered.length})</summary>
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {u.symbol}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
       <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
       <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
