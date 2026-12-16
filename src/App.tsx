@@ -11,6 +11,7 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { syncPrices } from './feedData'
+import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
 import { MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
@@ -299,7 +300,7 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
   ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
-  ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['result', 'Wynik od początku'],
+  ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
   ['leaders', 'Liderzy i maruderzy'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
@@ -355,6 +356,7 @@ function Portfolio({ m }: { m: Model }) {
     result: <Result m={m} p={p} keep={keep} />,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
+    dividends: <Dividends m={m} keep={keep} />,
     stocks: <><div className="grid">
       <Bars title="Rynek / indeks" rows={groupSum(equity, h => h.market ?? 'Nieznany', h => h.value!)} />
       <Bars title="Branża" rows={groupSum(equity, h => h.sector ?? 'Nieznana', h => h.value!)} />
