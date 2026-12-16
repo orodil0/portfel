@@ -21,13 +21,17 @@ export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], c
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error('Podaj datę stanu.')
   if (asOf > today) throw new Error('Data stanu nie może być z przyszłości.')
   if (cash !== null && !Number.isFinite(cash)) throw new Error('Wolne środki: podaj liczbę albo zostaw puste.')
-  const seen = new Set<string>()
+  const seen = new Map<string, { kind: ManualRow['kind']; currency: string; n: number }>()
   const positions: SnapshotPos[] = rows.map((r, i) => {
     const n = i + 1
     const name = r.name.trim(), symbol = (r.symbol.trim() || slug(name)).toUpperCase()
     if (!symbol) throw new Error(`Wiersz ${n}: podaj symbol albo nazwę.`)
-    if (seen.has(symbol)) throw new Error(`Wiersz ${n}: ${symbol} występuje dwa razy.`)
-    seen.add(symbol)
+    // ten sam walor może wystąpić kilka razy jako osobne partie (np. obligacje kupione w dwóch terminach – tak podaje je raport brokera);
+    // pulpit sumuje partie. Aktywo wyceniane kwotą musi być jedno, a partie jednego waloru – w tej samej walucie.
+    const first = seen.get(symbol)
+    if (first && (r.kind === 'amount' || first.kind === 'amount')) throw new Error(`Wiersz ${n}: ${symbol} występuje dwa razy – aktywo wyceniane kwotą wpisz w jednym wierszu.`)
+    if (first && first.currency !== r.currency) throw new Error(`Wiersz ${n}: ${symbol} ma inną walutę niż w wierszu ${first.n} – partie tego samego waloru muszą mieć jedną walutę.`)
+    if (!first) seen.set(symbol, { kind: r.kind, currency: r.currency, n })
     if (!r.currency) throw new Error(`Wiersz ${n}: podaj walutę.`)
     if (r.price !== null && (!Number.isFinite(r.price) || r.price < 0)) throw new Error(`Wiersz ${n}: cena/kwota musi być liczbą ≥ 0.`)
     if (r.cost !== null && (!Number.isFinite(r.cost) || r.cost < 0)) throw new Error(`Wiersz ${n}: koszt musi być liczbą ≥ 0.`)
@@ -50,3 +54,15 @@ export function rowsFrom(s: Snapshot | undefined): ManualRow[] {
 
 /** #49: poprzedni stan zapisany pod rachunkiem, do którego nie należy (skutek dawnego błędu formularza). Nie da się go przywrócić. */
 export const foreignPrevious = (s: Snapshot | null | undefined) => !!s?.previous && s.previous.account !== s.account
+
+/** Ceny do tabeli cen ze stanu: jedna na walor. Przy kilku partiach – średnia ważona liczbą jednostek; walor z partią bez ceny pomijany. */
+export function snapshotPrices(s: Snapshot): { symbol: string; price: number; currency: string }[] {
+  const by = new Map<string, { q: number; v: number; currency: string; ok: boolean }>()
+  for (const p of s.positions) {
+    const a = by.get(p.symbol) ?? { q: 0, v: 0, currency: p.currency, ok: true }
+    if (p.noPrice || p.price === null || p.currency !== a.currency) a.ok = false
+    else { a.q += p.quantity; a.v += p.quantity * p.price }
+    by.set(p.symbol, a)
+  }
+  return [...by].filter(([, a]) => a.ok && a.q > 0).map(([symbol, a]) => ({ symbol, price: a.v / a.q, currency: a.currency }))
+}
