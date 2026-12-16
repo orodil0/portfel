@@ -22,16 +22,36 @@ export function parseFredCsv(csv) {
   return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',')).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) }))
 }
 
-/** Yahoo v8 chart: cena skorygowana o dywidendy, jeśli jest. */
+/**
+ * Wersja metody ceny w pliku notowań (#66). 2 = kurs zamknięcia BEZ korekty dywidendowej (Yahoo `close`):
+ * wypłaconą dywidendę aplikacja dolicza do gotówki z historii operacji, więc kurs skorygowany liczyłby ją drugi raz.
+ * Serie bez tego pola (wersja 1) mogły pochodzić z kursu skorygowanego – generator odbudowuje je w całości.
+ */
+export const PRICE_METHOD = 2
+
+/** Yahoo v8 chart: kurs zamknięcia bez korekty dywidendowej (uwzględnia podziały akcji) + lista podziałów. */
 export function parseYahoo(j, now = Date.now()) {
   const r = j?.chart?.result?.[0]
   if (!r) throw new Error(j?.chart?.error?.description ?? 'Yahoo: brak danych')
-  const c = r.indicators?.adjclose?.[0]?.adjclose ?? r.indicators?.quote?.[0]?.close ?? []
+  const c = r.indicators?.quote?.[0]?.close ?? []
   // Sesja w toku: Yahoo dokłada bieżący, jeszcze niezamknięty kurs – pomijamy go.
   const reg = r.meta?.currentTradingPeriod?.regular
   const open = reg && now / 1000 < reg.end ? reg.start : Infinity
-  return { currency: r.meta?.currency ?? null, points: (r.timestamp ?? []).map((t, i) => ({ t, date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] }))
+  // Podziały: kurs sprzed podziału jest już przeliczony na nowe sztuki; aplikacja musi wiedzieć, gdzie liczba sztuk z historii przestaje pasować.
+  const splits = Object.values(r.events?.splits ?? {}).filter(x => x?.date && x.numerator > 0 && x.denominator > 0)
+    .map(x => ({ date: new Date(x.date * 1000).toISOString().slice(0, 10), ratio: x.numerator / x.denominator })).sort((a, b) => a.date.localeCompare(b.date))
+  return { currency: r.meta?.currency ?? null, splits, points: (r.timestamp ?? []).map((t, i) => ({ t, date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] }))
     .filter(p => p.value != null && p.t < open).map(({ date, value }) => ({ date, value })) }
+}
+
+/** Czy zapisaną serię można łączyć z nowymi punktami: tylko ta sama metoda ceny (nie mieszamy kursu skorygowanego z nieskorygowanym). */
+export const sameMethod = prev => !!prev && prev.method === PRICE_METHOD
+
+/** Podziały z kilku pobrań: jedna pozycja na datę. */
+export function mergeSplits(...lists) {
+  const m = new Map()
+  for (const list of lists) for (const x of list ?? []) if (!m.has(x.date)) m.set(x.date, x.ratio)
+  return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([date, ratio]) => ({ date, ratio }))
 }
 
 /** Scalanie: źródła w kolejności priorytetu; dla każdej daty wygrywa pierwsze, które ma wartość. */

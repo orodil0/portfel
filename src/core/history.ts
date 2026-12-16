@@ -31,6 +31,17 @@ export function pointAt(points: Point[], date: string, maxAge = 10): number | nu
 }
 
 /**
+ * #66: kontrola podziałów akcji. Kurs z pliku notowań sprzed podziału jest przeliczony na nowe sztuki, a liczba sztuk
+ * w historii operacji sprzed podziału – nie. Dla waloru trzymanego przed podziałem notowania sprzed (ostatniego takiego) podziału
+ * nie nadają się do mnożenia przez liczbę sztuk: zwracamy datę, od której seria jest uzgodniona (null = bez przerwy).
+ */
+export function splitBreak(splits: { date: string; ratio: number }[] | undefined, firstTrade: string | undefined): string | null {
+  if (!splits?.length || !firstTrade) return null
+  const after = splits.filter(s => s.date > firstTrade.slice(0, 10) && s.ratio !== 1).map(s => s.date).sort()
+  return after.at(-1) ?? null
+}
+
+/**
  * Wartość wybranych rachunków (papiery + gotówka, w PLN) w podanych dniach oraz przepływy zewnętrzne od poprzedniej daty.
  * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione), a gdy `whole` = false także przelew własny.
  */

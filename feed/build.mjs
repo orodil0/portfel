@@ -2,7 +2,7 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises'
-import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, weekdays, slug, backfillRange } from './parse.mjs'
+import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
@@ -17,7 +17,7 @@ const log = (...a) => console.log(...a)
 
 await mkdir(OUT, { recursive: true })
 const existing = {}
-for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f !== 'index.json') { const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8')); existing[f.slice(0, -5)] = { ...j, points: (j.p ?? []).map(([date, value]) => ({ date, value })) } }
+for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f !== 'index.json') { const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8')); existing[f.slice(0, -5)] = { ...j, points: (j.p ?? []).map(([date, value]) => ({ date, value })), splits: (j.splits ?? []).map(([date, ratio]) => ({ date, ratio })) } }
 
 // 1) GPW: akcje (type=10) i indeksy (type=1). Pełna historia tylko przy pierwszym uruchomieniu, potem ostatnie dni.
 const haveGpw = Object.values(existing).some(s => s.source === 'GPW')
@@ -53,9 +53,10 @@ async function fromSource(src, from) {
   }
   if (src.yahoo) {
     const p1 = Math.floor(Date.parse(from) / 1000), p2 = Math.floor(Date.now() / 1000)
-    const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(src.yahoo)}?period1=${p1}&period2=${p2}&interval=1d&includeAdjustedClose=true`, { headers: UA })
+    const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(src.yahoo)}?period1=${p1}&period2=${p2}&interval=1d&events=splits`, { headers: UA })
     if (!r.ok) throw new Error('Yahoo HTTP ' + r.status)
-    return { name: 'Yahoo', points: parseYahoo(await r.json()).points }
+    const y = parseYahoo(await r.json())
+    return { name: 'Yahoo', points: y.points, splits: y.splits }
   }
   throw new Error('nieznane źródło ' + JSON.stringify(src))
 }
@@ -63,13 +64,17 @@ const extra = {}
 for (const ins of cfg.extra) {
   const prev = existing[slug(ins.id)]
   // pierwsze pobranie: od `start`; potem ostatnie dni, a dopóki historia nie sięga BACK_TO – jednorazowo od BACK_TO
-  const from = !prev?.points?.length ? start : prev.points[0].date > BACK_TO ? BACK_TO : iso(new Date(Date.now() - REFRESH * 864e5))
-  const got = [], used = []
+  // #66: seria zapisana starą metodą (kurs skorygowany o dywidendy) jest odbudowywana w całości – od najstarszego zapisanego dnia
+  const rebuild = !!prev?.points?.length && !sameMethod(prev)
+  const from = !prev?.points?.length ? start : rebuild ? (prev.points[0].date < BACK_TO ? prev.points[0].date : BACK_TO)
+    : prev.points[0].date > BACK_TO ? BACK_TO : iso(new Date(Date.now() - REFRESH * 864e5))
+  const got = [], used = [], splits = []
   for (const src of ins.sources) {
-    try { const r = await fromSource(src, from); got.push(r.points); used.push(r.name) } catch (e) { log(ins.id, String(e)) }
+    try { const r = await fromSource(src, from); got.push(r.points); used.push(r.name); if (r.splits) splits.push(r.splits) } catch (e) { log(ins.id, String(e)) }
     await sleep(process.env.FEED_FAST ? 0 : 400)
   }
-  extra[ins.id] = { id: ins.id, label: ins.label, kind: 'inne', currency: ins.currency, sources: used, points: mergeSeries(...got) }
+  if (rebuild) log(`${ins.id}: odbudowa serii nową metodą ceny (od ${from})`)
+  extra[ins.id] = { id: ins.id, label: ins.label, kind: 'inne', currency: ins.currency, sources: used, points: mergeSeries(...got), splits: mergeSplits(...splits), rebuild }
 }
 
 // 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
@@ -77,13 +82,18 @@ const index = []
 for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const prev = existing[slug(s.id)]
   // Historia rośnie: starych punktów nie obcinamy (potrzebne do wyceny portfela i benchmarku za dłuższe okresy).
-  const points = mergeSeries(s.points, prev?.points)
+  // #66: odbudowa nie miesza metod – stare punkty odpadają; gdy pobranie się nie udało, stary plik zostaje bez zmian (ze starą wersją metody)
+  if (s.rebuild && !s.points.length) { index.push({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency, last: prev.points.at(-1) }); continue }
+  const points = s.rebuild ? s.points : mergeSeries(s.points, prev?.points)
   if (!points.length) continue
-  const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, points: points.map(p => [p.date, p.value]) }
+  const splits = mergeSplits(s.splits, s.rebuild ? [] : prev?.splits)
+  // archiwum GPW i FRED podają kurs zamknięcia bez korekt, więc od początku są zgodne z bieżącą metodą
+  const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, method: PRICE_METHOD,
+    ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), points: points.map(p => [p.date, p.value]) }
   await writeFile(`${OUT}/${slug(s.id)}.json`, JSON.stringify({ ...doc, points: undefined, p: doc.points }))
   index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, last: points.at(-1) })
 }
 for (const [k, prev] of Object.entries(existing)) if (!index.some(i => slug(i.id) === k)) index.push({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency, last: prev.points.at(-1) })
-await writeFile(`${OUT}/index.json`, JSON.stringify({ updated: new Date().toISOString(), count: index.length, items: index.sort((a, b) => a.id.localeCompare(b.id)) }))
+await writeFile(`${OUT}/index.json`, JSON.stringify({ updated: new Date().toISOString(), method: PRICE_METHOD, count: index.length, items: index.sort((a, b) => a.id.localeCompare(b.id)) }))
 log(`Zapisano ${index.length} instrumentów do ${OUT}`)
 if (gpwErr > gpwDays.length) process.exitCode = 1
