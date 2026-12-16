@@ -3,7 +3,7 @@ import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
 import { buildManualReport, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
-import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow } from './model'
+import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
@@ -12,7 +12,8 @@ import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
-import { MissingCosts, MissingPrices, PriceList } from './ui/Prices'
+import { MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
+import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
 import { reportState } from './core/reports'
@@ -38,7 +39,7 @@ export default function App() {
   const [err, setErr] = useState<string | null>(null)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts')]); return Math.random() })
+  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts'), db.meta.get('reportDates'), db.meta.get('txEdits')]); return Math.random() })
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
@@ -346,6 +347,7 @@ function Portfolio({ m }: { m: Model }) {
         <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span>
         <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
+      <WrapperCheck m={m} />
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
       <MissingCosts holdings={hs} />
@@ -391,36 +393,107 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
     </div>)
 }
 
-/** Poprawianie pozycji: otwarte partie (data, jednostki, koszt) i transakcje kupna/sprzedaży z możliwością edycji i dopisania zakupu. */
+/** Rachunki z importu, których rodzaju (zwykły, IKE, IKZE, OKI) użytkownik jeszcze nie potwierdził – od tego zależy podatek i limity. */
+function WrapperCheck({ m }: { m: Model }) {
+  const todo = [...m.accounts.values()].filter(a => !a.archived && !a.wrapperSet)
+  if (!todo.length) return null
+  return (
+    <div className="card warn"><h3>Sprawdź rodzaj rachunków ({todo.length})</h3>
+      <p className="small">Rodzaj rachunku decyduje o podatku (IKE, IKZE i OKI bez podatku Belki) i licznikach limitów. Aplikacja podpowiada go z pliku, ale decyzja należy do Ciebie. Zmienisz go też później w Więcej › Rachunki.</p>
+      {todo.map(a => <div key={a.key} className="row">
+        <span>{a.label}</span>
+        <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+        <button onClick={() => db.accounts.update(a.key, { wrapperSet: true })}>Potwierdź: {a.wrapper}</button>
+      </div>)}
+    </div>)
+}
+
+/** Poprawianie pozycji: każdy zapisany wpis edytowalny w wierszu (data, jednostki, cena, prowizja), dopisywanie zakupu/sprzedaży.
+ *  Wpisy z XTB są odtwarzane przy imporcie, więc ich poprawki trzymamy osobno (meta txEdits) – przetrwają ponowny import. */
 function PositionEditor({ m, parts, onDone }: { m: Model; parts: Holding[]; onDone: () => void }) {
   const [form, setForm] = useState<Tx | null>(null)
   if (form) return <TxForm m={m} init={form} onDone={() => setForm(null)} />
   return (
     <div className="card form" id="popraw-pozycje">
       <div className="row"><h3>Popraw pozycję</h3><button onClick={onDone}>Zamknij</button></div>
-      <p className="small muted">Każdy zakup to osobna partia z własną datą i ceną – zysk i podatek liczą się według nich (FIFO). Gdy kupowałeś po różnych cenach, dodaj każdy zakup osobno.</p>
-      {parts.some(h => h.fromReport) && <p className="small warn">Pozycje z raportu z {date(parts.find(h => h.fromReport)!.fromReport)} – bez historii zakupów. Dopisz zakupy (data, jednostki, cena): to, czego nie wpiszesz, zostanie w bilansie otwarcia na dzień raportu, więc nic się nie podwoi. Po pierwszym dopisanym zakupie cały rachunek liczy się z historii i bilansu otwarcia (obligacje: 100 zł za sztukę, data z nazwy serii).</p>}
+      <p className="small muted">Popraw dowolny wiersz i kliknij „Zapisz” w tym wierszu. Każdy zakup to osobna partia z własną datą i ceną – zysk i podatek liczą się według nich (FIFO).</p>
+      {parts.some(h => h.fromReport) && <p className="small warn">Pozycje z raportu z {date(parts.find(h => h.fromReport)!.fromReport)} – bez historii zakupów. Możesz poprawić datę i koszt zakupu albo dopisać zakupy osobno (wtedy to, czego nie wpiszesz, zostanie w bilansie otwarcia na dzień raportu – nic się nie podwoi).</p>}
       {parts.map(h => {
-        const lots = (m.engine.lots.get(`${h.account}§${h.symbol}`) ?? []).filter(l => l.qty > 1e-9)
         const txs = m.tx.filter(t => t.account === h.account && t.symbol === h.symbol && (t.type === 'BUY' || t.type === 'SELL')).sort((a, b) => a.date.localeCompare(b.date))
         const ccy = h.priceCurrency ?? m.accounts.get(h.account)?.currency ?? 'PLN'
         return (
           <div key={h.account + h.symbol} className="held">
             <h4>{h.symbol}{h.name && h.name !== h.symbol ? ` · ${h.name}` : ''} <span className="muted small">{h.label} · {h.wrapper}</span></h4>
-            <p className="small">{qty(h.quantity)} szt. · koszt {h.gain === null && h.fromReport ? 'nieznany' : zl(h.cost)} · wartość {zl(h.value)}{h.costNominal && ' · koszt z ceny emisyjnej (100 zł), data zakupu z nazwy serii'}{h.costManual && ' · koszt wpisany ręcznie'}</p>
-            {lots.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Otwarta partia – zakup</th><th>Jednostki</th><th>Cena</th><th>Koszt jedn. (zł)</th></tr></thead><tbody>
-              {lots.map((l, i) => <tr key={i}><td className="l">{date(l.date)}</td><td className="r">{qty(l.qty)}</td><td className="r">{n2(l.unitCcy)} {l.currency}</td><td className="r">{n2(l.unitPln)}</td></tr>)}
-            </tbody></table></div>}
-            {txs.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Transakcja</th><th className="l">Data</th><th>Jednostki</th><th>Cena</th><th>Prowizja</th><th className="l">Źródło</th><th></th></tr></thead><tbody>
-              {txs.map(t => <tr key={t.id}><td className="l">{TX_PL[t.type]}</td><td className="l">{date(t.date)}</td><td className="r">{qty(t.quantity)}</td><td className="r">{n2(t.price)} {t.currency}</td><td className="r">{n2(t.fee)}</td>
-                <td className="l">{t.source === 'opening' ? 'bilans otwarcia' : t.source}</td>
-                <td>{t.source === 'xtb' ? <span className="muted">z eksportu XTB</span> : <button className="small" onClick={() => setForm(t)}>Edytuj</button>}</td></tr>)}
+            <p className="small">{qty(h.quantity)} szt. · koszt {h.gain === null && h.fromReport ? 'nieznany' : zl(h.cost)} · wartość {zl(h.value)}</p>
+            {h.fromReport && <ReportPositionEdit h={h} />}
+            {txs.length > 0 && <div className="scroll"><table className="t small edit"><thead><tr><th className="l">Typ</th><th className="l">Data</th><th>Jednostki</th><th>Cena</th><th>Prowizja</th><th className="l">Źródło</th><th></th></tr></thead><tbody>
+              {txs.map(t => <TxEditRow key={(t.id ?? 0) + (t.extId ?? '')} t={t} />)}
             </tbody></table></div>}
             <button onClick={() => setForm({ ...blank(h.account), symbol: h.symbol, name: h.name, currency: ccy, note: 'zakup dopisany ręcznie' })}>+ Dodaj zakup</button>{' '}
             <button onClick={() => setForm({ ...blank(h.account), type: 'SELL', symbol: h.symbol, name: h.name, currency: ccy, note: 'sprzedaż dopisana ręcznie' })}>+ Dodaj sprzedaż</button>
           </div>)
       })}
-      <p className="small muted">Transakcje z XTB pochodzą z eksportu i przy ponownym imporcie zostałyby odtworzone – popraw je u źródła albo dopisz korektę.</p>
+    </div>)
+}
+
+const numIn = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
+
+/** Jeden wpis kupna/sprzedaży do poprawy w wierszu. */
+function TxEditRow({ t }: { t: Tx }) {
+  const init = { date: t.date.slice(0, 10), quantity: String(t.quantity), price: String(t.price), fee: String(t.fee) }
+  const [v, setV] = useState(init)
+  const [msg, setMsg] = useState<string | null>(null)
+  const dirty = JSON.stringify(v) !== JSON.stringify(init)
+  const save = async () => {
+    const q = numIn(v.quantity), p = numIn(v.price), f = numIn(v.fee)
+    if (!v.date || q === null || q <= 0 || p === null || p < 0 || f === null) { setMsg('Sprawdź datę, jednostki (> 0), cenę i prowizję.'); return }
+    // zachowaj godzinę, gdy dzień się nie zmienił (kolejność operacji w tym samym dniu)
+    const iso = v.date === t.date.slice(0, 10) ? t.date : new Date(`${v.date}T12:00:00Z`).toISOString()
+    const ch = { date: iso, quantity: q, price: p, fee: f }
+    if (t.source === 'xtb' && t.extId) {
+      const all = await getMeta<Record<string, TxEdit>>('txEdits', {})
+      await setMeta('txEdits', { ...all, [t.extId]: { ...all[t.extId], ...ch } })
+    } else await db.tx.update(t.id!, ch)
+    setMsg('Zapisano')
+  }
+  const undo = async () => { const all = await getMeta<Record<string, TxEdit>>('txEdits', {}); delete all[t.extId!]; await setMeta('txEdits', all) }
+  return (
+    <tr>
+      <td className="l">{TX_PL[t.type]}</td>
+      <td><input type="date" aria-label="Data" value={v.date} onChange={e => setV({ ...v, date: e.target.value })} /></td>
+      <td><input inputMode="decimal" aria-label="Jednostki" value={v.quantity} onChange={e => setV({ ...v, quantity: e.target.value })} style={{ width: 80 }} /></td>
+      <td><input inputMode="decimal" aria-label="Cena" value={v.price} onChange={e => setV({ ...v, price: e.target.value })} style={{ width: 90 }} /> {t.currency}</td>
+      <td><input inputMode="decimal" aria-label="Prowizja" value={v.fee} onChange={e => setV({ ...v, fee: e.target.value })} style={{ width: 70 }} /></td>
+      <td className="l">{t.source === 'opening' ? 'bilans otwarcia' : t.source}{t.edited && <div className="muted">poprawione przez Ciebie</div>}</td>
+      <td><button className="small primary" disabled={!dirty} onClick={save}>Zapisz</button>
+        {t.edited && <button className="small" onClick={undo} title="Przywróć dane z eksportu XTB">Cofnij poprawkę</button>}
+        {t.source !== 'xtb' && <button className="small" onClick={() => db.tx.delete(t.id!)}>Usuń</button>}
+        {msg && <div className="muted">{msg}</div>}</td>
+    </tr>)
+}
+
+/** Pozycja z raportu: data i koszt zakupu do poprawy (raport ich nie podaje albo podaje szacunek). */
+function ReportPositionEdit({ h }: { h: Holding }) {
+  const init = { date: h.firstLot.slice(0, 10), cost: h.gain === null ? '' : h.cost.toFixed(2) }
+  const [v, setV] = useState(init)
+  const save = async () => {
+    const k = costKey(h.account, h.symbol)
+    const dates = await getMeta<Record<string, string>>('reportDates', {})
+    await setMeta('reportDates', { ...dates, [k]: v.date })
+    const c = numIn(v.cost)
+    if (c !== null && c >= 0) await saveReportCost(h.account, h.symbol, c)
+  }
+  const reset = async () => {
+    const k = costKey(h.account, h.symbol)
+    const dates = await getMeta<Record<string, string>>('reportDates', {}); delete dates[k]; await setMeta('reportDates', dates)
+    await saveReportCost(h.account, h.symbol, null)
+  }
+  return (
+    <div className="three small">
+      <label>Data zakupu<input type="date" value={v.date} onChange={e => setV({ ...v, date: e.target.value })} /></label>
+      <label>Koszt łączny (zł){h.costNominal && ' – teraz liczba × 100 zł'}<input inputMode="decimal" placeholder="nieznany" value={v.cost} onChange={e => setV({ ...v, cost: e.target.value })} /></label>
+      <span><button className="primary" disabled={JSON.stringify(v) === JSON.stringify(init)} onClick={save}>Zapisz</button>{' '}
+        {(h.costManual || h.firstLot !== (h.fromReport ?? '')) && <button onClick={reset} title="Wróć do wartości z raportu (obligacje: 100 zł i data z serii)">Przywróć z raportu</button>}</span>
     </div>)
 }
 
@@ -1052,7 +1125,7 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
   const add = async () => {
     try {
       const k = newAccountKey(f.broker, f.number, new Set(accounts.map(a => a.key)))
-      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, currency: f.currency, manual: true })
+      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, wrapperSet: true, currency: f.currency, manual: true })
       setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
     } catch (e: any) { setErr(e.message) }
   }
@@ -1066,7 +1139,7 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
       {active.map(a => (
         <div key={a.key} className="row">
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
-          <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
           <button onClick={() => setStateFor(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
           <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
         </div>))}

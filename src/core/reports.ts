@@ -7,7 +7,7 @@ import type { Holding, TaxEngine } from './tax'
  *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
-export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>): Holding[] {
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>): Holding[] {
   const agg = new Map<string, Holding>()
   for (const p of s.positions) {
     const rate = p.valueCurrency === 'PLN' ? 1 : fx.rate(p.valueCurrency, s.asOf, false)
@@ -25,6 +25,8 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
   }
   return [...agg.values()].map(h => {
     // koszt wpisany przez użytkownika (raport go nie podaje): łącznie w zł dla pozycji na tym rachunku
+    const d = dates?.[costKey(h.account, h.symbol)]
+    if (d) h.firstLot = d // data zakupu wpisana przez użytkownika
     const manual = costs?.[costKey(h.account, h.symbol)]
     if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false }
     if ((h as any).noPrice) {

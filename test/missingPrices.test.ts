@@ -57,3 +57,17 @@ describe('koszt zakupu wpisany dla pozycji z raportu', () => {
     expect(h.gain).toBeCloseTo(101)
   })
 })
+import { applyTxEdits } from '../src/model'
+describe('poprawki wpisów i dat', () => {
+  it('korekta wpisu XTB po extId nakłada się na dane z importu', () => {
+    const t = { account: 'XTB|1', date: '2025-01-02T10:00:00Z', type: 'BUY', symbol: 'A', quantity: 10, price: 5, currency: 'PLN', fee: 0, amount: 0, source: 'xtb', extId: 'xtb:1:7' } as const
+    const [e] = applyTxEdits([t], { 'xtb:1:7': { price: 6, date: '2025-01-03T12:00:00.000Z' } })
+    expect(e.price).toBe(6); expect(e.quantity).toBe(10); expect(e.edited).toBe(true)
+    expect(applyTxEdits([t], {})[0].edited).toBeUndefined()
+  })
+  it('data zakupu wpisana dla pozycji z raportu', () => {
+    const s = buildManualReport(a, '2026-12-01', [row({ price: 15, cost: 100 })], null, undefined, '2026-12-16')
+    const [h] = reportHoldings(s, engine, fx, undefined, '2026-12-16', undefined, { [costKey(a.key, 'X')]: '2023-05-10' })
+    expect(h.firstLot).toBe('2023-05-10')
+  })
+})

@@ -29,11 +29,18 @@ export interface Model {
   reports: Snapshot[]
 }
 
+/** Korekta wpisu z importu, który przy ponownym imporcie jest odtwarzany (XTB) – trzymana po extId poza tabelą transakcji. */
+export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'amount' | 'note'>>
+export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
+  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
+
 /** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
 export async function buildModel(): Promise<Model> {
-  const [tx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
+  const [rawTx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
   const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
+  const reportDates = await getMeta<Record<string, string>>('reportDates', {})
+  const tx = applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {}))
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = await getMeta<Record<string, number>>('fxFallback', {})
   const fx = new FX(cache, fallback)
@@ -51,7 +58,7 @@ export async function buildModel(): Promise<Model> {
   const withTx = new Set(tx.map(t => t.account))
   const reports = snapshots.filter(s => !withTx.has(s.account) && accounts.has(s.account))
   for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts))]
+  const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
     .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
   return { engine, hypo, fx, accounts, holdings, snapshots, tx, reports, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
 }
