@@ -83,5 +83,10 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .donut-t { font-size: 8px; fill: var(--muted) } .donut-v { font-size: 11px; font-weight: 600; fill: var(--text) }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px }
 .card.update { border-color: var(--accent) }
+.updatebar { position: sticky; top: 0; z-index: 21; height: 40px; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  margin: 0 -12px; padding: 0 12px; background: var(--card, var(--bg)); border-bottom: 2px solid var(--accent); font-size: 14px; white-space: nowrap; overflow: hidden }
+.updatebar span { overflow: hidden; text-overflow: ellipsis } .updatebar button { flex: none; padding: 4px 10px }
+.app.has-update .toolbar { top: 40px }
+@media (max-width: 600px) { .updatebar .more { display: none } }
 .tabbar .ico { position: relative }
 .tabbar .badge { position: absolute; top: -2px; right: -8px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
