@@ -3,7 +3,7 @@
  * Pozycje bez notowań wyceniane są po koszcie zakupu (płasko) – liczba takich pozycji trafia do wyniku.
  */
 import type { Tx } from './types'
-import { addLot, lotKey, LOT_EPS, takeLots, txOrder, type LotBook } from './lots'
+import { addLot, lotKey, LOT_EPS, takeLots, txOrder, type LotBook, splitLots } from './lots'
 import type { FX } from './fx'
 import type { Point } from './sources/types'
 
@@ -86,6 +86,8 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
         if (t.source === 'opening') ext(day(t.date), v); else add(cash, t.currency, -(t.quantity * t.price + t.fee))
       } else if (t.type === 'SELL') {
         takeLots(book, lotKey(t.account, s), t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
+      } else if (t.type === 'SPLIT') {
+        splitLots(book, lotKey(t.account, s), t.quantity)
       } else {
         add(cash, t.currency, t.amount)
         if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER') ext(day(t.date), t.amount * r)

@@ -1,3 +1,4 @@
+import { qtyAfter, txOrder } from './core/lots'
 import { liveQuery } from 'dexie'
 import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
@@ -60,11 +61,12 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
     return items
   }
   const cash = new Map<string, number>(), qty = new Map<string, number>()
-  for (const t of mine) {
+  for (const t of [...mine].sort(txOrder)) { // kolejność ma znaczenie przy podziale akcji
     if (t.type === 'BUY' || t.type === 'SELL') {
       qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
       if (t.source !== 'opening') cash.set(t.currency, (cash.get(t.currency) ?? 0) + (t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee))
-    } else cash.set(t.currency, (cash.get(t.currency) ?? 0) + t.amount)
+    } else if (t.type === 'SPLIT') qty.set(t.symbol!, qtyAfter(qty.get(t.symbol!) ?? 0, t))
+    else cash.set(t.currency, (cash.get(t.currency) ?? 0) + t.amount)
   }
   for (const [symbol, q] of qty) if (Math.abs(q) > 1e-9) items.push({ what: symbol, amount: q, currency: null })
   for (const [c, v] of cash) if (Math.abs(v) >= 0.005) items.push({ what: 'wolne środki', amount: Math.round(v * 100) / 100, currency: c })
@@ -147,12 +149,13 @@ export function reconcile(m: Model): ReconRow[] {
     const label = m.engine.label(s.account)
     const qty = new Map<string, number>()
     let cash = 0
-    for (const t of m.tx) {
+    for (const t of [...m.tx].sort(txOrder)) {
       if (t.account !== s.account || t.date > s.asOf) continue
       if (t.type === 'BUY' || t.type === 'SELL') {
         qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
         if (t.currency === 'PLN' && t.source !== 'opening') cash += t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee
-      } else if (t.currency === 'PLN') cash += t.amount
+      } else if (t.type === 'SPLIT') qty.set(t.symbol!, qtyAfter(qty.get(t.symbol!) ?? 0, t))
+      else if (t.currency === 'PLN') cash += t.amount
     }
     const gaps = gapsBefore(m.tx, s.account, s.asOf)
     const rep = new Map<string, number>()

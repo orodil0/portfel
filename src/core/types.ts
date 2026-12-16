@@ -1,9 +1,11 @@
-export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER'
-export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER']
+export type TxType = 'BUY' | 'SELL' | 'DIVIDEND' | 'WHT' | 'FEE' | 'INTEREST' | 'INTEREST_TAX' | 'DEPOSIT' | 'WITHDRAWAL' | 'TRANSFER' | 'SPLIT'
+export const TX_TYPES: TxType[] = ['BUY', 'SELL', 'DIVIDEND', 'WHT', 'FEE', 'INTEREST', 'INTEREST_TAX', 'DEPOSIT', 'WITHDRAWAL', 'TRANSFER', 'SPLIT']
 export const TX_PL: Record<TxType, string> = {
   BUY: 'Kupno', SELL: 'Sprzedaż', DIVIDEND: 'Dywidenda', WHT: 'Podatek u źródła', FEE: 'Opłata',
   INTEREST: 'Odsetki', INTEREST_TAX: 'Podatek od odsetek', DEPOSIT: 'Wpłata', WITHDRAWAL: 'Wypłata',
   TRANSFER: 'Przelew własny / przewalutowanie',
+  /** Podział (split) albo scalenie akcji: `quantity` = ile nowych sztuk za 1 starą (10 = podział 1:10, 0.1 = scalenie 10:1). Bez gotówki. */
+  SPLIT: 'Podział / scalenie akcji',
 }
 export type Wrapper = 'Zwykły' | 'IKE' | 'IKZE' | 'OKI'
 export const WRAPPERS: Wrapper[] = ['Zwykły', 'IKE', 'IKZE', 'OKI']

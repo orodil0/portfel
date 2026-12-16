@@ -1018,12 +1018,12 @@ const blank = (account: string): Tx => ({ account, date: new Date().toISOString(
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
   const [t, setT] = useState<Tx>(() => ({ ...init, date: toLocalInput(init.date), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
   const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
-  const cashType = !['BUY', 'SELL'].includes(t.type)
+  const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
     try {
       // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
-      const row = { ...t, date: fromLocalInput(t.date, init.date), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
+      const row = { ...t, date: fromLocalInput(t.date, init.date), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : {}) }
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
@@ -1046,7 +1046,9 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
         <label>Symbol<input value={t.symbol ?? ''} onChange={e => set('symbol', e.target.value)} placeholder="np. CDR.PL, IUSA" /></label>
         <label>Waluta<select value={t.currency} onChange={e => set('currency', e.target.value)}>{['PLN', 'EUR', 'USD', 'GBP', 'CHF'].map(c => <option key={c}>{c}</option>)}</select></label>
       </div>
-      {!cashType ? <div className="three">
+      {split ? <label>Ile nowych akcji za 1 starą (podział 1:10 = 10, scalenie 10:1 = 0,1)<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} />
+        <span className="small muted">Podział zmienia liczbę sztuk we wszystkich partiach kupionych wcześniej na tym rachunku; koszt i daty zakupu zostają. Wpisz datę pierwszego dnia notowań po podziale.</span></label>
+      : !cashType ? <div className="three">
         <label>Ilość<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} /></label>
         <label>Cena<input type="number" inputMode="decimal" value={t.price} onChange={e => set('price', +e.target.value)} /></label>
         <label>Prowizja<input type="number" inputMode="decimal" value={t.fee} onChange={e => set('fee', +e.target.value)} /></label>
@@ -1132,7 +1134,7 @@ function Transactions({ m }: { m: Model }) {
         {list.slice(0, 300).map(t => (
           <div key={t.id} className="row tap" onClick={() => t.source !== 'xtb' && setEdit(t)}>
             <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
-            <div className="right">{['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
+            <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
           </div>
         ))}
