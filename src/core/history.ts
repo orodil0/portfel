@@ -3,13 +3,16 @@
  * Pozycje bez notowań wyceniane są po koszcie zakupu (płasko) – liczba takich pozycji trafia do wyniku.
  */
 import type { Tx } from './types'
+import { addLot, lotKey, LOT_EPS, takeLots, txOrder, type LotBook } from './lots'
 import type { FX } from './fx'
 import type { Point } from './sources/types'
 
 export type PriceAt = (symbol: string, date: string) => { value: number; currency: string } | null
 export interface ValuePoint { date: string; value: number; flow: number
   /** Pojedyncze przepływy z datą operacji (zł) – do przeliczenia na inną walutę po kursie z dnia operacji (#65). */
-  flows?: { date: string; amount: number }[] }
+  flows?: { date: string; amount: number }[]
+  /** Część wartości (zł) wyceniona po koszcie partii albo szacunkiem liniowym – brak notowania w tym dniu (#63). */
+  atCost?: number }
 
 const day = (s: string) => s.slice(0, 10)
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -53,11 +56,11 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
   lastKnown?: (symbol: string) => { value: number; currency: string; date: string } | null) {
   const rates = new Map<string, number>()
   const rate = (c: string, d: string) => { const k = c + d; let r = rates.get(k); if (r === undefined) { r = fx.rate(c, d, false); rates.set(k, r) } return r }
-  const sorted = tx.filter(t => keep(t.account)).sort((a, b) => a.date.localeCompare(b.date))
-  const qty = new Map<string, number>(), cost = new Map<string, number>(), cash = new Map<string, number>()
+  // #63 B: te same partie FIFO (rachunek + symbol) i ta sama kolejność operacji co w silniku podatkowym
+  const sorted = tx.filter(t => keep(t.account)).sort(txOrder)
+  const book: LotBook = new Map(), cash = new Map<string, number>()
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
   const atCost = new Set<string>()
-  const firstBuy = new Map<string, string>()
   const out: ValuePoint[] = []
   let i = 0
   for (const d of dates) {
@@ -68,34 +71,35 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
       const t = sorted[i], s = t.symbol ?? '?', r = rate(t.currency, day(t.date))
       if (t.type === 'BUY') {
         const v = (t.quantity * t.price + t.fee) * r
-        add(qty, s, t.quantity); add(cost, s, v)
-        if (!firstBuy.has(s) || (qty.get(s) ?? 0) - t.quantity < 1e-9) firstBuy.set(s, day(t.date))
+        if (t.quantity > LOT_EPS) addLot(book, lotKey(t.account, s), { date: day(t.date), qty: t.quantity, unitPln: v / t.quantity, unitCcy: (t.quantity * t.price + t.fee) / t.quantity, currency: t.currency })
         if (t.source === 'opening') ext(day(t.date), v); else add(cash, t.currency, -(t.quantity * t.price + t.fee))
       } else if (t.type === 'SELL') {
-        const q = qty.get(s) ?? 0
-        if (q > 1e-9) add(cost, s, -(cost.get(s) ?? 0) * Math.min(1, t.quantity / q))
-        add(qty, s, -t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
+        takeLots(book, lotKey(t.account, s), t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
       } else {
         add(cash, t.currency, t.amount)
         if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER') ext(day(t.date), t.amount * r)
       }
     }
-    let value = 0
-    for (const [s, q] of qty) {
-      if (Math.abs(q) < 1e-9) continue
-      const p = priceAt(s, d)
-      if (p) value += q * p.value * rate(p.currency, d)
-      else {
-        const c = cost.get(s) ?? 0, k = lastKnown?.(s), f = firstBuy.get(s)
-        atCost.add(s)
-        if (k && f && k.date > f && d > f) {
-          const now = q * k.value * rate(k.currency, k.date)
-          value += c + (now - c) * Math.min(1, (Date.parse(d) - Date.parse(f)) / (Date.parse(k.date) - Date.parse(f)))
-        } else value += c
+    let value = 0, est = 0
+    for (const [key, lots] of book) {
+      if (!lots.length) continue
+      const s = key.slice(key.indexOf('§') + 1), p = priceAt(s, d)
+      if (p) { value += lots.reduce((q, l) => q + l.qty, 0) * p.value * rate(p.currency, d); continue }
+      // bez notowania: każda pozostała partia po swoim koszcie; gdy znamy cenę dzisiejszą – liniowo od kosztu partii (w dniu jej zakupu) do tej ceny
+      atCost.add(s)
+      const k = lastKnown?.(s)
+      for (const l of lots) {
+        const c = l.qty * l.unitPln
+        let v = c
+        if (k && k.date > l.date && d > l.date) {
+          const now = l.qty * k.value * rate(k.currency, k.date)
+          v = c + (now - c) * Math.min(1, (Date.parse(d) - Date.parse(l.date)) / (Date.parse(k.date) - Date.parse(l.date)))
+        }
+        value += v; est += v
       }
     }
     for (const [c, v] of cash) if (Math.abs(v) > 0.005) value += v * rate(c, d)
-    out.push({ date: d, value, flow, flows })
+    out.push({ date: d, value, flow, flows, ...(est ? { atCost: est } : {}) })
   }
   return { points: out, atCost: [...atCost] }
 }
