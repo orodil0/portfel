@@ -391,22 +391,24 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
       <div className="scroll"><table className="t">
-        <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
+        <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Kurs</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
         <tbody>
           {rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
               <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
+              <td className="r">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
+                {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
               <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <> · śr. {pct(a.annualPct)}/rok</>}</div>{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td></tr>) })}
           {cash.map(c => (
             <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td className="r">{zl(c.pln)}</td>
+              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r">{zl(c.pln)}</td>
               <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>))}
         </tbody>
-        <tfoot><tr><th>Razem</th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
+        <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
       <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>

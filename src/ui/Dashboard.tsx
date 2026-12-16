@@ -140,6 +140,10 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rects = squarify(tiles.map(t => t.value))
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
+  // data ostatniej aktualizacji wycen: najnowsza i najstarsza cena użyta w wycenie
+  const priced = holdings.filter(h => h.price !== null && h.priceAsOf)
+  const newest = priced.reduce((x, h) => h.priceAsOf!.slice(0, 10) > x ? h.priceAsOf!.slice(0, 10) : x, '')
+  const oldest = priced.reduce((x, h) => !x || h.priceAsOf! < x.priceAsOf! ? h : x, priced[0])
 
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
@@ -197,6 +201,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       <div className="hero">
         <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
         <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)}>{pc(my)}</span></div>
+        {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${oldest.symbol})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {oldest.symbol}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
         <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
