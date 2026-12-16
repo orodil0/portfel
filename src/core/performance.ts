@@ -5,6 +5,7 @@
  * XIRR = roczna stopa zwrotu z uwzględnieniem terminów wpłat („mój wynik”).
  * TWR (do porównań z benchmarkiem) wymaga historii wycen – etap 3.
  */
+import { capitalOf, type Capital, type CapitalFlows } from './capital'
 import type { Snapshot, Tx } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
@@ -45,6 +46,10 @@ export interface Performance {
   /** Wartość rachunków bez historii operacji (z raportu): wchodzi do wartości portfela, ale nie do wyniku i XIRR. */
   untracked: number
   untrackedAccounts: string[]
+  /** #93: rachunki z raportów, których wpłaty potwierdził użytkownik – cała ich wartość wchodzi do wyniku. */
+  capitalAccounts: string[]
+  /** #93: z nich te bez dat wpłat (kwoty roczne albo suma) – w wyniku kwotowym tak, w XIRR nie. */
+  xirrExcluded: string[]
   /** #64: przelewy własne bez pary; `preliminary` = wynik i XIRR wstępne do wyjaśnienia drugiej strony. */
   transfers: TransferCheck
 }
@@ -54,7 +59,7 @@ export interface Performance {
  *             obie strony w zbiorze znoszą się rachunkowo, samotna strona liczy się jak wpłata/wypłata – nigdy jak zysk.
  *             Wynik nie zależy od tego, czy w bazie są inne, niezwiązane rachunki.
  */
-export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = []): Performance {
+export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = [], capital: CapitalFlows = {}): Performance {
   const flows: CashFlow[] = []
   let deposits = 0, withdrawals = 0, transfersIn = 0, openingInKind = 0
   const bal = new Map<string, number>() // klucz: rachunek§waluta
@@ -83,36 +88,46 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   const mine = holdings.filter(h => keep(h.account))
   // pozycje z raportu o znanym koszcie (obligacje: liczba × 100 zł, koszt wpisany ręcznie) wchodzą do wyniku:
   // koszt jak wniesiony w dniu zakupu, wartość dziś – reszta raportu (bez kosztu, gotówka) zostaje poza wynikiem
-  const known = mine.filter(h => h.fromReport && h.value !== null && h.gain !== null)
+  // #93: rachunek z raportów z potwierdzonymi wpłatami: kapitałem są te wpłaty, a nie koszt pozycji (inaczej liczylibyśmy go dwa razy)
+  const rep = reports.filter(r => keep(r.account))
+  const cap = new Map<string, Capital>()
+  for (const r of rep) { const c = capitalOf(capital[r.account]); if (c) cap.set(r.account, c) }
+  for (const c of cap.values()) {
+    deposits += c.deposits; withdrawals -= c.withdrawals
+    if (c.dated) for (const f of c.flows) flows.push({ date: f.date, amount: -f.amount })
+  }
+  const known = mine.filter(h => h.fromReport && !cap.has(h.account) && h.value !== null && h.gain !== null)
   for (const h of known) { openingInKind += h.cost; flows.push({ date: h.firstLot, amount: -h.cost }) }
   const holdingsValue = mine.reduce((s, h) => s + (h.value ?? 0), 0)
   const missingPrices = mine.filter(h => h.value === null).length
   // pozycja kupiona w historii, której wartości nie znamy: brak ceny to nie strata – wynik jest wtedy niemiarodajny
-  const incomplete = mine.filter(h => h.value === null && !h.fromReport).length
+  const incomplete = mine.filter(h => h.value === null && (!h.fromReport || cap.has(h.account))).length
   const cash: Performance['cash'] = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([k, amount]) => {
     const [account, currency] = k.split('§')
     return { account, currency, amount, pln: amount * fx.rate(currency, today, false) }
   })
-  const rep = reports.filter(r => keep(r.account))
   for (const r of rep) if (r.cash) { const c = r.cashCurrency ?? 'PLN', pln = c === 'PLN' ? r.cash : r.cash * fx.rate(c, r.asOf, false); cash.push({ account: r.account, currency: c, amount: r.cash, pln, fromReport: r.asOf }) }
   const cashValue = cash.reduce((s, c) => s + c.pln, 0)
   const endValue = holdingsValue + cashValue
-  const untracked = mine.filter(h => h.fromReport && !known.includes(h)).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => c.fromReport).reduce((s, c) => s + c.pln, 0)
+  const untracked = mine.filter(h => h.fromReport && !cap.has(h.account) && !known.includes(h)).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => c.fromReport && !cap.has(c.account)).reduce((s, c) => s + c.pln, 0)
+  // bez dat wpłat nie ma XIRR: wartość takich rachunków i ich wpłaty zostają poza przepływami XIRR
+  const undated = new Set([...cap].filter(([, c]) => !c.dated).map(([a]) => a))
+  const undatedValue = mine.filter(h => undated.has(h.account)).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => undated.has(c.account)).reduce((s, c) => s + c.pln, 0)
   const netInvested = deposits + withdrawals + transfersIn + openingInKind
   const paidIn = deposits + Math.max(0, transfersIn) + openingInKind
   const result = endValue - untracked - netInvested
-  if (endValue - untracked > 0) flows.push({ date: today, amount: endValue - untracked })
+  if (endValue - untracked - undatedValue > 0) flows.push({ date: today, amount: endValue - untracked - undatedValue })
 
   const ev = engine.cash.filter(e => keep(e.account))
   const sum = (...types: string[]) => ev.filter(e => types.includes(e.type)).reduce((s, e) => s + e.pln, 0)
   const realized = engine.sales.filter(s => keep(s.account)).reduce((s, x) => s + x.income, 0)
-  const unrealized = mine.filter(h => !h.fromReport || known.includes(h)).reduce((s, h) => s + (h.gain ?? 0), 0)
+  const unrealized = mine.filter(h => !h.fromReport || known.includes(h) || cap.has(h.account)).reduce((s, h) => s + (h.gain ?? 0), 0)
   const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
   parts.other = result - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
     result, resultPct: paidIn > 0 && !incomplete ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete ? null : xirr(flows), incomplete, parts, cash,
-    untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))],
+    untracked, untrackedAccounts: [...new Set(rep.filter(r => !cap.has(r.account)).map(r => r.account))], capitalAccounts: [...cap.keys()], xirrExcluded: [...undated],
     transfers: checkTransfers(engine.cash.filter(e => e.type === 'TRANSFER'), keep) }
 }

@@ -1,4 +1,5 @@
 import { qtyAfter, txOrder } from './core/lots'
+import type { CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
@@ -35,6 +36,8 @@ export interface Model {
   /** #68: symbole, pod którymi kryją się różne instrumenty – wspólna cena wstrzymana. */
   conflicts: Map<string, SymbolConflict>
   accountPrices: AccountPrices
+  /** #93: potwierdzone wpłaty i wypłaty na rachunkach znanych tylko z raportów. */
+  capital: CapitalFlows
 }
 export interface Unpriced { account: string; label: string; reason: string
   /** Znane kwoty i ilości bez przeliczenia: wycena z raportu, wolne środki, liczba sztuk. */
@@ -80,7 +83,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
 /** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
 export async function modelInputs() {
   await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
@@ -108,6 +111,7 @@ export async function buildModel(): Promise<Model> {
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   const conflicts = symbolConflicts(tx, snapshots)
   const accountPrices = await getMeta<AccountPrices>('accountPrices', {})
+  const capital = await getMeta<CapitalFlows>('capitalFlows', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
@@ -124,10 +128,10 @@ export async function buildModel(): Promise<Model> {
         .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
         .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
       hypo.holdings()
-      performance(engine, txIn, holdings, fx, () => true, today, reports) // próba: salda gotówki i raportów też wymagają kursów
+      performance(engine, txIn, holdings, fx, () => true, today, reports, capital) // próba: salda gotówki i raportów też wymagają kursów
       await setMeta('fx', fx.cache)
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, accountPrices, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       const hit = ccy ? [...accountsUsing(ccy, txIn, snapsIn, prices)] : []

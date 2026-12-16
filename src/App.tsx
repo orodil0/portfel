@@ -18,6 +18,7 @@ import { UpdateBar, useNewVersion, VersionCard } from './ui/Update'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
+import { CapitalCard } from './ui/Capital'
 import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
 import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
@@ -420,7 +421,8 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
   const layout = mergeLayout(useLive(() => getMeta<Layout | null>('layout', null)) ?? null)
   const [editing, setEditing] = useState(false)
   const setBonds = (together: boolean) => setMeta('bondsApart', !together)
-  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports)
+  const capManual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})), capJdg = useLive(() => getMeta('jdg', false))
+  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital)
   const hs = m.holdings.filter(h => keep(h.account))
   const hv = hs.filter(h => h.value !== null)
   const missing = reconIssues(reconcile(m)).filter(r => keep(r.account))
@@ -429,7 +431,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
     ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
   const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
   const extra = {
-    result: <Result m={m} p={p} keep={keep} />,
+    result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
     dividends: <Dividends m={m} keep={keep} />,
@@ -697,10 +699,10 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
   const accs = [...m.accounts.keys()].filter(keep)
-  const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports) })) : []
+  const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital) })) : []
   if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
-      <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji, żeby go policzyć.</p>
+      <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji albo wpisz wpłaty w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>
     </div>)
   return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
@@ -711,7 +713,8 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
           : <div className="kpi hl"><span>Wynik{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>}
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
-      {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a> albo dodaj zakupy.</p>}
+      {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
+      {p.xirrExcluded.length > 0 && <p className="small muted">XIRR nie obejmuje: {p.xirrExcluded.map(a => m.engine.label(a)).join(', ')} – wpłaty na te rachunki są wpisane bez dat operacji. Wynik w złotych je obejmuje.</p>}
       {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wniesiono</th><th>Wypłacono</th><th>Wartość</th><th>Wynik</th><th>XIRR</th></tr></thead><tbody>
         {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
           <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(Math.max(0, -q.withdrawals - Math.min(0, q.transfersIn)))}</td>

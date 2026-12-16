@@ -134,28 +134,57 @@ export function inCurrency(points: ValuePoint[], rate: (date: string) => number)
 }
 
 /**
- * Rachunki znane tylko z raportów brokera (bez historii operacji): wartość w podanych dniach = wycena z raportu,
- * a między raportami – liniowo między sąsiednimi wycenami (szacunek). Historia wpłat jest nieznana, więc pierwsze pojawienie się rachunku w okresie liczymy
- * jak wpłatę (inaczej cała jego wartość wyglądałaby na zysk); późniejsze zmiany wyceny trafiają do wyniku.
+ * Rachunki znane tylko z raportów brokera (bez historii operacji): wartość w podanych dniach = ostatnia wycena z raportu
+ * nie późniejsza niż ten dzień (schodkowo – bez wymyślania przebiegu między raportami, #93); przed pierwszą wyceną 0.
+ * Historia wpłat jest nieznana, więc zmiany wyceny nie da się rozdzielić na wpłatę i wynik: każda zmiana (także pierwsze
+ * pojawienie się rachunku) jest tu przepływem neutralnym dla wyniku. Zmiana wyceny nie jest ani zyskiem, ani wpłatą –
+ * pokazujemy ją osobno (`valueLines`).
  */
 export function reportedSeries(accounts: { points: Point[] }[], dates: string[]): ValuePoint[] {
   const out: ValuePoint[] = dates.map(date => ({ date, value: 0, flow: 0, flows: [] }))
   for (const a of accounts) {
     const pts = [...a.points].sort((x, y) => x.date.localeCompare(y.date))
-    if (!pts.length) continue
-    let j = -1, seen = false
+    let j = -1
+    dates.forEach((d, i) => { while (j + 1 < pts.length && pts[j + 1].date <= d) j++; if (j >= 0) out[i].value += pts[j].value })
+  }
+  for (let i = 1; i < out.length; i++) { const dv = out[i].value - out[i - 1].value; if (Math.abs(dv) > 1e-9) { out[i].flow = dv; out[i].flows = [{ date: out[i].date, amount: dv }] } }
+  return out
+}
+
+/**
+ * #93: rachunek z raportów, na którym użytkownik potwierdził wszystkie wpłaty i wypłaty z datami – ma pełny wynik.
+ * Wartość = ostatnia wycena plus przepływy po niej (do następnej wyceny wpłata leży „po koszcie”); przed pierwszą wyceną
+ * sam wniesiony kapitał. Przepływ trafia do próbki, w której okresie (poprzednia, bieżąca] leży data operacji.
+ */
+export function confirmedSeries(accounts: { points: Point[]; flows: { date: string; amount: number }[] }[], dates: string[]): ValuePoint[] {
+  const out: ValuePoint[] = dates.map(date => ({ date, value: 0, flow: 0, flows: [] }))
+  for (const a of accounts) {
+    const pts = [...a.points].sort((x, y) => x.date.localeCompare(y.date))
+    let j = -1
     dates.forEach((d, i) => {
       while (j + 1 < pts.length && pts[j + 1].date <= d) j++
-      if (j < 0) return
-      // między dwoma raportami wartość rozkładamy liniowo – bez tego cała zmiana z miesięcy wyglądałaby jak skok w dniu raportu
-      const a0 = pts[j], a1 = pts[j + 1]
-      const k = a1 ? (Date.parse(d) - Date.parse(a0.date)) / (Date.parse(a1.date) - Date.parse(a0.date)) : 0
-      out[i].value += a0.value + (a1 ? (a1.value - a0.value) * k : 0)
-      if (!seen && i > 0) { const first = pts[0]; out[i].flow += first.value; out[i].flows!.push({ date: first.date, amount: first.value }) }
-      seen = true
+      const since = j >= 0 ? pts[j].date : ''
+      out[i].value += (j >= 0 ? pts[j].value : 0) + a.flows.filter(f => f.date > since && f.date <= d).reduce((s, f) => s + f.amount, 0)
+      if (i > 0) for (const f of a.flows) if (f.date > dates[i - 1] && f.date <= d) { out[i].flow += f.amount; out[i].flows!.push(f) }
     })
   }
   return out
+}
+
+/**
+ * Linie karty „Wartość portfela w czasie” w walucie widoku (#93). `tracked` = rachunki z historią operacji,
+ * `reported` = rachunki znane tylko z raportów (te same daty). Linia odniesienia = kapitał rachunków z historią
+ * plus bieżąca wycena rachunków z raportów, więc różnica między liniami to wyłącznie wynik rachunków z historią.
+ * `loose` = zmiana wyceny rachunków z raportów w okresie – nierozdzielona na wpłaty i wynik.
+ */
+export function valueLines(tracked: ValuePoint[], reported: ValuePoint[] | null, rate: (date: string) => number): { value: Point[]; paid: Point[]; loose: number; flows: number; result: number } {
+  const t = inCurrency(tracked, rate)
+  const rep = tracked.map((p, i) => (reported?.[i]?.value ?? 0) / rate(p.date))
+  const value = t.value.map((p, i) => ({ date: p.date, value: p.value + rep[i] }))
+  const paid = t.paid.map((p, i) => ({ date: p.date, value: p.value + rep[i] }))
+  const n = tracked.length - 1
+  if (n < 0) return { value, paid, loose: 0, flows: 0, result: 0 }
+  return { value, paid, loose: rep[n] - rep[0], flows: t.paid[n].value - t.value[0].value, result: t.value[n].value - t.paid[n].value }
 }
 /** Suma dwóch szeregów na tych samych datach (operacje + rachunki z raportów). */
 export const addSeries = (a: ValuePoint[], b: ValuePoint[]): ValuePoint[] =>
