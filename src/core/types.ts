@@ -37,6 +37,8 @@ export interface Tx {
   /** Plik, z którego pochodzi wpis (import CSV) – do wykrywania niejednoznacznych powtórzeń. */
   file?: string
   note?: string
+  /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
+  edited?: boolean
 }
 
 export interface SnapshotPos {

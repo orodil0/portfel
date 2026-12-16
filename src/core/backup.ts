@@ -27,6 +27,10 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
   /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
   reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
+  /** Data zakupu wpisana dla pozycji z raportu (rachunek§symbol → RRRR-MM-DD). */
+  reportDates: mapOf(x => typeof x === 'string'),
+  /** Korekty wpisów z importu XTB (extId → zmienione pola); przetrwają ponowny import. */
+  txEdits: mapOf(isObj),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }
