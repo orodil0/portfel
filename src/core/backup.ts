@@ -3,7 +3,7 @@
  * Czysta logika bez bazy: co wchodzi do kopii, jak sprawdzić plik przed zapisem.
  */
 
-import { TX_TYPES } from './types'
+import { txProblems } from './validate'
 
 export const BACKUP_VERSION = 2
 
@@ -47,7 +47,8 @@ export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout']
 export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
-  columnAliases: 'mapowanie kolumn importu',
+  columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
+  txEdits: 'korekty wpisów z importu', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
 export interface BackupCheck {
@@ -122,25 +123,49 @@ export function checkRows(d: Record<string, unknown>): string[] {
   rows('tx').forEach((x, i) => {
     const n = `transakcja nr ${i + 1}`
     if (typeof x.account !== 'string' || !accounts.has(x.account)) out.push(`${n}: rachunek ${String(x.account)} nie istnieje w kopii`)
-    if (!okDate(x.date)) out.push(`${n}: błędna data`)
-    if (!TX_TYPES.includes(x.type as any)) out.push(`${n}: nieznany typ ${String(x.type)}`)
-    else if (x.type === 'BUY' || x.type === 'SELL') {
-      if (typeof x.symbol !== 'string' || !x.symbol) out.push(`${n}: kupno/sprzedaż bez papieru`)
-      if (!fin(x.quantity) || (x.quantity as number) <= 0) out.push(`${n}: kupno/sprzedaż bez ilości`)
-      if (!fin(x.price) || (x.price as number) < 0) out.push(`${n}: kupno/sprzedaż bez ceny`)
-    } else if (!fin(x.amount)) out.push(`${n}: brak kwoty`)
-    if (typeof x.currency !== 'string' || !x.currency) out.push(`${n}: brak waluty`)
+    for (const pr of txProblems(x)) out.push(`${n}: ${pr}`)
     if (typeof x.extId === 'string' && x.extId) {
       if (ext.has(x.extId)) out.push(`transakcje nr ${ext.get(x.extId)! + 1} i ${i + 1}: ten sam identyfikator importu`)
       else ext.set(x.extId, i)
     }
   })
-  rows('snapshots').forEach((s, i) => {
-    if (!accounts.has(s.account)) out.push(`raport nr ${i + 1}: rachunek ${String(s.account)} nie istnieje w kopii`)
-    if (!okDate(s.asOf)) out.push(`raport nr ${i + 1}: błędna data`)
-    if (!Array.isArray(s.positions)) out.push(`raport nr ${i + 1}: brak listy pozycji`)
+  rows('snapshots').forEach((s, i) => checkSnapshot(s, `raport nr ${i + 1}`, accounts, out))
+  rows('valuations').forEach((v, i) => {
+    if (!okDate(v.date)) out.push(`wycena nr ${i + 1}: błędna data`)
+    for (const k of ['cash', 'instruments', 'foreign', 'total']) if (v[k] !== undefined && !fin(v[k])) out.push(`wycena nr ${i + 1}: pole ${k} nie jest liczbą`)
   })
-  rows('valuations').forEach((v, i) => { if (!okDate(v.date)) out.push(`wycena nr ${i + 1}: błędna data`) })
-  rows('prices').forEach((p, i) => { if (!fin(p.price) || !okDate(p.asOf)) out.push(`cena nr ${i + 1}: błędna cena lub data`) })
+  rows('accounts').forEach((a, i) => { for (const k of ['label', 'wrapper']) if (typeof a[k] !== 'string') out.push(`rachunek nr ${i + 1}: brak pola ${k}`) })
+  rows('losses').forEach((l, i) => { if (!fin(l.amount) || (l.usedBefore !== undefined && !fin(l.usedBefore))) out.push(`strata nr ${i + 1}: kwota nie jest liczbą`) })
+  rows('prices').forEach((p, i) => { if (!fin(p.price) || !okDate(p.asOf) || typeof p.currency !== 'string' || !p.currency) out.push(`cena nr ${i + 1}: błędna cena, waluta lub data`) })
   return out
+}
+
+/**
+ * Raport stanu: pola, których używa wycena – zły element (np. pusty wiersz pozycji) zatrzymałby przeliczenie
+ * dopiero PO zastąpieniu bazy (#20, weryfikacja po wdrożeniu). Sprawdzamy też poprzedni stan (`previous`).
+ * Poprzednik z innego rachunku (#49) nie blokuje kopii – aplikacja oznacza go i nie pozwala przywrócić.
+ */
+function checkSnapshot(s: unknown, n: string, accounts: Set<unknown>, out: string[], nested = false) {
+  if (!isObj(s)) { out.push(`${n}: zły format`); return }
+  if (!nested && !accounts.has(s.account)) out.push(`${n}: rachunek ${String(s.account)} nie istnieje w kopii`)
+  if (nested && typeof s.account !== 'string') out.push(`${n}: brak rachunku`)
+  if (!okDate(s.asOf)) out.push(`${n}: błędna data`)
+  if (s.cash !== undefined && !fin(s.cash)) out.push(`${n}: wolne środki nie są liczbą`)
+  if (s.cashCurrency !== undefined && (typeof s.cashCurrency !== 'string' || !s.cashCurrency)) out.push(`${n}: błędna waluta wolnych środków`)
+  if (!Array.isArray(s.positions)) out.push(`${n}: brak listy pozycji`)
+  else s.positions.forEach((p: unknown, j: number) => {
+    const m = `${n}, pozycja ${j + 1}`
+    if (!isObj(p)) { out.push(`${m}: pusty albo błędny wiersz`); return }
+    if (typeof p.symbol !== 'string' || !p.symbol) out.push(`${m}: brak pola symbol`)
+    if (!fin(p.quantity)) out.push(`${m}: pole quantity nie jest liczbą`)
+    if (!fin(p.value)) out.push(`${m}: pole value nie jest liczbą`)
+    if (p.price !== null && p.price !== undefined && !fin(p.price)) out.push(`${m}: pole price nie jest liczbą`)
+    if (p.cost !== null && p.cost !== undefined && !fin(p.cost)) out.push(`${m}: pole cost nie jest liczbą`)
+    if (typeof p.valueCurrency !== 'string' || !p.valueCurrency) out.push(`${m}: brak pola valueCurrency`)
+    if (p.currency !== undefined && (typeof p.currency !== 'string' || !p.currency)) out.push(`${m}: błędne pole currency`)
+  })
+  if (s.previous !== undefined && s.previous !== null) {
+    if (nested) out.push(`${n}: poprzedni stan nie może mieć własnego poprzednika`)
+    else checkSnapshot(s.previous, `${n}, poprzedni stan`, accounts, out, true)
+  }
 }

@@ -23,7 +23,7 @@ async function seedLegacy(rows = [legacy('2026-01-05T10:00:00', 'BUY', 20), lega
 }
 const counts = async () => ({ tx: await db.tx.count(), legacy: (await db.tx.toArray()).filter(t => !t.extId?.startsWith('xtb:11111111:')).length, raw: await db.raw.count() })
 
-beforeEach(async () => { await Promise.all([db.tx.clear(), db.raw.clear(), db.accounts.clear(), db.issues.clear(), db.prices.clear()]) })
+beforeEach(async () => { await Promise.all([db.tx.clear(), db.raw.clear(), db.accounts.clear(), db.issues.clear(), db.prices.clear(), db.meta.clear(), db.snapshots.clear()]) })
 
 const emptyCash = () => [cash.slice(0, 5)[0], [], [], [], cash[4]]
 const sh = (c: unknown[][], o: unknown[][] = open): Sheet[] => [{ sheet: 'Closed Positions', data: [] }, { sheet: 'Cash Operations', data: c }, { sheet: 'Open Positions', data: o }]
@@ -67,7 +67,9 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
 
   it('wymuszenie po decyzji użytkownika zastępuje i mówi o tym', async () => {
     await seedLegacy()
-    const msg = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: true })
+    const held = await importFile(file(sh(emptyCash(), open.slice(0, 7)))).catch(x => x)
+    expect(held).toBeInstanceOf(ImportNeedsDecision)
+    const msg = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: held.consent })
     expect(msg).toMatch(/zastąpiono 2 operacji.*mimo ostrzeżenia/)
     expect(await counts()).toEqual({ tx: 0, legacy: 0, raw: 0 })
   })
@@ -86,5 +88,61 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
     const msg = await importFile(file(sh(emptyCash(), open.slice(0, 7))))
     expect(msg).toMatch(/brak danych do porównania/)
     expect(msg).not.toMatch(/stan zgodny/)
+  })
+
+  it('weryfikacja #8: większa wpłata w pliku nie przykrywa dwóch mniejszych starych wpisów z tego dnia', async () => {
+    const dep = (amount: number) => ({ ...legacy('2026-01-02T09:00:00', 'BUY', 0), type: 'DEPOSIT', symbol: undefined, quantity: 0, price: 0, amount, extId: `xtb:XTB|11111111:dep:${amount}` })
+    await seedLegacy([dep(100), dep(200)] as any)
+    const e = await importFile(file(sheets)).catch(x => x)
+    expect(e).toBeInstanceOf(ImportNeedsDecision)
+    expect(e.risk.uncovered.map((u: any) => u.amount)).toEqual([100, 200])
+    expect(await counts()).toEqual({ tx: 2, legacy: 2, raw: 1 })
+  })
+
+  it('weryfikacja #8: brak arkusza otwartych pozycji to brak kontroli, nie zgodność – wstrzymany', async () => {
+    await seedLegacy([legacy('2026-01-05T10:00:00', 'BUY', 20)])
+    const e = await importFile(file(sheets.filter(x => x.sheet !== 'Open Positions'))).catch(x => x)
+    expect(e).toBeInstanceOf(ImportNeedsDecision)
+    expect(e.risk.reasons.join(' ')).toMatch(/brak arkusza otwartych pozycji/)
+    expect(await counts()).toEqual({ tx: 1, legacy: 1, raw: 1 })
+  })
+
+  it('#50: zgoda dla rachunku B nie zmienia rachunku A; zmiana bazy unieważnia zgodę', async () => {
+    await seedLegacy()
+    const B = 'XTB|22222222'
+    await db.accounts.put({ key: B, broker: 'XTB', number: '22222222', label: 'XTB B', wrapper: 'Zwykły' } as any)
+    await db.tx.add({ ...legacy('2026-01-05T10:00:00', 'BUY', 5), account: B, extId: 'xtb:XTB|22222222:old' } as any)
+    const before = await db.tx.toArray()
+    // zgoda wystawiona dla B (układ z ręcznie poprawionym numerem)
+    const heldB = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { layout: { number: '22222222' } }).catch(x => x)
+    expect(heldB).toBeInstanceOf(ImportNeedsDecision)
+    expect(heldB.account).toBe(B)
+    expect(heldB.layout).toEqual({ number: '22222222' })
+    // ponowienie bez układu trafia w A: zgoda dla B nie wystarcza, nic nie zapisano
+    const again = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: heldB.consent }).catch(x => x)
+    expect(again).toBeInstanceOf(ImportNeedsDecision)
+    expect(again.account).toBe(ACC)
+    expect(again.risk.reasons[0]).toMatch(/zgoda dotyczyła rachunku 22222222/)
+    expect(await db.tx.toArray()).toEqual(before)
+    // baza zmieniła się między ostrzeżeniem a potwierdzeniem: zgoda nieważna
+    await db.tx.add({ ...legacy('2026-01-06T10:00:00', 'BUY', 1), account: B, extId: 'xtb:XTB|22222222:new' } as any)
+    const stale = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: heldB.consent, layout: heldB.layout }).catch(x => x)
+    expect(stale).toBeInstanceOf(ImportNeedsDecision)
+    expect(stale.risk.reasons[0]).toMatch(/zmieniły się od chwili wyświetlenia/)
+    expect((await db.tx.toArray()).length).toBe(before.length + 1)
+    expect(await db.meta.get('columnAliases')).toBeUndefined()
+    // właściwa, aktualna zgoda usuwa tylko wpisy B
+    await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: stale.consent, layout: stale.layout })
+    const after = await db.tx.toArray()
+    expect(after.filter(t => t.account === ACC)).toEqual(before.filter(t => t.account === ACC))
+    expect(after.filter(t => t.account === B)).toEqual([])
+  })
+
+  it('#50: wstrzymany import nie zapamiętuje układu kolumn ani nie tworzy rachunku', async () => {
+    await db.tx.add({ ...legacy('2026-01-05T10:00:00', 'BUY', 5), account: 'XTB|33333333', extId: 'xtb:XTB|33333333:old' } as any)
+    const e = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { layout: { number: '33333333' }, remember: true }).catch(x => x)
+    expect(e).toBeInstanceOf(ImportNeedsDecision)
+    expect(await db.meta.get('columnAliases')).toBeUndefined()
+    expect(await db.accounts.count()).toBe(0)
   })
 })

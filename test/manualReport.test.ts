@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildManualReport, rowsFrom, type ManualRow } from '../src/core/manualReport'
+import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from '../src/core/manualReport'
 import { reportHoldings } from '../src/core/reports'
 import { openingChanges } from '../src/core/opening'
 import { TaxEngine } from '../src/core/tax'
@@ -50,5 +50,15 @@ describe('ręczny stan rachunku (plan B2)', () => {
     const s = buildManualReport(a, '2026-12-01', [row({ cost: 450 })], 100, undefined, '2026-12-16')
     const c = openingChanges(s, [], true)
     expect(c.add.map(t => [t.type, t.quantity || t.amount, t.price])).toEqual([['BUY', 10, 45], ['DEPOSIT', 100, 0]])
+  })
+
+  it('#49: nie przyjmuje poprzedniego stanu z innego rachunku', () => {
+    const other = buildManualReport({ ...a, key: 'INNY|1' }, '2026-12-01', [row({})], 8000, undefined, '2026-12-16')
+    expect(() => buildManualReport(a, '2026-12-02', [row({})], 200, other, '2026-12-16')).toThrow(/innego rachunku/)
+    const own = buildManualReport(a, '2026-12-01', [row({})], 200, undefined, '2026-12-16')
+    const next = buildManualReport(a, '2026-12-02', [row({})], 250, own, '2026-12-16')
+    expect(next.previous!.account).toBe(a.key); expect(next.previous!.cash).toBe(200)
+    expect(foreignPrevious(next)).toBe(false)
+    expect(foreignPrevious({ ...next, previous: other })).toBe(true)
   })
 })

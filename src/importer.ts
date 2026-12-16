@@ -26,9 +26,20 @@ export async function ensureAccount(broker: string, number: string, wrapper: Acc
   return key
 }
 
+/** #73: rachunek w archiwum nie przyjmuje nowych operacji – z pliku tak samo jak z formularza. Wywoływać w transakcji zapisu. */
+async function assertNotArchived(account: string, fresh: number) {
+  if (!fresh) return
+  const a = await db.accounts.get(account)
+  if (a?.archived) throw new Error(`plik zawiera ${fresh} ${fresh === 1 ? 'nową operację' : 'nowych operacji'} na rachunku „${a.label}”, który jest w archiwum od ${a.archived}. Nic nie zapisano. Przywróć rachunek w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie`)
+}
+
 /** Zapisuje problemy do rejestru. Ten sam wiersz z ponownego importu nie tworzy duplikatu i zachowuje status.
  *  Niezgodności z raportem (`mismatch`) danego rachunku, których już nie ma, zamykamy automatycznie. */
-export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: string) {
+/** Zakres uzgodnienia, które faktycznie się odbyło: tylko w nim wolno zamknąć różnicę, której już nie ma (#10, #53). */
+export interface MismatchScope { account: string; positions: boolean; cash: boolean }
+const AUTO_FIXED = 'uzgodnione z raportem'
+
+export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope) {
   const at = new Date().toISOString()
   const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}`
   await db.transaction('rw', db.issues, async () => {
@@ -37,15 +48,18 @@ export async function recordIssues(file: string, broker: string, account: string
       const k = key(p); keys.add(k)
       const old = await db.issues.where('key').equals(k).first()
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
-      const status = old && !changed ? old.status : 'open'
+      // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
+      const autoClosed = old?.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)
+      const status = old && !changed && !autoClosed ? old.status : 'open'
       const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
       const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, history }
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
     // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
     if (mismatchScope) {
-      const stale = (await db.issues.where('account').equals(mismatchScope).toArray()).filter(i => i.level === 'mismatch' && i.status === 'open' && !keys.has(i.key))
-      for (const i of stale) await db.issues.update(i.id!, { status: 'fixed', history: [...(i.history ?? []), { at, status: 'fixed', why: `uzgodnione z raportem przy imporcie ${file}` }] })
+      const inScope = (i: ImportIssue) => i.symbol ? mismatchScope.positions : mismatchScope.cash
+      const stale = (await db.issues.where('account').equals(mismatchScope.account).toArray()).filter(i => i.level === 'mismatch' && i.status === 'open' && !keys.has(i.key) && inScope(i))
+      for (const i of stale) await db.issues.update(i.id!, { status: 'fixed', history: [...(i.history ?? []), { at, status: 'fixed', why: `${AUTO_FIXED} przy imporcie ${file}` }] })
     }
   })
   return probs.length
@@ -129,7 +143,12 @@ async function decodeText(file: File) {
 
 /** Import wstrzymany przed jakąkolwiek zmianą danych – użytkownik decyduje (audyt #8). */
 export class ImportNeedsDecision extends Error {
-  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk) {
+  /**
+   * @param consent dokładny zakres, na który użytkownik się godzi (#50): rachunek, identyfikatory usuwanych wpisów, liczba wierszy źródłowych.
+   * @param layout układ pliku uzgodniony na ekranie mapowania – ponowienie importu używa tego samego układu, nie zgaduje od nowa.
+   */
+  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
+    public consent: ReplaceConsent = { account, ids: [], raw: 0 }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
     super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
   }
 }
@@ -141,7 +160,11 @@ export class ImportNeedsMapping extends Error {
   }
 }
 
-export type ImportOptions = { force?: boolean; layout?: Partial<XtbLayout>; remember?: boolean }
+/** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
+export interface ReplaceConsent { account: string; ids: number[]; raw: number }
+const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** `force`: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent). Samo `true` nie wystarcza do usunięcia danych. */
+export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean }
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -151,36 +174,51 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const res = resolveXtb(sheets, file.name, aliases, opt.layout)
     if ('need' in res) throw new ImportNeedsMapping(file, sheets, res.need)
     const l = parseXtbLedger(sheets, file.name, res.layout)
-    if (opt.layout && opt.remember !== false) {
-      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
-      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
-      await setMeta('columnAliases', a)
-    }
     const prefix = `xtb:${l.number}:`
     const accountKey = `XTB|${l.number}`
+    const label = `XTB ${l.wrapper ?? l.currency} (${l.number})`
     const r = reconcileXtb(l)
-    // Najpierw ocena (tylko odczyt): czy zastąpienie danych z wersji 0.1 jest bezpieczne.
-    const oldTx = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
-    const rawCount = await db.raw.where('account').equals(accountKey).count()
-    const risk = xtbReplaceRisk(oldTx, rawCount, l, r)
-    if (risk.reasons.length && !opt.force) throw new ImportNeedsDecision(file, accountKey, `XTB ${l.wrapper ?? l.currency} (${l.number})`, risk)
-    const account = await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
-    const accRow = await db.accounts.get(account)
-    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
-    let added = 0, removed = 0
-    await db.transaction('rw', db.tx, db.raw, async () => {
+    const account = accountKey
+    let added = 0, removed = 0, rawCount = 0, forced = false, regrouped = 0
+    // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
+    // Rachunek powstaje w tej samej transakcji – przerwany import nie zostawia pustego rachunku.
+    await db.transaction('rw', db.tx, db.raw, db.accounts, async () => {
+      const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
+      rawCount = await db.raw.where('account').equals(accountKey).count()
+      const risk = xtbReplaceRisk(old, rawCount, l, r)
+      const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!).sort((x, y) => x - y), raw: rawCount }
+      if (risk.reasons.length) {
+        if (!opt.force || !sameConsent(opt.force, consent)) {
+          if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
+            ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
+            : 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia')
+          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, opt.layout, opt.remember)
+        }
+        forced = true
+      }
+      regrouped = risk.ambiguous
+      await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
+      const accRow = await db.accounts.get(account)
+      if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
       // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
-      const old = (await db.tx.where('account').equals(account).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
       await db.tx.bulkDelete(old.map(t => t.id!))
       removed = old.length
       await db.raw.where('account').equals(account).delete()
       const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
       const fresh = l.tx.filter(t => !have.has(t.extId))
+      await assertNotArchived(account, fresh.length)
       await db.tx.bulkAdd(fresh)
       added = fresh.length
     })
+    // Układ kolumn zapamiętujemy dopiero po udanym zapisie – wstrzymany lub anulowany import nie zmienia rozpoznawania plików (#50).
+    if (opt.layout && opt.remember !== false) {
+      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
+      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
+      await setMeta('columnAliases', a)
+    }
     // #9 B: ostatni stan z raportu XTB (papiery + gotówka, data, źródło) – do kontroli obok bieżącej wyceny; ceny tylko gdy nowsze
-    if (l.asOfKnown) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
+    // #53: bez arkusza pozycji nie zapisujemy „pustego” stanu – ostatnim znanym raportem zostaje poprzedni, kompletny
+    if (l.asOfKnown && l.positionsChecked) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
       positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => ({ symbol, name: v.name || symbol, quantity: v.volume,
         price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null })),
       ...(l.reportedCash === null ? {} : { cash: l.reportedCash, cashCurrency: l.currency }) })
@@ -194,12 +232,12 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' as const })
     if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
-    const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], account)
+    const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
       : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
-    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${opt.force && risk.reasons.length ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}` : ''
+    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${forced ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}${regrouped ? `, w tym ${regrouped} dopasowanych po sumie dnia (inaczej pogrupowane częściowe transakcje)` : ''}` : ''
     return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
@@ -224,7 +262,18 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     if (!s) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
     await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
     await saveSnapshot(s)
-    return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji`
+    // #10: zapis raportu uruchamia tę samą kontrolę co import historii – gdy historia transakcji sięga daty raportu
+    let note = ''
+    if (s.broker === 'mBank') {
+      const cur = await db.snapshots.get(s.account)
+      const txs = await db.tx.where('account').equals(s.account).toArray()
+      if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
+        const mism = await mbankMismatches(s.account)
+        const n = await recordIssues(file.name, 'mBank', s.account, mism, { account: s.account, positions: true, cash: false })
+        note = (mism.length ? `; ${mism.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(n)
+      }
+    }
+    return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${note}`
   }
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
     const buf = new Uint8Array(await file.arrayBuffer())
@@ -232,41 +281,52 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { text = new TextDecoder('windows-1250').decode(buf) }
     if (detectMbankCsv(text)) return importMbank(text, file.name)
     const rows = parseCsv(text)
-    let n = 0, same = 0
-    const probs = new Map<string, ImportProblem[]>()
-    // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import tych samych danych
-    // nic nie dubluje; klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
-    const seen = new Map<string, number>()
-    for (const [i, r] of rows.entries()) {
-      const account = await ensureAccount(r.broker, r.number)
-      const { broker, number, ...rest } = r
-      const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
-      const k = (seen.get(base) ?? 0) + 1
-      seen.set(base, k)
-      const extId = `csv2:${base}:${k}`
-      const have = await db.tx.where('extId').equals(extId).first()
-      if (have) {
-        same++
-        if (have.file && have.file !== file.name) {
-          const list = probs.get(account) ?? []
-          list.push({ where: `wiersz ${i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
-            raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' '),
-            reason: `taki sam wiersz był już w pliku ${have.file} – uznany za tę samą transakcję. Jeśli to osobne wykonanie, dodaj je z tej propozycji`,
-            proposal: { ...rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobne wykonanie z ${file.name}, wiersz ${i + 2}` } })
-          probs.set(account, list)
+    const batch = hash(text)
+    let n = 0, same = 0, warn = 0
+    // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
+    // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
+    // klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
+    await db.transaction('rw', db.tx, db.accounts, db.issues, async () => {
+      const seen = new Map<string, number>()
+      const plan = rows.map((r, i) => {
+        const account = `${r.broker}|${r.number}`
+        const { broker, number, ...rest } = r
+        const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
+        const k = (seen.get(base) ?? 0) + 1
+        seen.set(base, k)
+        return { i, r, rest, account, k, extId: `csv2:${base}:${k}`, legacy: 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
+      })
+      const known = new Map((await db.tx.where('extId').anyOf([...plan.map(p => p.extId), ...plan.map(p => p.legacy)]).toArray()).map(t => [t.extId!, t]))
+      const probs = new Map<string, ImportProblem[]>()
+      const fresh: Tx[] = [], perAccount = new Map<string, number>(), migrate: [number, Partial<Tx>][] = []
+      for (const p of plan) {
+        const have = known.get(p.extId)
+        if (have) {
+          same++
+          // inny plik = inna nazwa albo inna treść (dwa różne eksporty mogą się tak samo nazywać); starsze wpisy bez skrótu treści porównujemy po nazwie
+          if ((!!have.file && have.file !== file.name) || (!!have.batch && have.batch !== batch)) {
+            const r = p.r, list = probs.get(p.account) ?? []
+            list.push({ where: `wiersz ${p.i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
+              // numer wystąpienia w treści: każde powtórzenie ma własny wpis w rejestrze i własną decyzję (#2)
+              raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}${p.k > 1 ? ` (wystąpienie ${p.k})` : ''}`.replace(/\s+/g, ' '),
+              reason: `taki sam wiersz był już w ${have.file && have.file !== file.name ? `pliku ${have.file}` : 'innym pliku o tej samej nazwie'} – uznany za tę samą transakcję. Jeśli to osobne wykonanie, dodaj je z tej propozycji`,
+              proposal: { ...p.rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobne wykonanie z ${file.name}, wiersz ${p.i + 2}` } })
+            probs.set(p.account, list)
+          }
+          continue
         }
-        continue
+        const old = p.k === 1 ? known.get(p.legacy) : undefined
+        if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
+        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch } as Tx)
+        perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
-      if (k === 1) {
-        const legacy = 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|'))
-        const old = await db.tx.where('extId').equals(legacy).first()
-        if (old) { await db.tx.update(old.id!, { extId, file: old.file ?? file.name }); same++; continue }
-      }
-      await db.tx.add({ ...rest, account, source: 'csv', extId, file: file.name } as Tx)
-      n++
-    }
-    let warn = 0
-    for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
+      for (const [account, count] of perAccount) await assertNotArchived(account, count)
+      for (const p of plan) await ensureAccount(p.r.broker, p.r.number)
+      for (const [id, ch] of migrate) await db.tx.update(id, ch)
+      await db.tx.bulkAdd(fresh)
+      n = fresh.length
+      for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
+    })
     return `CSV: ${n} nowych transakcji (z ${rows.length})${same ? `, ${same} już było w aplikacji` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
@@ -274,11 +334,13 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
 
 async function importMbank(text: string, fileName: string): Promise<string> {
   const f = parseMbankCsv(text)
-  const account = await ensureAccount('mBank', f.number, f.ikze ? 'IKZE' : 'Zwykły')
+  const account = `mBank|${f.number}`
   let added = 0
-  await db.transaction('rw', db.tx, async () => {
+  await db.transaction('rw', db.tx, db.accounts, async () => {
     const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
     const fresh = f.tx.filter(t => !have.has(t.extId))
+    await assertNotArchived(account, fresh.length)
+    await ensureAccount('mBank', f.number, f.ikze ? 'IKZE' : 'Zwykły')
     await db.tx.bulkAdd(fresh)
     added = fresh.length
     // Stare dywidendy mają tylko ISIN: nazwę bierzemy z nowszych wpisów tego samego papieru.
@@ -287,27 +349,30 @@ async function importMbank(text: string, fileName: string): Promise<string> {
     for (const t of fillDividendNames(all)) if (before.get(t.id) !== t.symbol) await db.tx.update(t.id!, { symbol: t.symbol })
   })
   const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
-  const mism: ImportProblem[] = []
   const snap = await db.snapshots.get(account)
-  const all = await db.tx.where('account').equals(account).toArray()
-  // Porównujemy tylko gdy historia sięga daty raportu – wcześniejsze roczniki dałyby fałszywe różnice.
   // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
   const ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
-  if (ran && snap) {
-    const { qty } = mbankPosition(all)
-    const rep: Record<string, number> = {}
-    for (const p of snap.positions) rep[p.symbol] = (rep[p.symbol] ?? 0) + p.quantity
-    const diffs = [...new Set([...Object.keys(qty), ...Object.keys(rep)])].filter(s => Math.abs((qty[s] ?? 0) - (rep[s] ?? 0)) > 1e-6)
-    const known = new Set(all.map(t => t.symbol))
-    for (const s of diffs) {
-      const base = { where: `raport portfela PDF z ${snap.asOf.slice(0, 10)}`, symbol: s, raw: `${s}: z historii ${qty[s] ?? 0}, w raporcie ${rep[s] ?? 0}`, level: 'mismatch' as const }
-      mism.push(!known.has(s) && (rep[s] ?? 0) > 0
-        ? { ...base, reason: 'papier jest w raporcie, ale historia nie ma żadnej operacji na nim – prawdopodobnie wydzielenie lub przydział', proposal: spinOffProposal(s, rep[s], snap.asOf, 'PLN') }
-        : { ...base, reason: 'ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii' })
-    }
-  }
-  const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? account : undefined)
+  const mism = ran ? await mbankMismatches(account) : []
+  const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined)
   const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
     : f.kind === 'transakcje' ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
   return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(n)}`
+}
+
+/** Liczba papierów z historii NA CHWILĘ RAPORTU vs raport mBanku – ten sam moment odcięcia co uzgodnienie na pulpicie (#10). */
+async function mbankMismatches(account: string): Promise<ImportProblem[]> {
+  const snap = await db.snapshots.get(account)
+  if (!snap) return []
+  const all = await db.tx.where('account').equals(account).toArray()
+  const { qty } = mbankPosition(all.filter(t => t.date <= snap.asOf))
+  const rep: Record<string, number> = {}
+  for (const p of snap.positions) rep[p.symbol] = (rep[p.symbol] ?? 0) + p.quantity
+  const diffs = [...new Set([...Object.keys(qty), ...Object.keys(rep)])].filter(s => Math.abs((qty[s] ?? 0) - (rep[s] ?? 0)) > 1e-6)
+  const known = new Set(all.map(t => t.symbol))
+  return diffs.map(s => {
+    const base = { where: `raport portfela PDF z ${snap.asOf.slice(0, 10)}`, symbol: s, raw: `${s}: z historii ${qty[s] ?? 0}, w raporcie ${rep[s] ?? 0}`, level: 'mismatch' as const }
+    return !known.has(s) && (rep[s] ?? 0) > 0
+      ? { ...base, reason: 'papier jest w raporcie, ale historia nie ma żadnej operacji na nim – prawdopodobnie wydzielenie lub przydział', proposal: spinOffProposal(s, rep[s], snap.asOf, 'PLN') }
+      : { ...base, reason: 'ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii' }
+  })
 }

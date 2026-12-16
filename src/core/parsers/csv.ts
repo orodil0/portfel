@@ -1,5 +1,6 @@
 import type { Tx, TxType } from '../types'
 import { TX_TYPES } from '../types'
+import { txProblems } from '../validate'
 
 export const TEMPLATE_COLS = ['data', 'broker', 'rachunek', 'typ', 'symbol', 'ilosc', 'cena', 'waluta', 'prowizja', 'kwota', 'isin', 'nazwa', 'notatka']
 export const TEMPLATE = TEMPLATE_COLS.join(';') + '\n' +
@@ -11,15 +12,27 @@ export const TEMPLATE = TEMPLATE_COLS.join(';') + '\n' +
 const ALIAS: Record<string, TxType> = { KUPNO: 'BUY', K: 'BUY', SPRZEDAZ: 'SELL', 'SPRZEDAŻ': 'SELL', S: 'SELL', DYWIDENDA: 'DIVIDEND',
   PODATEK: 'WHT', OPLATA: 'FEE', 'OPŁATA': 'FEE', ODSETKI: 'INTEREST', WPLATA: 'DEPOSIT', 'WPŁATA': 'DEPOSIT', WYPLATA: 'WITHDRAWAL', 'WYPŁATA': 'WITHDRAWAL' }
 
-const num = (s?: string) => (!s || !s.trim() ? 0 : parseFloat(s.replace(/[  ]/g, '').replace(',', '.')))
+/** Puste pole = 0 (kolumna nie dotyczy typu operacji); cokolwiek innego musi być liczbą w całości. */
+const num = (s: string | undefined, field: string) => {
+  if (!s || !s.trim()) return 0
+  const t = s.replace(/[\u00a0\u202f ]/g, '').replace(',', '.')
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(t)) throw new Error(`pole „${field}” nie jest liczbą: '${s}'`)
+  return parseFloat(t)
+}
 
 function parseDate(s: string): string {
   s = s.trim()
   let m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
-  if (m) return new Date(+m[1], +m[2] - 1, +m[3], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)).toISOString()
-  m = /^(\d{2})\.(\d{2})\.(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
-  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)).toISOString()
-  throw new Error(`Nieznany format daty: ${s}`)
+  let p: number[] | null = m ? [+m[1], +m[2], +m[3], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)] : null
+  if (!p) {
+    m = /^(\d{2})\.(\d{2})\.(\d{4})(?: (\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
+    if (m) p = [+m[3], +m[2], +m[1], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)]
+  }
+  if (!p) throw new Error(`nieznany format daty: '${s}'`)
+  const d = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5])
+  // 30 lutego albo godzina 25 „przewijają się” na inny dzień – taka data nie istnieje
+  if (d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2] || d.getHours() !== p[3] || d.getMinutes() !== p[4]) throw new Error(`data nie istnieje: '${s}'`)
+  return d.toISOString()
 }
 
 function splitLine(line: string, d: string): string[] {
@@ -42,13 +55,25 @@ export function parseCsv(text: string): CsvRow[] {
   const head = splitLine(lines[0], d).map(h => h.trim().toLowerCase())
   const miss = ['data', 'rachunek', 'typ', 'waluta'].filter(c => !head.includes(c))
   if (miss.length) throw new Error(`Brak kolumn w CSV: ${miss.join(', ')}. Użyj szablonu.`)
-  return lines.slice(1).map((l, i) => {
+  // Jedna wadliwa operacja zatrzymuje cały plik – z listą wierszy do poprawienia (nic nie jest zapisywane częściowo).
+  const errors: string[] = []
+  const rows = lines.slice(1).flatMap((l, i): CsvRow[] => {
     const v = Object.fromEntries(splitLine(l, d).map((x, j) => [head[j], x.trim()]))
-    let t = (v.typ ?? '').toUpperCase() as TxType
-    t = ALIAS[t] ?? t
-    if (!TX_TYPES.includes(t)) throw new Error(`Wiersz ${i + 2}: nieznany typ '${v.typ}'`)
-    return { broker: v.broker || 'Inny', number: v.rachunek, date: parseDate(v.data), type: t, symbol: v.symbol || undefined,
-      name: v.nazwa || v.symbol || undefined, isin: v.isin || undefined, quantity: num(v.ilosc), price: num(v.cena),
-      currency: v.waluta.toUpperCase(), fee: num(v.prowizja), amount: num(v.kwota), note: v.notatka || undefined }
+    try {
+      let t = (v.typ ?? '').toUpperCase() as TxType
+      t = ALIAS[t] ?? t
+      if (!TX_TYPES.includes(t)) throw new Error(`nieznany typ '${v.typ}'`)
+      if (!v.rachunek) throw new Error('brak rachunku')
+      const row: CsvRow = { broker: v.broker || 'Inny', number: v.rachunek, date: parseDate(v.data ?? ''), type: t, symbol: v.symbol || undefined,
+        name: v.nazwa || v.symbol || undefined, isin: v.isin || undefined, quantity: num(v.ilosc, 'ilosc'), price: num(v.cena, 'cena'),
+        currency: (v.waluta ?? '').toUpperCase(), fee: num(v.prowizja, 'prowizja'), amount: num(v.kwota, 'kwota'), note: v.notatka || undefined }
+      if ((t === 'BUY' || t === 'SELL') && !(v.cena ?? '').trim()) throw new Error('kupno/sprzedaż bez ceny (wpisz 0, jeśli papier otrzymano bez zapłaty)')
+      if (t !== 'BUY' && t !== 'SELL' && !(v.kwota ?? '').trim()) throw new Error('brak kwoty')
+      const probs = txProblems(row as unknown as Record<string, unknown>)
+      if (probs.length) throw new Error(probs.join(', '))
+      return [row]
+    } catch (e: any) { errors.push(`wiersz ${i + 2}: ${e.message}`); return [] }
   })
+  if (errors.length) throw new Error(`Plik nie został zaimportowany – popraw ${errors.length === 1 ? 'wiersz' : `${errors.length} wierszy`}: ${errors.slice(0, 8).join('; ')}${errors.length > 8 ? ` (i ${errors.length - 8} więcej)` : ''}.`)
+  return rows
 }
