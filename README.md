@@ -17,7 +17,7 @@ npm run build      # statyczne pliki w dist/
 ```
 
 ## Publikacja (darmowo)
-- **GitHub Pages:** repo → Settings → Pages → GitHub Actions; workflow w `.github/workflows/deploy.yml`.
+- **GitHub Pages:** repo → Settings → Pages → GitHub Actions; publikacja w `.github/workflows/deploy.yml`, notowania osobno w `.github/workflows/feed.yml`.
 - **Cloudflare Pages:** podłącz repo, build `npm run build`, katalog `dist`.
 
 
