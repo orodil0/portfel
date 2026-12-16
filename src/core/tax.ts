@@ -8,6 +8,7 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
+import { addLot, takeLots, txOrder, type Lot } from './lots'
 import type { FX } from './fx'
 
 export const RATE = 0.19
@@ -15,7 +16,6 @@ const TAXED = new Set(['Zwykły'])
 const EPS = 1e-9
 const rnd = (x: number) => Math.floor(x + 0.5)
 
-interface Lot { date: string; qty: number; unitPln: number; unitCcy: number; currency: string }
 export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number
   /** W walucie transakcji: przychód, koszt (z prowizją przy zakupie i sprzedaży) i zysk. null, gdy partie kupiono w innej walucie. */
   revenueCcy: number; costCcy: number | null; incomeCcy: number | null }
@@ -62,29 +62,20 @@ export class TaxEngine {
   broker = (acc: string) => acc.split('|')[0]
 
   private run() {
-    const ord = (t: string) => (t === 'BUY' ? 0 : t === 'SELL' ? 1 : 2)
-    const tx = [...this.tx].sort((a, b) => a.date.localeCompare(b.date) || ord(a.type) - ord(b.type) || (a.id ?? 0) - (b.id ?? 0))
+    const tx = [...this.tx].sort(txOrder) // wspólna kolejność i księga partii z wykresem wartości (#63)
     for (const r of tx) {
       const key = `${r.account}§${r.symbol}`
       if (r.name && r.symbol) this.names.set(r.symbol, r.name)
       if (r.type === 'BUY') {
         const rate = this.fx.rate(r.currency, r.date)
         const total = r.quantity * r.price + r.fee
-        if (!this.lots.has(key)) this.lots.set(key, [])
-        this.lots.get(key)!.push({ date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency })
+        addLot(this.lots, key, { date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency })
       } else if (r.type === 'SELL') {
         const rate = this.fx.rate(r.currency, r.date)
-        const q = this.lots.get(key) ?? []
-        let need = r.quantity, cost = 0, costCcy: number | null = 0, first: string | undefined
-        while (need > EPS && q.length) {
-          const lot = q[0]
-          const take = Math.min(need, lot.qty)
-          cost += take * lot.unitPln
-          costCcy = costCcy === null || lot.currency !== r.currency ? null : costCcy + take * lot.unitCcy
-          first ??= lot.date
-          lot.qty -= take; need -= take
-          if (lot.qty <= EPS) q.shift()
-        }
+        const { used, missing: need } = takeLots(this.lots, key, r.quantity)
+        let cost = 0, costCcy: number | null = 0
+        for (const u of used) { cost += u.qty * u.unitPln; costCcy = costCcy === null || u.currency !== r.currency ? null : costCcy + u.qty * u.unitCcy }
+        const first: string | undefined = used[0]?.date
         if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
         const revenue = r.quantity * r.price * rate, fee = r.fee * rate
         this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
