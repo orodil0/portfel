@@ -4,6 +4,7 @@ import { db, getMeta, setMeta } from '../db'
 import { costKey } from '../core/reports'
 import type { Holding } from '../core/tax'
 import type { Price } from '../core/types'
+import { canPin, type AccountPrices, type SymbolConflict } from '../core/identity'
 import { date, n2, qty, zl } from '../fmt'
 
 export const PRICE_CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
@@ -23,7 +24,7 @@ interface Missing { symbol: string; name?: string; accounts: string[]; quantity:
 export function missingOf(holdings: Holding[]): Missing[] {
   const by = new Map<string, Missing>()
   for (const h of holdings) {
-    if (h.value !== null) continue
+    if (h.value !== null || h.ambiguous) continue // symbol w konflikcie (#68) ma osobną tabelę – wspólna cena nic by nie dała
     const m = by.get(h.symbol) ?? { symbol: h.symbol, name: h.name, accounts: [], quantity: 0, currency: h.priceCurrency ?? guessCurrency(h.symbol) }
     m.quantity += h.quantity
     if (!m.accounts.includes(h.label)) m.accounts.push(h.label)
@@ -65,6 +66,50 @@ export function MissingPrices({ holdings, title = 'Brakujące ceny' }: { holding
       </tbody></table></div>
       {err && <p className="small">⚠ {err}</p>}
       {filled > 1 && <button className="primary" onClick={saveAll}>Zapisz wszystkie wpisane ({filled})</button>}
+    </div>
+  )
+}
+
+export async function saveAccountPrice(account: string, symbol: string, p: { price: number; currency: string } | null) {
+  const next = { ...(await getMeta<AccountPrices>('accountPrices', {})) }
+  if (p === null) delete next[costKey(account, symbol)]; else next[costKey(account, symbol)] = { ...p, asOf: new Date().toISOString() }
+  await setMeta('accountPrices', next)
+}
+
+/** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana; cenę podaje się osobno dla rachunku. */
+export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Holding[]; conflicts: Map<string, SymbolConflict>; pinned: AccountPrices }) {
+  const rows = holdings.filter(h => h.ambiguous)
+  const [val, setVal] = useState<Record<string, string>>({})
+  const [cur, setCur] = useState<Record<string, string>>({})
+  const [err, setErr] = useState<string | null>(null)
+  if (!rows.length) return null
+  const k = (h: Holding) => costKey(h.account, h.symbol)
+  const save = async (h: Holding) => {
+    const p = num(val[k(h)] ?? '')
+    if (p === null || p <= 0) { setErr(`${h.symbol} (${h.label}): wpisz cenę większą od zera.`); return }
+    setErr(null)
+    await saveAccountPrice(h.account, h.symbol, { price: p, currency: cur[k(h)] ?? h.priceCurrency ?? guessCurrency(h.symbol) })
+    setVal({ ...val, [k(h)]: '' })
+  }
+  const why = (c: SymbolConflict) => c.isins.length > 1 ? `różne ISIN: ${c.isins.join(', ')}` : `różne waluty ceny w raportach: ${c.currencies.join(', ')}`
+  return (
+    <div className="card warn" id="niejednoznaczne-ceny"><h3>Cena niejednoznaczna ({rows.length})</h3>
+      <p className="small">Pod tym samym symbolem są dane dwóch różnych instrumentów, a tabela cen ma jedną cenę na symbol. Żeby jedna pozycja nie dostała ceny drugiej, wspólna cena i notowania są dla tych symboli wstrzymane. Wpisz cenę osobno dla rachunku – pozycja z raportu bez wpisanej ceny zostaje przy wycenie z raportu.</p>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Rachunek</th><th className="l">Powód</th><th>Jednostki</th><th>Cena rachunku</th><th>Nowa cena</th><th>Waluta</th><th></th></tr></thead><tbody>
+        {rows.map(h => { const c = conflicts.get(h.symbol)!, pin = pinned[k(h)], ok = canPin(c, h.account), ccy = h.priceCurrency ?? guessCurrency(h.symbol); return (<tr key={k(h)}>
+          <td className="l"><b>{h.symbol}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
+          <td className="l">{h.label}</td>
+          <td className="l">{why(c)}{!ok && <div>Na tym rachunku pod jednym symbolem są dwa instrumenty – niepewne jest też rozliczenie partii (koszt, wynik, podatek). Popraw symbol w operacjach jednego z nich.</div>}</td>
+          <td className="r">{qty(h.quantity)}</td>
+          <td className="r">{pin && ok ? <>{n2(pin.price)} {pin.currency}<div className="muted">{date(pin.asOf)}</div></> : h.value === null ? 'brak' : 'z raportu'}</td>
+          <td>{ok && <input type="text" inputMode="decimal" aria-label={`Cena ${h.symbol} na rachunku ${h.label}`} placeholder="cena" value={val[k(h)] ?? ''}
+            onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 90 }} />}</td>
+          <td>{ok && <select aria-label={`Waluta ${h.symbol} na rachunku ${h.label}`} value={cur[k(h)] ?? ccy} onChange={e => setCur({ ...cur, [k(h)]: e.target.value })}>
+            {[...new Set([ccy, ...PRICE_CURRENCIES])].map(x => <option key={x}>{x}</option>)}</select>}</td>
+          <td>{ok && <><button onClick={() => save(h)}>Zapisz</button>{pin && <> <button onClick={() => saveAccountPrice(h.account, h.symbol, null)}>Usuń</button></>}</>}</td>
+        </tr>) })}
+      </tbody></table></div>
+      {err && <p className="small">⚠ {err}</p>}
     </div>
   )
 }

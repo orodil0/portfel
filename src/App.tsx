@@ -18,7 +18,7 @@ import { UpdateBar, useNewVersion, VersionCard } from './ui/Update'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
-import { MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
+import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
 import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
@@ -424,6 +424,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <WrapperCheck m={m} />
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
+      <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
@@ -1160,6 +1161,7 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
+        {m && <AmbiguousPrices holdings={m.holdings} conflicts={m.conflicts} pinned={m.accountPrices} />}
         {m && <MissingCosts holdings={m.holdings} />}
         <PriceList prices={prices} />
       </div>
