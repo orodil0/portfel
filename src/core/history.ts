@@ -34,6 +34,17 @@ export function pointAt(points: Point[], date: string, maxAge = 10): number | nu
 }
 
 /**
+ * #66: kontrola podziałów akcji. Kurs z pliku notowań sprzed podziału jest przeliczony na nowe sztuki, a liczba sztuk
+ * w historii operacji sprzed podziału – nie. Dla waloru trzymanego przed podziałem notowania sprzed (ostatniego takiego) podziału
+ * nie nadają się do mnożenia przez liczbę sztuk: zwracamy datę, od której seria jest uzgodniona (null = bez przerwy).
+ */
+export function splitBreak(splits: { date: string; ratio: number }[] | undefined, firstTrade: string | undefined): string | null {
+  if (!splits?.length || !firstTrade) return null
+  const after = splits.filter(s => s.date > firstTrade.slice(0, 10) && s.ratio !== 1).map(s => s.date).sort()
+  return after.at(-1) ?? null
+}
+
+/**
  * Zmiana ceny waloru w okresie – ale nie wcześniej niż od pierwszego zakupu trzymanej pozycji.
  * Walor kupiony w trakcie okresu nie dostaje wyniku za czas, gdy go nie było w portfelu.
  * @param rate kurs waluty notowania na dzień (1 dla PLN). Zwraca % i faktyczny początek pomiaru.

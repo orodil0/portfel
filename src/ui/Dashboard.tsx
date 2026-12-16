@@ -5,17 +5,18 @@ import { db } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, heldReturn, inCurrency, reportedSeries, periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, heldReturn, inCurrency, reportedSeries, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
+import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { zl } from '../fmt'
 import { reportState } from '../core/reports'
 
 export const BENCH = [
-  { id: 'SP500', label: 'S&P 500', long: 'S&P 500 (w zł)', fx: 'USD' },
+  { id: 'SP500', label: 'S&P 500', long: 'S&P 500 – indeks cenowy, bez dywidend (w zł)', fx: 'USD' },
   { id: 'WIG20TR', label: 'WIG20TR', long: 'WIG20TR (z dywidendami)', fx: 'PLN' },
   { id: 'HICP', label: 'Inflacja PL', long: 'Inflacja PL (HICP)', fx: 'PLN' },
 ] as const
@@ -87,6 +88,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   let vsPts: ValuePoint[] = [], reportedIn = 0
   const valuations = useLive(() => db.valuations.toArray())
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = '', estShare = 0
+  const splitNote: string[] = [], oldMethod: string[] = []
   const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
   if (data && coverage) {
@@ -102,10 +104,14 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
     for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(h.symbol, { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
+    // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
+    const breaks = new Map<string, string>()
+    for (const [s, x] of data.prices) { const br = splitBreak(x.splits, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
+    for (const x of data.prices.values()) if (x.source.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
     const priceAt = (s: string, d: string) => {
       const c = cur.get(s)
       if (c && d === today) return c
-      const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null
+      const x = data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(x.points, d) : null // #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
       return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
     }
     try {
@@ -223,6 +229,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {periodPicker}
         {mine.length > 1 ? <LineChart lines={[{ name: estimated ? 'Portfel (szacunek)' : 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
+        {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
+        {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
           {atCost.length > 0 && <> Bez notowań historycznych, każda partia szacowana liniowo od kosztu zakupu do dzisiejszej ceny (bez tej ceny: po koszcie): {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}
           {estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
