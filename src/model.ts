@@ -82,7 +82,7 @@ export function reconcile(m: Model): ReconRow[] {
       const ledger = qty.get(symbol) ?? 0
       rows.push({ account: s.account, label, symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf, ...(gaps.has(symbol) && !m.tx.some(t => t.source === 'opening' && t.account === s.account && t.symbol === symbol) ? { gap: true } : {}) })
     }
-    if (s.cash !== undefined) rows.push({ account: s.account, label, symbol: null, report: s.cash, ledger: Math.round(cash * 100) / 100, diff: Math.round((s.cash - cash) * 100) / 100, asOf: s.asOf })
+    if (s.cash !== undefined && (s.cashCurrency ?? 'PLN') === 'PLN') rows.push({ account: s.account, label, symbol: null, report: s.cash, ledger: Math.round(cash * 100) / 100, diff: Math.round((s.cash - cash) * 100) / 100, asOf: s.asOf })
   }
   return rows
 }

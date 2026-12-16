@@ -10,6 +10,8 @@ export interface XtbLedger {
   number: string
   currency: string
   asOf: string
+  /** Czy plik podaje datę raportu (bez niej asOf = chwila importu, a stan raportowy nie jest zapisywany). */
+  asOfKnown: boolean
   tx: Tx[]
   /** Stan pozycji według raportu XTB (do uzgodnienia z księgą na tę samą chwilę). */
   reported: Record<string, number>
@@ -97,7 +99,7 @@ export function parseXtbLedger(sheets: Sheet[], fileName = ''): XtbLedger {
       v.value += num(r[c['Value']]); v.volume += num(r[c['Volume']]); values[t] = v
     }
   }
-  return { number, currency, asOf, tx, reported, values, reportedCash, unknown }
+  return { number, currency, asOf, asOfKnown: isDate(asOfCell), tx, reported, values, reportedCash, unknown }
 }
 
 /** Uzgodnienie na tę samą chwilę (koniec eksportu): ilości z księgi vs raport XTB, saldo gotówki vs „Total”. */

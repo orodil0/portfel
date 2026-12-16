@@ -180,9 +180,10 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   return (
     <>
       <div className="hero">
-        <div className="small">Wartość portfela</div>
+        <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
         <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)}>{pc(my)}</span></div>
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
+        {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie (ustaw cenę w Więcej › Ceny)</div>}
         <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>

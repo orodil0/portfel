@@ -88,7 +88,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
   const cashOld = mine.filter(t => t.type !== 'BUY')
   const [ck, ...cdups] = cashOld
   cdups.forEach(t => out.remove.push(t.id!))
-  const adj = s.cash === undefined ? null : Math.round((s.cash - cash) * 100) / 100
+  const adj = s.cash === undefined || (s.cashCurrency ?? 'PLN') !== 'PLN' ? null : Math.round((s.cash - cash) * 100) / 100
   if (adj === null) { /* nieznane saldo – nie zgadujemy i nie kasujemy ostatniej znanej korekty */ }
   else if (Math.abs(adj) < 0.005) { if (ck) out.remove.push(ck.id!) }
   else {

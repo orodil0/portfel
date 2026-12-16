@@ -52,7 +52,8 @@ const issuesNote = (n: number) => n ? `; ⚠ ${n} do sprawdzenia → Transakcje 
 /** Bieżąca cena z raportu brokera – nie nadpisuje nowszej (np. z dziennego pliku notowań). */
 async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string) {
   const old = await db.prices.get(symbol)
-  if (old && old.asOf > asOf) return
+  // nowsza cena wygrywa; przy tej samej dacie wygrywa cena wpisana ręcznie (#9)
+  if (old && (old.asOf > asOf || (old.asOf === asOf && old.source === 'ręcznie' && source !== 'ręcznie'))) return
   await db.prices.put({ symbol, price, currency, asOf, source })
 }
 
@@ -152,7 +153,12 @@ export async function importFile(file: File, opt: { force?: boolean } = {}): Pro
       await db.tx.bulkAdd(fresh)
       added = fresh.length
     })
-    for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
+    // #9 B: ostatni stan z raportu XTB (papiery + gotówka, data, źródło) – do kontroli obok bieżącej wyceny; ceny tylko gdy nowsze
+    if (l.asOfKnown) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
+      positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => ({ symbol, name: v.name || symbol, quantity: v.volume,
+        price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null })),
+      ...(l.reportedCash === null ? {} : { cash: l.reportedCash, cashCurrency: l.currency }) })
+    else for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const known = new Set(l.tx.map(t => t.symbol))
     const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)

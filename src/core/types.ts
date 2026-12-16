@@ -40,7 +40,9 @@ export interface SnapshotPos {
   value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
   category?: string; maturity?: string; section?: string
 }
-export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number }
+export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number
+  /** Waluta salda `cash` (domyślnie PLN). */
+  cashCurrency?: string }
 /** Dzienna wycena rachunku z raportu brokera (PLN) – do wykresu wartości i porównań. */
 export interface Valuation { account: string; date: string; cash: number; instruments: number; foreign: number; total: number; source: string }
 
