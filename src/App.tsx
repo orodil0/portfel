@@ -5,7 +5,7 @@ import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from '.
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
-import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
+import { TX_PL, TX_TYPES, WRAPPERS, type Wrapper, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
@@ -19,7 +19,7 @@ import { closedPositions, currencyExposure } from './core/exposure'
 import { reportState } from './core/reports'
 import { CLS_VERIFIED, classify, type Cls } from './core/classify'
 import type { Performance } from './core/performance'
-import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
+import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
 const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
@@ -731,10 +731,18 @@ function Wrappers({ m }: { m: Model }) {
   const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
   const years = [...new Set([YEAR, YEAR + 1, ...Object.keys(LIMITS).map(Number)])].filter(y => LIMITS[y]).sort((a, b) => b - a)
   const [y, setY] = useState(YEAR)
-  if (jdg === undefined || pitRate === undefined) return null
+  const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {}))
+  const [edit, setEdit] = useState<Record<string, string>>({})
+  if (jdg === undefined || pitRate === undefined || manual === undefined) return null
   const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
-  const rows = contributions(m.engine, y, jdg)
-  const sv = savings(m.engine, m.hypo, pitRate, m.holdings)
+  const rows = contributions(m.engine, y, jdg, manual)
+  const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual)
+  const savePaid = async (w: Wrapper, v: string | null) => {
+    const next = { ...manual }, k = paidKey(w, y)
+    if (v === null || v.trim() === '') delete next[k]
+    else { const x = +v.replace(',', '.').replace(/\s/g, ''); if (!isFinite(x) || x < 0) return; next[k] = Math.round(x * 100) / 100 }
+    await setMeta('wrapperPaid', next); setEdit({ ...edit, [k]: '' })
+  }
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
   return (
     <>
@@ -754,13 +762,19 @@ function Wrappers({ m }: { m: Model }) {
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
-        <table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th></tr></thead>
-          <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}</td><td>{zl(r.paid)}</td><td>{r.limit === null ? 'brak' : zl(r.limit)}</td>
-            <td className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td></tr>)}</tbody></table>
+        <table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
+          <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <tr key={r.wrapper}><td>{r.wrapper}</td>
+            <td>{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
+            <td>{r.limit === null ? 'brak' : zl(r.limit)}</td>
+            <td className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td>
+            <td><input inputMode="decimal" aria-label={`Wpłaty ${r.wrapper} ${y}`} placeholder={r.manual !== undefined ? String(r.manual) : 'kwota w zł'} value={edit[k] ?? ''}
+              onChange={e => setEdit({ ...edit, [k]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') savePaid(r.wrapper, edit[k] ?? '') }} style={{ width: 110 }} />
+              <button className="small" disabled={!(edit[k] ?? '').trim()} onClick={() => savePaid(r.wrapper, edit[k] ?? '')}>Zapisz</button>
+              {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></tr> })}</tbody></table>
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
         {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
-        <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie. Wypłata nie przywraca limitu.</p>
+        <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie (bez bilansu otwarcia). Gdy historia nie jest zaimportowana albo jest niepełna, wpisz łączną kwotę wpłat w roku – zastąpi tę z historii (także w zwrocie podatku z IKZE). Wypłata nie przywraca limitu.</p>
       </div>
       <Calculator m={m} pitRate={pitRate} />
       <Allocator m={m} jdg={jdg} />
@@ -817,7 +831,8 @@ function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
 function Allocator({ m, jdg }: { m: Model; jdg: boolean }) {
   const [y, setY] = useState(new Date().getMonth() === 11 ? YEAR + 1 : YEAR)
   const [total, setTotal] = useState(60000), [pl, setPl] = useState(30)
-  const paid = Object.fromEntries(contributions(m.engine, y, jdg).map(r => [r.wrapper, r.paid]))
+  const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})) ?? {}
+  const paid = Object.fromEntries(contributions(m.engine, y, jdg, manual).map(r => [r.wrapper, r.paid]))
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
   const a = allocate(total, y, jdg, paid, pl / 100, okiValue)
   return (

@@ -31,6 +31,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   reportDates: mapOf(x => typeof x === 'string'),
   /** Korekty wpisów z importu XTB (extId → zmienione pola); przetrwają ponowny import. */
   txEdits: mapOf(isObj),
+  /** Wpłaty na IKE/IKZE/OKI w roku wpisane ręcznie (opakowanie|rok → zł). */
+  wrapperPaid: mapOf(x => typeof x === 'number' && x >= 0),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }
