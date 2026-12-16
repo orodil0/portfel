@@ -33,6 +33,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   txEdits: mapOf(isObj),
   /** Nazwy kolumn i arkuszy wskazane przez użytkownika przy nieznanym układzie pliku (pole → nagłówki). */
   columnAliases: mapOf(x => Array.isArray(x) && x.every(y => typeof y === 'string')),
+  /** Wpłaty na IKE/IKZE/OKI w roku wpisane ręcznie (opakowanie|rok → zł). */
+  wrapperPaid: mapOf(x => typeof x === 'number' && x >= 0),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }

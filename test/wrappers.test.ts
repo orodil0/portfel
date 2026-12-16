@@ -72,3 +72,19 @@ describe('kalkulator opakowań', () => {
     expect(a[2].amount).toBeCloseTo((100000 - 18059.4 - 30099) * 0.3)
   })
 })
+
+describe('wpłaty wpisane ręcznie', () => {
+  it('zastępują wpłaty z historii w danym roku (limit i zwrot IKZE)', () => {
+    const r = contributions(real, 2026, false, { 'IKE|2026': 5000 })
+    const ike = r.find(x => x.wrapper === 'IKE')!
+    expect(ike.paid).toBe(5000); expect(ike.imported).toBe(30000); expect(ike.manual).toBe(5000); expect(ike.over).toBe(0)
+    const s = savings(real, hypo, 0.32, real.holdings('2026-12-15'), { 'IKZE|2026': 5000, 'IKZE|2025': 1000 })
+    expect(s.years.find(y => y.year === 2026)!.ikzeRefund).toBeCloseTo(1600)
+    expect(s.years.find(y => y.year === 2025)!.ikzeRefund).toBeCloseTo(320)
+  })
+  it('bilans otwarcia nie jest wpłatą', () => {
+    const t2: Tx[] = [...tx, { ...base, account: 'B|2', date: '2026-08-01', type: 'DEPOSIT', amount: 999, source: 'opening' }]
+    const e = new TaxEngine(t2, accounts, fx, prices, [])
+    expect(contributions(e, 2026, false).find(x => x.wrapper === 'IKE')!.paid).toBe(30000)
+  })
+})
