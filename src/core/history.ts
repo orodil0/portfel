@@ -150,6 +150,26 @@ export function reportedSeries(accounts: { points: Point[] }[], dates: string[])
 }
 
 /**
+ * #93: rachunek z raportów, na którym użytkownik potwierdził wszystkie wpłaty i wypłaty z datami – ma pełny wynik.
+ * Wartość = ostatnia wycena plus przepływy po niej (do następnej wyceny wpłata leży „po koszcie”); przed pierwszą wyceną
+ * sam wniesiony kapitał. Przepływ trafia do próbki, w której okresie (poprzednia, bieżąca] leży data operacji.
+ */
+export function confirmedSeries(accounts: { points: Point[]; flows: { date: string; amount: number }[] }[], dates: string[]): ValuePoint[] {
+  const out: ValuePoint[] = dates.map(date => ({ date, value: 0, flow: 0, flows: [] }))
+  for (const a of accounts) {
+    const pts = [...a.points].sort((x, y) => x.date.localeCompare(y.date))
+    let j = -1
+    dates.forEach((d, i) => {
+      while (j + 1 < pts.length && pts[j + 1].date <= d) j++
+      const since = j >= 0 ? pts[j].date : ''
+      out[i].value += (j >= 0 ? pts[j].value : 0) + a.flows.filter(f => f.date > since && f.date <= d).reduce((s, f) => s + f.amount, 0)
+      if (i > 0) for (const f of a.flows) if (f.date > dates[i - 1] && f.date <= d) { out[i].flow += f.amount; out[i].flows!.push(f) }
+    })
+  }
+  return out
+}
+
+/**
  * Linie karty „Wartość portfela w czasie” w walucie widoku (#93). `tracked` = rachunki z historią operacji,
  * `reported` = rachunki znane tylko z raportów (te same daty). Linia odniesienia = kapitał rachunków z historią
  * plus bieżąca wycena rachunków z raportów, więc różnica między liniami to wyłącznie wynik rachunków z historią.
