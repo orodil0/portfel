@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { buildManualReport, type ManualRow } from '../src/core/manualReport'
+import { reportHoldings } from '../src/core/reports'
+import { TaxEngine } from '../src/core/tax'
+import { FX } from '../src/core/fx'
+import type { Account, Price } from '../src/core/types'
+import { missingOf } from '../src/ui/Prices'
+
+const a: Account = { key: 'Bossa|1', broker: 'Bossa', number: '1', label: 'Bossa', wrapper: 'Zwykły', manual: true, currency: 'PLN' }
+const row = (p: Partial<ManualRow>): ManualRow => ({ kind: 'units', symbol: 'X', name: 'X', quantity: 10, price: null, currency: 'PLN', cost: null, ...p })
+const fx = new FX({}, { EUR: 4.3 })
+const engine = new TaxEngine([], new Map([[a.key, a]]), fx, new Map(), [])
+const px = (p: Partial<Price>): Map<string, Price> => new Map([['X', { symbol: 'X', price: 12, currency: 'PLN', asOf: '2026-12-16', source: 'ręcznie', ...p }]])
+
+describe('brakujące ceny do uzupełnienia na miejscu', () => {
+  it('pozycja z raportu bez ceny trafia do tabeli brakujących', () => {
+    const s = buildManualReport(a, '2026-12-01', [row({}), row({ symbol: 'Y', name: 'Y', price: 5 })], null, undefined, '2026-12-16')
+    const m = missingOf(reportHoldings(s, engine, fx))
+    expect(m.map(x => x.symbol)).toEqual(['X'])
+    expect(m[0].quantity).toBe(10)
+  })
+  it('wpisana cena wycenia pozycję z raportu (także w walucie) i znika z tabeli', () => {
+    const s = buildManualReport(a, '2026-12-01', [row({ cost: 100 })], null, undefined, '2026-12-16')
+    const [h] = reportHoldings(s, engine, fx, px({}))
+    expect(h.value).toBe(120)
+    expect(h.gain).toBe(20)
+    const [e] = reportHoldings(s, engine, fx, px({ currency: 'EUR', price: 2 }), '2026-12-16')
+    expect(e.value).toBeCloseTo(86)
+    expect(missingOf([h, e])).toEqual([])
+  })
+  it('ten sam symbol na kilku rachunkach = jeden wiersz', () => {
+    const s1 = buildManualReport(a, '2026-12-01', [row({})], null, undefined, '2026-12-16')
+    const s2 = buildManualReport({ ...a, key: 'Bossa|2', label: 'Bossa 2' }, '2026-12-01', [row({ quantity: 5 })], null, undefined, '2026-12-16')
+    const m = missingOf([...reportHoldings(s1, engine, fx), ...reportHoldings(s2, engine, fx)])
+    expect(m).toHaveLength(1)
+    expect(m[0].quantity).toBe(15)
+  })
+})
+import { guessCurrency } from '../src/ui/Prices'
+describe('waluta podpowiadana dla brakującej ceny', () => {
+  it('z końcówki symbolu', () => { expect(guessCurrency('ANT.US')).toBe('USD'); expect(guessCurrency('SAP.DE')).toBe('EUR'); expect(guessCurrency('CDR.PL')).toBe('PLN'); expect(guessCurrency('PKOBP')).toBe('PLN') })
+})

@@ -11,6 +11,7 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
+import { MissingPrices, PriceList } from './ui/Prices'
 import { assets, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
 import { reportState } from './core/reports'
@@ -345,6 +346,7 @@ function Portfolio({ m }: { m: Model }) {
         <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
+      <MissingPrices holdings={hs} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
@@ -369,7 +371,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
-              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{h.fromReport ? 'koszt nieznany' : 'brak ceny'}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}</div></>}</td></tr>) })}
+              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : 'koszt nieznany'}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}</div></>}</td></tr>) })}
           {cash.map(c => (
             <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
@@ -480,7 +482,7 @@ function Result({ m, p }: { m: Model; p: Performance }) {
         {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
         {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
       </details>
-      {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Ustaw ceny w zakładce Więcej.</p>}
+      {p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji bez ceny – wynik jest zaniżony. Uzupełnij je w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>}
       <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
     </div>
   )
@@ -892,7 +894,6 @@ function More({ m }: { m: Model | null }) {
   const losses = useLive(() => db.losses.toArray()) ?? []
   const prices = useLive(() => db.prices.toArray()) ?? []
   const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
-  const [ps, setPs] = useState(''), [pp, setPp] = useState(0), [pc, setPc] = useState('PLN')
   const [restore, setRestore] = useState<Restore | null>(null)
   return (
     <>
@@ -907,12 +908,9 @@ function More({ m }: { m: Model | null }) {
         <p className="small muted">Stratę odliczasz przez 5 kolejnych lat, maks. 50% w jednym roku (albo jednorazowo do 5 mln zł – wpisz wtedy, ile już odliczono).</p>
       </div>
       <div className="card"><h3>Ceny</h3>
-        <p className="small muted">Ceny pochodzą z ostatnich raportów brokerów. Możesz je nadpisać.</p>
-        <div className="three"><label>Symbol<input value={ps} onChange={e => setPs(e.target.value)} /></label>
-          <label>Cena<input type="number" value={pp} onChange={e => setPp(+e.target.value)} /></label>
-          <label>Waluta<select value={pc} onChange={e => setPc(e.target.value)}>{['PLN', 'EUR', 'USD', 'GBP'].map(c => <option key={c}>{c}</option>)}</select></label></div>
-        <button onClick={() => ps && db.prices.put({ symbol: ps.trim(), price: pp, currency: pc, asOf: new Date().toISOString(), source: 'ręcznie' })}>Ustaw cenę</button>
-        <details className="small"><summary>{prices.length} cen</summary>{prices.map(p => <div key={p.symbol}>{p.symbol}: {n2(p.price)} {p.currency} ({date(p.asOf)}, {p.source})</div>)}</details>
+        <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
+        {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
+        <PriceList prices={prices} />
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}

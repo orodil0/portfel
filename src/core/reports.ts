@@ -1,9 +1,10 @@
-import type { Snapshot } from './types'
+import type { Price, Snapshot } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
 
-/** Pozycje rachunku znanego tylko z raportu. Koszt z raportu, gdy jest; bez niego wynik na pozycji jest nieznany. */
-export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX): Holding[] {
+/** Pozycje rachunku znanego tylko z raportu. Koszt z raportu, gdy jest; bez niego wynik na pozycji jest nieznany.
+ *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString()): Holding[] {
   const agg = new Map<string, Holding>()
   for (const p of s.positions) {
     const rate = p.valueCurrency === 'PLN' ? 1 : fx.rate(p.valueCurrency, s.asOf, false)
@@ -16,7 +17,15 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX): Holding[
     agg.set(p.symbol, h)
   }
   return [...agg.values()].map(h => {
-    if ((h as any).noPrice) { delete (h as any).noPrice; h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
+    if ((h as any).noPrice) {
+      delete (h as any).noPrice
+      const pr = prices?.get(h.symbol)
+      if (!pr) { h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
+      h.price = pr.price; h.priceCurrency = pr.currency; h.priceAsOf = pr.asOf
+      h.value = h.quantity * pr.price * (pr.currency === 'PLN' ? 1 : fx.rate(pr.currency, today, false))
+      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+      return h
+    }
     h.price = h.quantity ? h.value! / h.quantity : null
     if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
     return h
