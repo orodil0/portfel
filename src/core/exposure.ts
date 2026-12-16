@@ -8,6 +8,12 @@ export interface Closed {
   dividends: number; first: string; last: string; sales: number
   /** Część papierów nadal jest w portfelu. */
   partial: boolean
+  /** Waluta sprzedaży i zysk w niej (null – różne waluty albo partie kupione w innej walucie). */
+  currency: string | null; incomeCcy: number | null
+  /** Zysk w walucie × kurs NBP z dnia przed każdą sprzedażą (null jak wyżej). Różnica do `income` = wpływ zmiany kursu między zakupem a sprzedażą. */
+  incomeAtSaleRate: number | null
+  /** Szczegóły sprzedaży: data, zysk w walucie, kurs. */
+  detail: { date: string; quantity: number; incomeCcy: number | null; rate: number; income: number }[]
 }
 
 /** Zysk zrealizowany na sprzedaży (po prowizjach, w zł po kursach NBP), zgrupowany po rachunku i walorze. Dywidendy osobno. */
@@ -18,7 +24,11 @@ export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean,
     if (!keep(s.account) || (year !== undefined && s.year !== year)) continue
     const key = `${s.account}§${s.symbol}`
     const c = m.get(key) ?? { key, account: s.account, label: engine.label(s.account), symbol: s.symbol, name: engine.names.get(s.symbol) ?? s.symbol,
-      quantity: 0, revenue: 0, cost: 0, income: 0, incomePct: null, dividends: 0, first: s.firstLot ?? s.date, last: s.date, sales: 0, partial: held.has(key) }
+      quantity: 0, revenue: 0, cost: 0, income: 0, incomePct: null, dividends: 0, first: s.firstLot ?? s.date, last: s.date, sales: 0, partial: held.has(key),
+      currency: s.currency, incomeCcy: 0, incomeAtSaleRate: 0, detail: [] }
+    if (c.currency !== s.currency || s.incomeCcy === null || c.incomeCcy === null) { c.currency = c.currency === s.currency ? c.currency : null; c.incomeCcy = null; c.incomeAtSaleRate = null }
+    else { c.incomeCcy += s.incomeCcy; c.incomeAtSaleRate! += s.incomeCcy * s.rate }
+    c.detail.push({ date: s.date, quantity: s.quantity, incomeCcy: s.incomeCcy, rate: s.rate, income: s.income })
     c.quantity += s.quantity; c.revenue += s.revenue; c.cost += s.cost; c.income += s.income; c.sales++
     if ((s.firstLot ?? s.date) < c.first) c.first = s.firstLot ?? s.date
     if (s.date > c.last) c.last = s.date

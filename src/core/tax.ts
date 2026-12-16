@@ -16,7 +16,9 @@ const EPS = 1e-9
 const rnd = (x: number) => Math.floor(x + 0.5)
 
 interface Lot { date: string; qty: number; unitPln: number; unitCcy: number; currency: string }
-export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number }
+export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number
+  /** W walucie transakcji: przychód, koszt (z prowizją przy zakupie i sprzedaży) i zysk. null, gdy partie kupiono w innej walucie. */
+  revenueCcy: number; costCcy: number | null; incomeCcy: number | null }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
@@ -56,11 +58,12 @@ export class TaxEngine {
       } else if (r.type === 'SELL') {
         const rate = this.fx.rate(r.currency, r.date)
         const q = this.lots.get(key) ?? []
-        let need = r.quantity, cost = 0, first: string | undefined
+        let need = r.quantity, cost = 0, costCcy: number | null = 0, first: string | undefined
         while (need > EPS && q.length) {
           const lot = q[0]
           const take = Math.min(need, lot.qty)
           cost += take * lot.unitPln
+          costCcy = costCcy === null || lot.currency !== r.currency ? null : costCcy + take * lot.unitCcy
           first ??= lot.date
           lot.qty -= take; need -= take
           if (lot.qty <= EPS) q.shift()
@@ -68,7 +71,8 @@ export class TaxEngine {
         if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
         const revenue = r.quantity * r.price * rate, fee = r.fee * rate
         this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
-          symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate })
+          symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate,
+          revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee })
       } else {
         const rate = this.fx.rate(r.currency, r.date)
         this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,

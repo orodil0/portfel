@@ -45,3 +45,21 @@ describe('pozycje zamknięte i waluty', () => {
     expect(classify('XYZ.US', 'XTB', 'USD', { 'XYZ.US': { sector: 'Moja' } }).sector).toBe('Moja')
   })
 })
+
+describe('zysk zrealizowany w walucie i po kursie z dnia sprzedaży', () => {
+  const t2: Tx[] = [
+    { ...b, date: '2025-05-05', type: 'BUY', symbol: 'CCC.US', quantity: 10, price: 100, fee: 1, currency: 'USD' },
+    { ...b, date: '2025-09-10', type: 'SELL', symbol: 'CCC.US', quantity: 10, price: 120, fee: 1, currency: 'USD' },
+  ]
+  const fx2 = new FX({ USD: { '2025-05-02': 4, '2025-09-09': 3.6 } } as any, {})
+  const [c] = closedPositions(new TaxEngine(t2, accounts, fx2, new Map(), []), () => true, new Set())
+  it('w walucie: przychód − koszt − prowizje', () => {
+    expect([c.currency, c.incomeCcy]).toEqual(['USD', 198])
+    expect(c.incomeAtSaleRate).toBeCloseTo(198 * 3.6)
+  })
+  it('PIT-38: koszt po kursie zakupu, różnica = wpływ kursu', () => {
+    expect(c.income).toBeCloseTo(1200 * 3.6 - 1001 * 4 - 3.6)
+    expect(c.income - c.incomeAtSaleRate!).toBeCloseTo(-1001 * 0.4)
+    expect(c.detail).toEqual([{ date: '2025-09-10', quantity: 10, incomeCcy: 198, rate: 3.6, income: c.income }])
+  })
+})
