@@ -80,3 +80,9 @@ export function backfillRange(earliest, target, chunkDays) {
   const from = d.toISOString().slice(0, 10)
   return { from: from < target ? target : from, to }
 }
+
+/** Lista z symbols.json › lists → wpisy jak w `extra` (jedno źródło: Yahoo). id = klucz + suffix; symbol Yahoo = id albo wyjątek z `yahoo`. */
+export function expandList(list) {
+  return Object.entries(list.symbols ?? {}).map(([key, label]) => ({ id: key + (list.suffix ?? ''), label, kind: list.kind === 'akcja' ? 'akcja' : 'inne', currency: list.currency,
+    strictCurrency: true, sources: [{ yahoo: list.yahoo?.[key] ?? key + (list.suffix ?? '') }] }))
+}

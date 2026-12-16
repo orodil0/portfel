@@ -28,7 +28,8 @@ export function feedIdFor(symbol: string): string[] {
   if (sfx === 'US') return [root]
   if (sfx === 'DE') return [`${root}.DE`]
   if (sfx === 'NL') return [`${root}.AS`]
-  return sfx ? [s, root] : [s, `${s}.WA`]
+  // symbol bez giełdy (mBank, PKO, wpis ręczny): najpierw GPW, potem instrument bez przyrostka (USA, indeksy), na końcu Xetra
+  return sfx ? [s, root] : [`${s}.WA`, s, `${s}.DE`]
 }
 
 export const FEED_BENCHMARKS = [
