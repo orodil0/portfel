@@ -11,10 +11,12 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX): Holding[
       symbol: p.symbol, name: p.name, quantity: 0, cost: 0, value: 0, price: null, priceCurrency: p.currency, priceAsOf: s.asOf, firstLot: s.asOf,
       gain: 0, gainPct: null, fromReport: s.asOf, category: p.category }
     h.quantity += p.quantity; h.value! += p.value * rate
+    if (p.noPrice) (h as any).noPrice = true
     if (p.cost === null || h.gain === null) { h.gain = null; h.cost += p.value * rate } else h.cost += p.cost
     agg.set(p.symbol, h)
   }
   return [...agg.values()].map(h => {
+    if ((h as any).noPrice) { delete (h as any).noPrice; h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
     h.price = h.quantity ? h.value! / h.quantity : null
     if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
     return h
