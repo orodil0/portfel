@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { FX } from '../src/core/fx'
-import { periodGain, pointAt, sampleDates, twr, valueSeries } from '../src/core/history'
+import { heldReturn, periodGain, pointAt, sampleDates, twr, valueSeries } from '../src/core/history'
 import type { Tx } from '../src/core/types'
 
 // Dane zmyślone, PLN.
@@ -93,5 +93,22 @@ describe('walor bez notowań historycznych: bez skoku w ostatnim dniu', () => {
     const est = valueSeries(t, () => true, () => null, new FX({}, {}, null), dates, true, () => ({ value: 130, currency: 'PLN', date: '2026-01-31' }))
     expect(est.points.map(p => Math.round(p.value))).toEqual([1000, 1100, 1200, 1300])
     expect(est.atCost).toEqual(['NOFEED'])
+  })
+})
+
+describe('wynik pozycji w okresie liczony najwcześniej od zakupu', () => {
+  const pts = [{ date: '2024-01-02', value: 50 }, { date: '2026-06-01', value: 200 }, { date: '2026-12-15', value: 220 }]
+  it('walor kupiony w trakcie okresu: od dnia zakupu, nie od początku okresu', () => {
+    const r = heldReturn(pts, '2024-01-02', '2026-06-01T10:00:00')!
+    expect(r.ret).toBeCloseTo(10); expect(r.since).toBe('2026-06-01'); expect(r.line.length).toBe(2)
+  })
+  it('walor trzymany dłużej niż okres: od początku okresu', () => {
+    const r = heldReturn(pts, '2026-06-01', '2024-01-02T10:00:00')!
+    expect(r.ret).toBeCloseTo(10); expect(r.since).toBe('2026-06-01')
+    expect(heldReturn(pts, '2024-01-02', '2023-01-01')!.ret).toBeCloseTo(340)
+  })
+  it('kurs waluty z dnia początku pomiaru i z ostatniego notowania; brak notowania przy zakupie = brak wyniku', () => {
+    expect(heldReturn(pts, '2024-01-02', '2026-06-01', d => (d === '2026-06-01' ? 4 : 4.4))!.ret).toBeCloseTo(21)
+    expect(heldReturn(pts, '2024-01-02', '2025-03-01')).toBeNull()
   })
 })
