@@ -77,3 +77,54 @@ describe('bilans otwarcia na chwilę raportu (#3 A, #19 A)', () => {
     expect(needsAutoOpening(report(), [])).toBe(false)
   })
 })
+
+describe('weryfikacja audytora (#3, #19)', () => {
+  const rep = (q: number, cash: number | undefined, asOf = '2026-03-01T12:00:00.000Z'): Snapshot => ({ account: A, broker: 'PKO', number: '1', asOf, cash,
+    positions: q ? [{ symbol: 'ETFX', name: 'ETFX', quantity: q, price: 100, currency: 'PLN', value: q * 100, valueCurrency: 'PLN', cost: null }] : [] })
+  const fifo = (tx: Tx[]) => new TaxEngine(tx, new Map([[A, { ...accounts.get(A)!, wrapper: 'Zwykły' }]]), fx, new Map([['ETFX', { symbol: 'ETFX', price: 100, currency: 'PLN', asOf: '2026-03-01', source: 't' }]]), [])
+
+  it('#3: sprzedaż przed raportem bez zakupu – bilans 10 szt. PRZED sprzedażą, w portfelu 6 szt., koszt sprzedaży 400', () => {
+    const sale = withIds([{ ...b, date: '2026-02-01T10:00:00.000Z', type: 'SELL', symbol: 'ETFX', quantity: 4, price: 100, source: 'csv' }])
+    const tx = apply(sale, openingChanges(rep(6, 400), sale, true))
+    const buy = tx.find(t => t.source === 'opening' && t.type === 'BUY')!
+    expect(buy.quantity).toBe(10)
+    expect(buy.date < sale[0].date).toBe(true)
+    expect(buy.note).toMatch(/DO POTWIERDZENIA/)
+    const e = fifo(tx)
+    expect(e.holdings('2026-03-02').find(h => h.symbol === 'ETFX')!.quantity).toBe(6)
+    expect(e.sales[0].cost).toBeCloseTo(400)
+    expect(tx.filter(t => t.source === 'opening' && t.type !== 'BUY')).toEqual([]) // gotówka 400 z raportu = 400 ze sprzedaży
+  })
+
+  it('#3: pełna sprzedaż po raporcie i pusty kolejny raport nie usuwają zakupu z bilansu', () => {
+    let tx = apply([], openingChanges(rep(10, 0), [], true))
+    tx = withIds([...tx, { ...b, date: '2026-04-01T10:00:00.000Z', type: 'SELL', symbol: 'ETFX', quantity: 10, price: 120, source: 'manual' }])
+    const c = openingChanges(rep(0, 1200, '2026-05-01T12:00:00.000Z'), tx, false)
+    const after = apply(tx, c)
+    expect(after.find(t => t.source === 'opening' && t.type === 'BUY')?.quantity).toBe(10)
+    expect(fifo(after).sales[0].cost).toBeCloseTo(1000)
+  })
+
+  it('#19: zaimportowana wpłata (CSV) nie uruchamia automatycznej korekty', () => {
+    expect(needsAutoOpening(rep(0, 500), [{ ...b, date: '2026-02-01', type: 'DEPOSIT', amount: 800, source: 'csv' }])).toBe(false)
+  })
+
+  it('#19: kolejny raport bez salda zostawia dotychczasową korektę gotówki', () => {
+    const tx = apply([], openingChanges(rep(6, 400), [], true))
+    const c = openingChanges(rep(6, undefined, '2026-04-01T12:00:00.000Z'), tx, false)
+    expect(c.remove).toEqual([])
+    expect(apply(tx, c).find(t => t.source === 'opening' && t.type === 'DEPOSIT')?.amount).toBe(400)
+  })
+})
+
+describe('uzgodnienie pokazuje gotówkę (#19)', async () => {
+  const { reconcile, reconIssues } = await import('../src/model')
+  it('papiery zgodne, gotówka o 200 zł mniejsza niż raport – sygnał różnicy', () => {
+    const s: Snapshot = { account: A, broker: 'PKO', number: '1', asOf: '2026-03-01T12:00:00.000Z', cash: 400,
+      positions: [{ symbol: 'ETFX', name: 'ETFX', quantity: 6, price: 100, currency: 'PLN', value: 600, valueCurrency: 'PLN', cost: null }] }
+    const tx = withIds([{ ...b, date: '2026-02-01', type: 'DEPOSIT', amount: 800, source: 'csv' }, { ...b, date: '2026-02-02', type: 'BUY', symbol: 'ETFX', quantity: 6, price: 100, source: 'csv' }])
+    const m = { snapshots: [s], reports: [], tx, engine: { label: () => 'PKO' } } as any
+    const issues = reconIssues(reconcile(m))
+    expect(issues).toEqual([expect.objectContaining({ symbol: null, report: 400, ledger: 200, diff: 200 })])
+  })
+})
