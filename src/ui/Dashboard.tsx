@@ -5,7 +5,7 @@ import { db } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, inCurrency, reportedSeries, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, heldReturn, inCurrency, reportedSeries, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -157,17 +157,18 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const v0 = valLine[0]?.value, v1 = valLine.at(-1)?.value, p1 = paidLine.at(-1)?.value
 
   // --- pozycje: wynik w okresie z notowań (cena w zł na początku i dziś)
-  const bySym = new Map<string, { symbol: string; name: string; value: number }>()
-  for (const h of holdings) if (h.value !== null) { const g = bySym.get(h.symbol) ?? { symbol: h.symbol, name: h.name ?? h.symbol, value: 0 }; g.value += h.value; bySym.set(h.symbol, g) }
+  const bySym = new Map<string, { symbol: string; name: string; value: number; first: string }>()
+  for (const h of holdings) if (h.value !== null) { const g = bySym.get(h.symbol) ?? { symbol: h.symbol, name: h.name ?? h.symbol, value: 0, first: h.firstLot }; g.value += h.value; if (h.firstLot < g.first) g.first = h.firstLot; bySym.set(h.symbol, g) }
   const pos = [...bySym.values()].map(g => {
     const s = data?.prices.get(g.symbol)
-    let ret: number | null = null, line: Point[] = []
+    let ret: number | null = null, line: Point[] = [], since: string | null = null
     if (s && data) try {
       const fx = (d: string) => (s.currency && s.currency !== 'PLN' ? m.fx.rate(s.currency, d, false) : 1)
-      const p0 = pointAt(s.points, from, 10), p1 = s.points.at(-1)
-      if (p0 && p1) { ret = ((p1.value * fx(p1.date)) / (p0 * fx(from)) - 1) * 100; line = s.points.filter(p => p.date >= from) }
+      // walor kupiony w trakcie okresu: liczę od zakupu, nie od początku okresu (nie było go wtedy w portfelu)
+      const r = heldReturn(s.points, from, g.first, fx)
+      if (r) { ret = r.ret; line = r.line; if (r.since > from) since = r.since }
     } catch { /* brak kursu waluty */ }
-    return { ...g, ret, line }
+    return { ...g, ret, line, since }
   }).sort((a, b) => b.value - a.value)
   const withRet = pos.filter(p => p.ret !== null).sort((a, b) => b.ret! - a.ret!)
   const best = withRet[0], worst = withRet.at(-1)
@@ -211,9 +212,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         </> : <>
           <section className="kpi"><span>Wolne środki</span><b className="num">{zl(cashTotal)}</b><span>{perf.cash.map(c => c.currency).filter((c, i, a) => a.indexOf(c) === i).join(', ') || 'brak'}</span></section>
         </>}
-        <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}</span>
+        <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}{best?.since && ` · od zakupu ${dayPl(best.since)}`}</span>
           {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
-        <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}</span>
+        <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}{worst?.since && ` · od zakupu ${dayPl(worst.since)}`}</span>
           {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
       </div>),
     trend: (<div key="trend" className="card">
@@ -254,10 +255,11 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
               title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
               <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
         </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${periodLabel}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${periodLabel}, a dla walorów kupionych później – od zakupu`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
-        {rows.map(r => { const rel = !summary || bv === null ? null : r.ret! - bv; return (
+        {rows.map(r => { const rel = !summary || bv === null || r.since ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
+            {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}
             {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}

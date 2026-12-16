@@ -42,6 +42,19 @@ export function splitBreak(splits: { date: string; ratio: number }[] | undefined
 }
 
 /**
+ * Zmiana ceny waloru w okresie – ale nie wcześniej niż od pierwszego zakupu trzymanej pozycji.
+ * Walor kupiony w trakcie okresu nie dostaje wyniku za czas, gdy go nie było w portfelu.
+ * @param rate kurs waluty notowania na dzień (1 dla PLN). Zwraca % i faktyczny początek pomiaru.
+ */
+export function heldReturn(points: Point[], from: string, firstLot: string | undefined, rate: (d: string) => number = () => 1): { ret: number; since: string; line: Point[] } | null {
+  const bought = firstLot?.slice(0, 10)
+  const since = bought && bought > from ? bought : from
+  const p0 = pointAt(points, since, 10), p1 = points.at(-1)
+  if (!p0 || !p1 || p1.date < since) return null
+  return { ret: ((p1.value * rate(p1.date)) / (p0 * rate(since)) - 1) * 100, since, line: points.filter(p => p.date >= since) }
+}
+
+/**
  * Wartość wybranych rachunków (papiery + gotówka, w PLN) w podanych dniach oraz przepływy zewnętrzne od poprzedniej daty.
  * Przepływ = wpłata/wypłata, bilans otwarcia (papiery wniesione), a gdy `whole` = false także przelew własny.
  */
