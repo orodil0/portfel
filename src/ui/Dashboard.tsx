@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Model } from '../model'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { periodGain, pointAt, sampleDates, twr, valueSeries } from '../core/history'
+import { periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -17,6 +17,7 @@ export const BENCH = [
   { id: 'HICP', label: 'Inflacja PL', long: 'Inflacja PL (HICP)', fx: 'PLN' },
 ] as const
 type BenchId = (typeof BENCH)[number]['id']
+const VAL_CCY = ['PLN', 'USD', 'EUR', 'GBP', 'CHF']
 const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['YTD', -1], ['1R', 365], ['3L', 1096], ['5L', 1826], ['Max', 0]] as const
 type PeriodId = (typeof PERIODS)[number][0]
 
@@ -63,13 +64,22 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const setPeriod = (p: PeriodId) => { setPeriodRaw(p); setCustomFrom(null) }
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
   const [mapMode, setMapMode] = useState<'buy' | 'period'>('buy')
+  const [valCcy, setValCcy] = useState('PLN')
+  const [, setFxTick] = useState(0)
   const { data, err } = useMarket(m, bench, keep)
+  // kursy NBP waluty wykresu wartości: pobierane raz na cały okres historii
+  useEffect(() => {
+    if (valCcy === 'PLN') return
+    const first = m.tx.map(t => t.date).sort()[0] ?? new Date().toISOString()
+    m.fx.ensure(valCcy, first, new Date().toISOString()).then(() => setFxTick(t => t + 1)).catch(() => setFxTick(t => t + 1))
+  }, [valCcy])
   const holdings = m.holdings.filter(h => keep(h.account))
   const hasTx = m.tx.some(t => keep(t.account))
   const meta = BENCH.find(b => b.id === bench)!
   const today = new Date().toISOString().slice(0, 10)
 
   // --- wynik okresu (TWR) i benchmark
+  let vsPts: ValuePoint[] = []
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = ''
   const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
@@ -86,7 +96,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
     try {
       const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary)
-      mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost
+      mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost; vsPts = vs.points
     } catch (e: any) { note = String(e?.message ?? e) }
     const b = summary ? data.bench : null
     if (summary && !b?.points.length) note += bench === 'HICP' ? ' Nie udało się pobrać danych o inflacji z Eurostatu – spróbuj później.' : ` Brak notowań benchmarku ${meta.label}.`
@@ -106,6 +116,17 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   }
   const my = mine.at(-1)?.value ?? null, bv = bl.at(-1)?.value ?? null
   const diff = my !== null && bv !== null ? my - bv : null
+
+  // --- wartość w czasie (z wpłatami i wypłatami) w wybranej walucie, po średnim kursie NBP z danego dnia
+  let valLine: Point[] = [], paidLine: Point[] = [], valNote = ''
+  if (vsPts.length > 1) try {
+    const r = (d: string) => (valCcy === 'PLN' ? 1 : m.fx.rate(valCcy, d, false))
+    let paid = vsPts[0].value
+    vsPts.forEach((p, i) => { if (i) paid += p.flow; valLine.push({ date: p.date, value: p.value / r(p.date) }); paidLine.push({ date: p.date, value: paid / r(p.date) }) })
+  } catch { valLine = []; paidLine = []; valNote = `Brak kursów NBP ${valCcy} dla tego okresu – sprawdź połączenie z internetem.` }
+  const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
+  const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
+  const v0 = valLine[0]?.value, v1 = valLine.at(-1)?.value, p1 = paidLine.at(-1)?.value
 
   // --- pozycje: wynik w okresie z notowań (cena w zł na początku i dziś)
   const bySym = new Map<string, { symbol: string; name: string; value: number }>()
@@ -145,6 +166,12 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const newest = priced.reduce((x, h) => h.priceAsOf!.slice(0, 10) > x ? h.priceAsOf!.slice(0, 10) : x, '')
   const oldest = priced.reduce((x, h) => !x || h.priceAsOf! < x.priceAsOf! ? h : x, priced[0])
 
+  const periodPicker = (<>
+    <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}
+      <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
+        <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
+          onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
+    {clamp && <p className="small warn">⚠ {clamp}</p>}</>)
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
@@ -164,15 +191,24 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     trend: (<div key="trend" className="card">
         <div className="row"><h3>{summary ? 'Trend vs benchmark' : 'Trend portfela'}</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}</div>
         {summary && <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
-        <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}
-          <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
-            <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
-              onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
-        {clamp && <p className="small warn">⚠ {clamp}</p>}
+        {periodPicker}
         {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
           {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
+      </div>),
+    value: (<div key="value" className="card">
+        <div className="row"><h3>Wartość portfela w czasie</h3>
+          <label className="small" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>w walucie
+            <select value={valCcy} onChange={e => setValCcy(e.target.value)} style={{ width: 'auto' }}>{VAL_CCY.map(c => <option key={c}>{c}</option>)}</select></label></div>
+        {periodPicker}
+        {valLine.length > 1 ? <>
+          <div className="small">{money(v1!)} · zmiana w okresie {v1! - v0! >= 0 ? '+' : '−'}{money(Math.abs(v1! - v0!))}, z tego wpłaty minus wypłaty {p1! - v0! >= 0 ? '+' : '−'}{money(Math.abs(p1! - v0!))} i wynik {v1! - p1! >= 0 ? '+' : '−'}{money(Math.abs(v1! - p1!))}</div>
+          <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
+            lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
+          : <p className="small muted">{valNote || (!hasTx ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
+        <p className="small muted">Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wartość na początku okresu plus wpłaty minus wypłaty – różnica między liniami to wynik.{valCcy !== 'PLN' && ` Przeliczone na ${valCcy} po średnim kursie NBP z każdego dnia, więc wykres pokazuje też zmiany kursu złotego.`}{atCost.length > 0 && ' Papiery bez notowań liczone po koszcie zakupu.'}
+          {vsPts.length > 1 && perf.endValue - vsPts.at(-1)!.value > 1 && <> Bez pozycji znanych tylko z raportów brokera (bez historii operacji, np. obligacje i ETF-y z raportu PKO): {zl(perf.endValue - vsPts.at(-1)!.value)} – dla nich nie da się odtworzyć wartości w czasie.</>}</p>
       </div>),
     map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">

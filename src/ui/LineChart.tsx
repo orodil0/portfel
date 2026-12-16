@@ -23,21 +23,25 @@ export function timeTicks(dates: string[], max = 6): { date: string; label: stri
 }
 
 /** Skumulowany wynik w % od początku okresu: jedna oś, linia zero, podpisy na końcach, kursor z podpowiedzią. */
-export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: number }) {
+/** @param fmt podpis wartości (domyślnie %), @param tick podpis osi Y, @param zero czy oś obejmuje zero (dla kwot – nie). */
+export function LineChart({ lines, height = 200, fmt = pct, tipFmt, tick = tickPct, zero = true }: { lines: Line[]; height?: number; fmt?: (v: number) => string; tipFmt?: (v: number) => string; tick?: (v: number) => string; zero?: boolean }) {
   const [hover, setHover] = useState<number | null>(null)
-  const W = 420, H = height, L = 38, R = 54, T = 10, B = 22
+  const W = 420, H = height, R = 54, T = 10, B = 22
+  let L = 38
   const all = lines.flatMap(l => l.points)
   if (all.length < 2) return <p className="small muted">Za mało danych do wykresu.</p>
   const dates = [...new Set(all.map(p => p.date))].sort()
   const t0 = Date.parse(dates[0]), t1 = Date.parse(dates[dates.length - 1]) || t0 + 1
   const vs = all.map(p => p.value)
-  let lo = Math.min(0, ...vs), hi = Math.max(0, ...vs)
+  let lo = zero ? Math.min(0, ...vs) : Math.min(...vs), hi = zero ? Math.max(0, ...vs) : Math.max(...vs)
   const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad
   const x = (d: string) => L + ((Date.parse(d) - t0) / (t1 - t0 || 1)) * (W - L - R)
   const y = (v: number) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B)
   const step = niceStep((hi - lo) / 4)
   const ticks: number[] = []
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(+v.toFixed(6))
+  // lewy margines na podpisy osi Y (np. „300 tys.”)
+  L = Math.max(38, 8 + 6.2 * Math.max(...ticks.map(v => tick(v).length)))
   const xticks = timeTicks(dates)
   const hd = hover !== null ? dates[hover] : null
   const valAt = (l: Line, d: string) => { let v: number | null = null; for (const p of l.points) { if (p.date <= d) v = p.value; else break } return v }
@@ -55,17 +59,17 @@ export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: num
   return (
     <div className="chart">
       <div className="legend small">{lines.map(l => <span key={l.name}><i style={l.dash ? { borderTop: `2px dashed ${l.color}`, height: 0, borderRadius: 0 } : { background: l.color }} />{l.name}</span>)}</div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${pct(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
-        {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? 'zero' : 'grid'} />
-          <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{tickPct(v)}</text></g>)}
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${fmt(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
+        {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 && zero ? 'zero' : 'grid'} />
+          <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{tick(v)}</text></g>)}
         {xticks.map(t => <text key={t.date} x={x(t.date)} y={H - 6} textAnchor="middle" className="ax">{t.label}</text>)}
         {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={2} strokeDasharray={l.dash ? '5 4' : undefined} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
-        {labelY.map(({ l, v, yy }) => <text key={l.name} x={W - R + 6} y={yy + 4} className="end">{pct(v)}</text>)}
+        {labelY.map(({ l, v, yy }) => <text key={l.name} x={W - R + 6} y={yy + 4} className="end">{fmt(v)}</text>)}
         {hd && <g><line x1={x(hd)} x2={x(hd)} y1={T} y2={H - B} className="cross" />
           {lines.map(l => { const v = valAt(l, hd); return v === null ? null : <circle key={l.name} cx={x(hd)} cy={y(v)} r={4} fill={l.color} stroke="var(--card)" strokeWidth={2} /> })}</g>}
         <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)} />
       </svg>
-      {hd && <div className="tip small"><b>{dayPl(hd)}</b>{lines.map(l => { const v = valAt(l, hd); return <div key={l.name}><i style={{ background: l.color }} />{l.name}: {v === null ? '—' : pct(v)}</div> })}</div>}
+      {hd && <div className="tip small"><b>{dayPl(hd)}</b>{lines.map(l => { const v = valAt(l, hd); return <div key={l.name}><i style={{ background: l.color }} />{l.name}: {v === null ? '—' : (tipFmt ?? fmt)(v)}</div> })}</div>}
     </div>
   )
 }
