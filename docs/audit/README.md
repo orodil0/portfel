@@ -1,5 +1,7 @@
 # Audyt Portfela
 
+**Dziennik zmian** · [Przegląd dla właściciela](CHANGELOG.md) · [Historia szczegółowa](CHANGELOG-SZCZEGOLOWY.md)
+
 **Plan rozwoju do recenzji** · [Skrót](plan/README.md) · [Plan szczegółowy i scenariusze testowe](plan/PLAN-SZCZEGOLOWY.md)
 
 [Otwarte zgłoszenia audytowe](https://github.com/orodil0/portfel/issues?q=is%3Aissue+is%3Aopen+%22Audyt%22+in%3Atitle) · [Historia zgłoszeń](https://github.com/orodil0/portfel/issues?q=is%3Aissue+%22Audyt%22+in%3Atitle)
