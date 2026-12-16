@@ -42,14 +42,29 @@ export function limitFor(w: Wrapper, year: number, jdg: boolean): number | null 
   return w === 'IKE' ? l.IKE : jdg ? l.IKZE_JDG : l.IKZE
 }
 
-export interface LimitRow { wrapper: Wrapper; year: number; paid: number; limit: number | null; left: number | null; over: number }
+export interface LimitRow { wrapper: Wrapper; year: number; paid: number; limit: number | null; left: number | null; over: number
+  /** Wpłaty z historii operacji (bez bilansu otwarcia). */
+  imported: number
+  /** Kwota wpisana ręcznie – zastępuje wpłaty z historii w tym roku. */
+  manual?: number }
+
+/** Ręcznie wpisane wpłaty w roku na dane opakowanie: klucz „IKE|2026” → zł. */
+export type ManualPaid = Record<string, number>
+export const paidKey = (w: Wrapper, year: number) => `${w}|${year}`
+
+/** Wpłaty z historii: operacje „Wpłata” na rachunkach danego opakowania; bilans otwarcia to nie wpłata. */
+export function importedPaid(engine: TaxEngine, w: Wrapper, year: number) {
+  return engine.cash.filter(e => e.year === year && e.wrapper === w && e.type === 'DEPOSIT' && e.source !== 'opening').reduce((s, e) => s + e.pln, 0)
+}
 
 /** 5a. Wpłaty w roku na rachunki danego opakowania wobec limitu. Wypłaty nie przywracają limitu. */
-export function contributions(engine: TaxEngine, year: number, jdg: boolean): LimitRow[] {
+export function contributions(engine: TaxEngine, year: number, jdg: boolean, manual: ManualPaid = {}): LimitRow[] {
   return WRAPPED.map(w => {
-    const paid = engine.cash.filter(e => e.year === year && e.wrapper === w && e.type === 'DEPOSIT').reduce((s, e) => s + e.pln, 0)
+    const imported = importedPaid(engine, w, year)
+    const m = manual[paidKey(w, year)]
+    const paid = m ?? imported
     const limit = limitFor(w, year, jdg)
-    return { wrapper: w, year, paid, limit, left: limit === null ? null : Math.max(0, limit - paid), over: limit === null ? 0 : Math.max(0, paid - limit) }
+    return { wrapper: w, year, paid, imported, ...(m !== undefined ? { manual: m } : {}), limit, left: limit === null ? null : Math.max(0, limit - paid), over: limit === null ? 0 : Math.max(0, paid - limit) }
   })
 }
 
@@ -63,17 +78,18 @@ export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: num
  * - IKZE: zwrot podatku z odliczenia wpłat po stawce `pitRate`,
  * - niezrealizowane: 19% od dodatnich zysków IKE/OKI; IKZE: 10% od wartości przy wypłacie (koszt).
  */
-export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[]): Savings {
+export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}): Savings {
   const ys = new Set<number>()
   for (const s of real.sales) if (s.wrapper !== 'Zwykły') ys.add(s.year)
   for (const e of real.cash) if (e.wrapper !== 'Zwykły') ys.add(e.year)
+  for (const k of Object.keys(manual)) if (k.startsWith('IKZE|')) ys.add(+k.slice(5))
   const years = [...ys].sort((a, b) => a - b).map(year => {
     const sales = Math.max(0, hypo.pit38(year).taxTotal - real.pit38(year).taxTotal)
     const wrappedCash = real.cash.filter(e => e.year === year && e.wrapper !== 'Zwykły')
     const domesticDiv = hypo.dividends(year).filter(d => d.domestic && real.wrapper(d.account) !== 'Zwykły').reduce((s, d) => s + d.gross, 0)
     const interest = wrappedCash.filter(e => e.type === 'INTEREST').reduce((s, e) => s + e.pln, 0)
     const income = RATE * (domesticDiv + Math.max(0, interest))
-    const ikzeRefund = pitRate * wrappedCash.filter(e => e.wrapper === 'IKZE' && e.type === 'DEPOSIT').reduce((s, e) => s + e.pln, 0)
+    const ikzeRefund = pitRate * (manual[paidKey('IKZE', year)] ?? importedPaid(real, 'IKZE', year))
     return { year, sales, income, ikzeRefund, total: sales + income + ikzeRefund }
   })
   const realized = years.reduce((s, y) => s + y.sales + y.income, 0)
