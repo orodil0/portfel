@@ -1,3 +1,4 @@
+import { qtyAfter, txOrder } from './lots'
 import type { Account, Tx } from './types'
 
 /** Ręczne rachunki i archiwum (plan B1). Czysta logika bez bazy. */
@@ -18,10 +19,11 @@ export function newAccountKey(broker: string, number: string, existing: Set<stri
 export function leftovers(tx: Tx[], account: string) {
   const qty = new Map<string, number>(), cash = new Map<string, number>()
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
-  for (const t of tx) {
+  for (const t of [...tx].sort(txOrder)) {
     if (t.account !== account) continue
     if (t.type === 'BUY') { add(qty, t.symbol ?? '?', t.quantity); add(cash, t.currency, -(t.quantity * t.price + (t.fee ?? 0))) }
     else if (t.type === 'SELL') { add(qty, t.symbol ?? '?', -t.quantity); add(cash, t.currency, t.quantity * t.price - (t.fee ?? 0)) }
+    else if (t.type === 'SPLIT') qty.set(t.symbol ?? '?', qtyAfter(qty.get(t.symbol ?? '?') ?? 0, t))
     else add(cash, t.currency, t.amount ?? 0)
   }
   return {

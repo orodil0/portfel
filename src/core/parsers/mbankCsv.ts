@@ -1,3 +1,4 @@
+import { qtyAfter, txOrder } from '../lots'
 import type { ImportProblem, Tx } from '../types'
 
 /** mBank eMakler: eksporty CSV „Historia transakcji” i „Historia finansowa” (cp1250, separator „;”).
@@ -109,7 +110,8 @@ export function fillDividendNames(tx: Tx[]) {
 export function mbankPosition(tx: Tx[]) {
   const qty: Record<string, number> = {}
   let cash = 0
-  for (const t of tx) {
+  for (const t of [...tx].sort(txOrder)) {
+    if (t.type === 'SPLIT') { qty[t.symbol!] = qtyAfter(qty[t.symbol!] ?? 0, t); continue }
     if (t.type === 'BUY') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) + t.quantity; cash -= t.quantity * t.price + t.fee }
     else if (t.type === 'SELL') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) - t.quantity; cash += t.quantity * t.price - t.fee }
     else cash += t.amount

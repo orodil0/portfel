@@ -1,8 +1,9 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
+import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
 import { capitalOf } from '../core/capital'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
-import { db } from '../db'
+import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
@@ -85,6 +86,15 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const meta = BENCH.find(b => b.id === bench)!
   const today = new Date().toISOString().slice(0, 10)
 
+  // --- podziały akcji: liczba sztuk zmienia się tylko operacją „Podział”; notowania dają widoki kursu i ostrzeżenia
+  const dismissed = useLive(() => getMeta<string[]>('splitDismissed', [])) ?? []
+  const views = useMemo(() => {
+    const out = new Map<string, SplitViews>()
+    if (data) for (const [s, x] of data.prices) if (!m.conflicts.has(s) && m.tx.some(t => t.symbol === s)) out.set(s, splitViews(x.points, x.splits, confirmedSplits(m.tx, s, keep)))
+    return out
+  }, [data, m.tx, m.conflicts, keep])
+  const hints = [...views].flatMap(([s, v]) => splitHints(m.tx, s, v.events, keep, dismissed))
+
   // --- wynik okresu (TWR) i benchmark
   let vsPts: ValuePoint[] = [], trackedPts: ValuePoint[] = [], repPts: ValuePoint[] | null = null
   const reportedNames: string[] = []
@@ -116,12 +126,12 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(h.symbol, { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
     // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
     const breaks = new Map<string, string>()
-    for (const [s, x] of data.prices) { const br = splitBreak(x.splits, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
+    for (const [s, v] of views) { const br = data.prices.get(s)?.splits === undefined ? null : splitBreak(v.pending, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
     for (const x of data.prices.values()) if (x.source.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
     const priceAt = (s: string, d: string) => {
       const c = cur.get(s)
       if (c && d === today) return c
-      const x = m.conflicts.has(s) ? undefined : data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(x.points, d) : null // #68: bez wspólnych notowań dla symbolu w konflikcie; #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
+      const x = m.conflicts.has(s) ? undefined : data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(views.get(s)?.raw ?? x.points, d) : null // #68: bez wspólnych notowań dla symbolu w konflikcie; #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
       return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
     }
     try {
@@ -188,7 +198,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     if (s && data) try {
       const fx = (d: string) => (s.currency && s.currency !== 'PLN' ? m.fx.rate(s.currency, d, false) : 1)
       // walor kupiony w trakcie okresu: liczę od zakupu, nie od początku okresu (nie było go wtedy w portfelu)
-      const r = heldReturn(s.points, from, g.first, fx)
+      const r = heldReturn(views.get(g.symbol)?.adjusted ?? s.points, from, g.first, fx)
       if (r) { ret = r.ret; line = r.line; if (r.since > from) since = r.since }
     } catch { /* brak kursu waluty */ }
     return { ...g, ret, line, since }
@@ -300,6 +310,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · bez rachunków z raportów: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
+      {hints.length > 0 && <div className="card" id="mozliwy-podzial"><h3>Możliwy podział akcji</h3>
+        <p className="small muted">Kurs zmienił się jednego dnia o okrągłą krotność, a w Twojej historii nie ma podziału. Bez niego liczba sztuk, wartość pozycji i podatek są liczone ze starej liczby akcji. Potwierdź tylko wtedy, gdy spółka faktycznie podzieliła albo scaliła akcje i broker nie zapisał tego w historii.</p>
+        {hints.map(h => <div key={hintKey(h)} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <span className="small"><b>{h.symbol}</b> · {m.engine.label(h.account)} · {dayPl(h.date)} · {h.ratio >= 1 ? 'podział' : 'scalenie'} {ratioLabel(h.ratio)} · z {+h.held.toFixed(6)} szt. zrobi się {+(h.held * h.ratio).toFixed(6)}</span>
+          <span><button className="primary" onClick={() => db.tx.add(splitTx(h))}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
+            <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
+      </div>}
       {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
     </>
   )

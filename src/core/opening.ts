@@ -10,6 +10,7 @@
  * tuż przed pierwszą operacją na papierze i oznaczenie do potwierdzenia (weryfikacja audytora w #3).
  * Papier sprzedany po raporcie i nieobecny w kolejnym raporcie nadal potrzebuje bilansu – inaczej sprzedaż straciłaby koszt.
  */
+import { qtyAfter, txOrder } from './lots'
 import { BOND_NOMINAL, bondInfo } from './bonds'
 import type { Snapshot, Tx } from './types'
 
@@ -21,10 +22,11 @@ const isOpening = (t: Tx) => t.source === 'opening'
 export function ledgerAt(tx: Tx[], account: string, asOf: string) {
   const qty = new Map<string, number>()
   let cash = 0
-  for (const t of tx) {
+  for (const t of [...tx].sort(txOrder)) { // kolejność ma znaczenie przy podziale akcji
     if (t.account !== account || isOpening(t) || t.date > asOf) continue
     if (t.type === 'BUY') { qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + t.quantity); if (t.currency === 'PLN') cash -= t.quantity * t.price + t.fee }
     else if (t.type === 'SELL') { qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) - t.quantity); if (t.currency === 'PLN') cash += t.quantity * t.price - t.fee }
+    else if (t.type === 'SPLIT') qty.set(t.symbol!, qtyAfter(qty.get(t.symbol!) ?? 0, t))
     else if (t.currency === 'PLN') cash += t.amount
   }
   return { qty, cash }
@@ -33,10 +35,10 @@ export function ledgerAt(tx: Tx[], account: string, asOf: string) {
 /** Papiery, których ilość w historii do chwili raportu spada poniżej zera (sprzedaż bez zakupu) – z datą pierwszej operacji. */
 export function gapsBefore(tx: Tx[], account: string, asOf: string) {
   const run = new Map<string, number>(), first = new Map<string, string>(), gap = new Map<string, string>()
-  for (const t of [...tx].sort((a, b) => a.date.localeCompare(b.date))) {
-    if (t.account !== account || isOpening(t) || t.date > asOf || (t.type !== 'BUY' && t.type !== 'SELL')) continue
+  for (const t of [...tx].sort(txOrder)) {
+    if (t.account !== account || isOpening(t) || t.date > asOf || (t.type !== 'BUY' && t.type !== 'SELL' && t.type !== 'SPLIT')) continue
     if (!first.has(t.symbol!)) first.set(t.symbol!, t.date)
-    const q = (run.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity)
+    const q = qtyAfter(run.get(t.symbol!) ?? 0, t)
     run.set(t.symbol!, q)
     if (q < -EPS && !gap.has(t.symbol!)) gap.set(t.symbol!, first.get(t.symbol!)!)
   }

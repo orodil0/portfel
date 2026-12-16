@@ -10,7 +10,7 @@ export const TEMPLATE = TEMPLATE_COLS.join(';') + '\n' +
   '2026-06-20;mBank;12345678;WHT;IUSA;;;EUR;;-1,86;;;podatek u źródła\n'
 
 const ALIAS: Record<string, TxType> = { KUPNO: 'BUY', K: 'BUY', SPRZEDAZ: 'SELL', 'SPRZEDAŻ': 'SELL', S: 'SELL', DYWIDENDA: 'DIVIDEND',
-  PODATEK: 'WHT', OPLATA: 'FEE', 'OPŁATA': 'FEE', ODSETKI: 'INTEREST', WPLATA: 'DEPOSIT', 'WPŁATA': 'DEPOSIT', WYPLATA: 'WITHDRAWAL', 'WYPŁATA': 'WITHDRAWAL' }
+  PODATEK: 'WHT', OPLATA: 'FEE', 'OPŁATA': 'FEE', ODSETKI: 'INTEREST', WPLATA: 'DEPOSIT', 'WPŁATA': 'DEPOSIT', WYPLATA: 'WITHDRAWAL', 'WYPŁATA': 'WITHDRAWAL', PODZIAL: 'SPLIT', 'PODZIAŁ': 'SPLIT' }
 
 /** Puste pole = 0 (kolumna nie dotyczy typu operacji); cokolwiek innego musi być liczbą w całości. */
 const num = (s: string | undefined, field: string) => {
@@ -68,7 +68,8 @@ export function parseCsv(text: string): CsvRow[] {
         name: v.nazwa || v.symbol || undefined, isin: v.isin || undefined, quantity: num(v.ilosc, 'ilosc'), price: num(v.cena, 'cena'),
         currency: (v.waluta ?? '').toUpperCase(), fee: num(v.prowizja, 'prowizja'), amount: num(v.kwota, 'kwota'), note: v.notatka || undefined }
       if ((t === 'BUY' || t === 'SELL') && !(v.cena ?? '').trim()) throw new Error('kupno/sprzedaż bez ceny (wpisz 0, jeśli papier otrzymano bez zapłaty)')
-      if (t !== 'BUY' && t !== 'SELL' && !(v.kwota ?? '').trim()) throw new Error('brak kwoty')
+      if (t === 'SPLIT' && !(v.ilosc ?? '').trim()) throw new Error('podział bez przelicznika (kolumna ilosc: ile nowych akcji za 1 starą)')
+      if (t !== 'BUY' && t !== 'SELL' && t !== 'SPLIT' && !(v.kwota ?? '').trim()) throw new Error('brak kwoty')
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(probs.join(', '))
       return [row]

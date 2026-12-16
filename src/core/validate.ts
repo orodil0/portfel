@@ -13,6 +13,9 @@ export function txProblems(x: Record<string, unknown>): string[] {
     if (!fin(x.quantity) || x.quantity <= 0) out.push('kupno/sprzedaż bez ilości')
     if (!fin(x.price) || x.price < 0) out.push('kupno/sprzedaż bez ceny')
     if (x.fee !== undefined && x.fee !== null && (!fin(x.fee) || x.fee < 0)) out.push('błędna prowizja')
+  } else if (x.type === 'SPLIT') {
+    if (typeof x.symbol !== 'string' || !x.symbol.trim()) out.push('podział bez papieru')
+    if (!fin(x.quantity) || x.quantity <= 0 || x.quantity === 1) out.push('podział bez przelicznika (ile nowych akcji za 1 starą)')
   } else if (!fin(x.amount)) out.push('brak kwoty')
   if (typeof x.currency !== 'string' || !x.currency) out.push('brak waluty')
   return out
