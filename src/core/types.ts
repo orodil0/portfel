@@ -39,8 +39,14 @@ export interface SnapshotPos {
   symbol: string; name: string; quantity: number; price: number | null; currency: string
   value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
   category?: string; maturity?: string; section?: string
+  /** Ręczny wpis bez ceny – wartość nieznana (nie 0). */
+  noPrice?: boolean
 }
-export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number }
+export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number
+  /** Stan wpisany ręcznie przez użytkownika (plan B2). */
+  manual?: boolean
+  /** Poprzedni stan tego rachunku – do przywrócenia po zmianie. */
+  previous?: Snapshot }
 /** Dzienna wycena rachunku z raportu brokera (PLN) – do wykresu wartości i porównań. */
 export interface Valuation { account: string; date: string; cash: number; instruments: number; foreign: number; total: number; source: string }
 

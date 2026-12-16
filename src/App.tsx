@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
+import { buildManualReport, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, createOpening, reconcile, syncOpenings, useLive, type Model } from './model'
@@ -982,6 +983,7 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
   const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
   const [err, setErr] = useState<string | null>(null)
   const [asking, setAsking] = useState<{ a: Account; left: ReturnType<typeof leftovers> } | null>(null)
+  const [stateFor, setStateFor] = useState<string | null>(null)
   const active = accounts.filter(a => !a.archived), archived = accounts.filter(a => a.archived)
   const add = async () => {
     try {
@@ -1001,8 +1003,10 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
         <div key={a.key} className="row">
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
           <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          <button onClick={() => setStateFor(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
           <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
         </div>))}
+      {stateFor && accounts.find(a => a.key === stateFor) && <ManualReportForm a={accounts.find(a => a.key === stateFor)!} onDone={() => setStateFor(null)} />}
       {!active.length && <p className="small muted">Brak rachunków. Zaimportuj plik od brokera albo dodaj rachunek ręcznie.</p>}
       {asking && <div className="held small">
         <p>Na rachunku <b>{asking.a.label}</b> według historii coś jeszcze zostało:
@@ -1030,6 +1034,71 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
         <p className="muted">Historia rachunków z archiwum zostaje w podatku, wynikach i wykresach. Nie można dodawać na nich nowych operacji.</p>
       </details>}
       <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
+    </div>
+  )
+}
+
+/** Ręczny stan rachunku na dzień (plan B2): papiery wg jednostek, aktywa wg kwoty, wolne środki. */
+function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
+  const cur = useLive(() => db.snapshots.get(a.key))
+  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10))
+  const [rows, setRows] = useState<ManualRow[] | null>(null)
+  const [cash, setCash] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    if (cur === undefined || rows) return
+    setRows(rowsFrom(cur)); if (cur?.cash !== undefined) setCash(String(cur.cash))
+  }, [cur])
+  if (!rows) return null
+  const ccy = a.currency ?? 'PLN'
+  const blankRow = (kind: ManualRow['kind']): ManualRow => ({ kind, symbol: '', name: '', quantity: kind === 'amount' ? 1 : 0, price: null, currency: ccy, cost: null })
+  const upd = (i: number, k: keyof ManualRow, v: any) => setRows(rows.map((r, j) => j === i ? { ...r, [k]: v } : r))
+  const num = (v: string) => v.trim() === '' ? null : +v.replace(',', '.')
+  const save = async () => {
+    try {
+      const s = buildManualReport(a, asOf, rows, num(cash), cur ?? undefined)
+      await db.transaction('rw', db.snapshots, db.prices, async () => {
+        await db.snapshots.put(s)
+        for (const p of s.positions) if (!p.noPrice && p.price !== null) {
+          const old = await db.prices.get(p.symbol)
+          if (!old || old.asOf <= s.asOf || old.source === 'ręcznie') await db.prices.put({ symbol: p.symbol, price: p.price, currency: p.currency, asOf: s.asOf, source: 'ręcznie' })
+        }
+      })
+      onDone()
+    } catch (e: any) { setErr(e.message) }
+  }
+  const restore = async () => {
+    const p = cur?.previous; if (!p) return
+    await db.snapshots.put(p)
+    for (const x of p.positions) if (!x.noPrice && x.price !== null) await db.prices.put({ symbol: x.symbol, price: x.price, currency: x.currency, asOf: p.asOf, source: p.manual ? 'ręcznie' : p.broker })
+    onDone()
+  }
+  return (
+    <div className="held form">
+      <h3>Stan rachunku {a.label} na dzień</h3>
+      {cur && <p className="small muted">Obecny stan: {date(cur.asOf)}{cur.manual ? ' (wpisany ręcznie)' : ` (raport ${cur.broker})`}. Zapis zastąpi go nowym{cur.previous ? '; poprzedni można przywrócić' : ''}.</p>}
+      <label>Dzień<input type="date" value={asOf} onChange={e => setAsOf(e.target.value)} /></label>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Rodzaj</th><th className="l">Symbol</th><th className="l">Nazwa</th><th>Jednostki</th><th>Cena / kwota</th><th>Waluta</th><th>Koszt (zł)</th><th></th></tr></thead><tbody>
+        {rows.map((r, i) => <tr key={i}>
+          <td className="l">{r.kind === 'amount' ? 'kwota' : 'jednostki'}</td>
+          <td><input value={r.symbol} onChange={e => upd(i, 'symbol', e.target.value)} placeholder={r.kind === 'amount' ? 'opcjonalnie' : 'np. CDR.PL'} /></td>
+          <td><input value={r.name} onChange={e => upd(i, 'name', e.target.value)} placeholder={r.kind === 'amount' ? 'np. Lokata 6M' : ''} /></td>
+          <td>{r.kind === 'units' ? <input type="number" value={r.quantity || ''} onChange={e => upd(i, 'quantity', +e.target.value)} /> : '—'}</td>
+          <td><input type="number" value={r.price ?? ''} placeholder="brak ceny" onChange={e => upd(i, 'price', num(e.target.value))} /></td>
+          <td><select value={r.currency} onChange={e => upd(i, 'currency', e.target.value)}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></td>
+          <td><input type="number" value={r.cost ?? ''} placeholder="nieznany" onChange={e => upd(i, 'cost', num(e.target.value))} /></td>
+          <td><button onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button></td>
+        </tr>)}
+      </tbody></table></div>
+      <button onClick={() => setRows([...rows, blankRow('units')])}>+ Papier (jednostki × cena)</button>{' '}
+      <button onClick={() => setRows([...rows, blankRow('amount')])}>+ Aktywo (kwota)</button>
+      <label>Wolne środki w zł (puste = nie wiem)<input type="number" value={cash} onChange={e => setCash(e.target.value)} /></label>
+      {ccy !== 'PLN' && <p className="small muted">Gotówkę w {ccy} wpisz jako aktywo (kwota) w walucie {ccy}.</p>}
+      <p className="small muted">Bez ceny wartość pozycji jest nieznana (nie zero). Bez kosztu wynik na pozycji jest nieznany. Gdy później dopiszesz operacje, aplikacja uzgodni je z tym stanem na wskazany dzień.</p>
+      {err && <p className="small">⚠ {err}</p>}
+      <button className="primary" onClick={save}>Zapisz stan</button>{' '}
+      {cur?.previous && <button onClick={restore}>Przywróć poprzedni ({date(cur.previous.asOf)})</button>}{' '}
+      <button onClick={onDone}>Anuluj</button>
     </div>
   )
 }
