@@ -707,7 +707,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         <div className="kpi"><span>Wniesiono</span><b>{zl(p.paidIn)}</b><span className="muted">wypłacono {zl(Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn)))}</span></div>
         <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
-          : <div className="kpi hl"><span>Wynik</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>}
+          : <div className="kpi hl"><span>Wynik{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>}
         <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
       </div>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a> albo dodaj zakupy.</p>}
@@ -717,10 +717,10 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
           <td className="r">{zl(tr)}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
           <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? <>{zl(q.result)}<div>{pct(q.resultPct)}</div></> : '—'}</td>
           <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
-      </tbody></table><p className="small muted">Przelewy między rachunkami XTB liczą się w rachunku jako wpłata lub wypłata, a w sumie się znoszą.</p></div>}
+      </tbody></table><p className="small muted">Przelew własny liczy się na rachunku jako wpłata lub wypłata. Gdy w widoku są obie strony, w sumie się znoszą.</p></div>}
       <details className="small" open={!p.incomplete}><summary>Skąd ten wynik{p.incomplete > 0 && ' (niepełny – bez pozycji bez ceny)'}</summary>
         {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
-        {p.transfersIn !== 0 && row('Przelewy z/do innych rachunków', p.transfersIn, undefined, true)}
+        {p.transfersIn !== 0 && row('Przelewy własne (saldo)', p.transfersIn, p.transfers.lone.length ? 'strony bez pary w tym widoku liczone jak wpłata lub wypłata' : 'różnice dat i kursów między stronami przelewów', true)}
         {p.openingInKind !== 0 && row('Papiery wniesione', p.openingInKind, 'bilans otwarcia i pozycje z raportu o znanym koszcie, np. obligacje po 100 zł', true)}
         <hr />
         {row('Zysk zrealizowany na sprzedaży', p.parts.realized, 'po prowizjach')}
@@ -731,6 +731,9 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
       </details>
       {p.incomplete > 0 ? <p className="small warn">{p.incomplete} {p.incomplete === 1 ? 'pozycja kupiona w historii nie ma' : 'pozycji kupionych w historii nie ma'} ceny, więc nie znamy {p.incomplete === 1 ? 'jej' : 'ich'} wartości. Wynik, procent i XIRR nie są pokazywane, bo brak ceny to nie strata. Uzupełnij ceny w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>
         : p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji z raportu bez ceny – nie wchodzą do wartości ani do wyniku. Uzupełnij je w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>}
+      {p.transfers.preliminary && <div className="small warn" id="przelewy-bez-pary"><p><b>Wynik wstępny.</b> {p.transfers.lone.filter(l => !l.outside).length === 1 ? 'Jeden przelew własny nie ma' : 'Te przelewy własne nie mają'} drugiej strony w danych (np. zaimportowana tylko jedna strona). Liczę {p.transfers.lone.filter(l => !l.outside).length === 1 ? 'go' : 'je'} jak wpłatę lub wypłatę, więc nie tworzą zysku ani straty. Jeśli druga strona jest na innym rachunku – zaimportuj go; jeśli to była wpłata lub wypłata – zmień typ operacji w Transakcjach.</p>
+        <ul>{p.transfers.lone.filter(l => !l.outside).slice(0, 8).map((l, i) => <li key={i}>{date(l.date)} · {m.engine.label(l.account)} · {l.amount >= 0 ? '+' : '−'}{Math.abs(l.amount).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {l.currency}</li>)}
+          {p.transfers.lone.filter(l => !l.outside).length > 8 && <li>… i {p.transfers.lone.filter(l => !l.outside).length - 8} więcej</li>}</ul></div>}
       <p className="small muted">Od pierwszej transakcji. Wpłaty i wypłaty nie są zyskiem; XIRR uwzględnia terminy wpłat.</p>
     </div>
   )
