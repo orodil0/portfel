@@ -2,9 +2,10 @@ import readXlsx from 'read-excel-file/universal-single-thread'
 // Wersja legacy pdf.js: zawiera polyfille (np. Uint8Array.toHex), bez których starsze Chromium/Brave odrzucają PDF (#33).
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
-import { db } from './db'
-import { detectXtb, type Sheet } from './core/parsers/xtb'
-import { parseXtbLedger, reconcileXtb, xtbReplaceRisk, type XtbReplaceRisk } from './core/parsers/xtbLedger'
+import { db, getMeta, setMeta } from './db'
+import type { Sheet } from './core/parsers/xtb'
+import { learnAliases, type Aliases } from './core/parsers/columns'
+import { parseXtbLedger, reconcileXtb, resolveXtb, xtbReplaceRisk, xtbWrapper, XTB_CASH, XTB_OPEN, type XtbLayout, type XtbNeed, type XtbReplaceRisk } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
 import { rowProposal, spinOffProposal } from './core/issues'
@@ -100,8 +101,10 @@ export async function describeFile(file: File): Promise<{ label: string; ok: boo
   const name = file.name.toLowerCase()
   try {
     if (name.endsWith('.xlsx')) {
-      const m = /^([A-Z]{3})_\d+_/.exec(file.name)
-      return m ? { label: `XTB – historia rachunku ${m[1]}`, ok: true } : { label: 'Excel – format sprawdzę przy imporcie (obsługiwany: eksport XTB)', ok: true }
+      const sheets = (await readXlsx(file)) as unknown as Sheet[]
+      const r = resolveXtb(sheets, file.name, await getMeta<Aliases>('columnAliases', {}))
+      if ('layout' in r) return { label: `XTB – historia rachunku ${xtbWrapper(sheets, r.layout.cash, file.name) ?? r.layout.currency} (${r.layout.number})`, ok: true }
+      return { label: r.need.recognized ? 'XTB – inny układ kolumn: przy imporcie poproszę o potwierdzenie kolumn' : 'Excel – nie rozpoznałem formatu: przy imporcie zapytam, co to za plik', ok: true }
     }
     if (name.endsWith('.csv') || name.endsWith('.txt')) {
       const k = detectMbankCsv(await decodeText(file))
@@ -131,12 +134,28 @@ export class ImportNeedsDecision extends Error {
   }
 }
 
-export async function importFile(file: File, opt: { force?: boolean } = {}): Promise<string> {
+/** Układ pliku nieznany albo niepewny: nic nie zapisano, użytkownik wskazuje format i kolumny. */
+export class ImportNeedsMapping extends Error {
+  constructor(public file: File, public sheets: Sheet[], public need: XtbNeed) {
+    super(need.recognized ? `nie wszystkie kolumny rozpoznane (${need.reasons.join('; ')})` : 'nie rozpoznano formatu pliku')
+  }
+}
+
+export type ImportOptions = { force?: boolean; layout?: Partial<XtbLayout>; remember?: boolean }
+
+export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
-    if (!detectXtb(sheets)) throw new Error('Nieznany plik xlsx (obsługiwany: eksport historii konta XTB).')
-    const l = parseXtbLedger(sheets, file.name)
+    const aliases = await getMeta<Aliases>('columnAliases', {})
+    const res = resolveXtb(sheets, file.name, aliases, opt.layout)
+    if ('need' in res) throw new ImportNeedsMapping(file, sheets, res.need)
+    const l = parseXtbLedger(sheets, file.name, res.layout)
+    if (opt.layout && opt.remember !== false) {
+      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
+      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
+      await setMeta('columnAliases', a)
+    }
     const prefix = `xtb:${l.number}:`
     const accountKey = `XTB|${l.number}`
     const r = reconcileXtb(l)
@@ -144,10 +163,10 @@ export async function importFile(file: File, opt: { force?: boolean } = {}): Pro
     const oldTx = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
     const rawCount = await db.raw.where('account').equals(accountKey).count()
     const risk = xtbReplaceRisk(oldTx, rawCount, l, r)
-    if (risk.reasons.length && !opt.force) throw new ImportNeedsDecision(file, accountKey, `XTB ${l.currency} (${l.number})`, risk)
-    const account = await ensureAccount('XTB', l.number)
+    if (risk.reasons.length && !opt.force) throw new ImportNeedsDecision(file, accountKey, `XTB ${l.wrapper ?? l.currency} (${l.number})`, risk)
+    const account = await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
     const accRow = await db.accounts.get(account)
-    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.currency}` })
+    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
     let added = 0, removed = 0
     await db.transaction('rw', db.tx, db.raw, async () => {
       // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
@@ -177,10 +196,11 @@ export async function importFile(file: File, opt: { force?: boolean } = {}): Pro
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
     const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], account)
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
+      : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
     const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${opt.force && risk.reasons.length ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}` : ''
-    return `XTB ${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
+    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)

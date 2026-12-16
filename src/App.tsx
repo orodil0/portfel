@@ -12,6 +12,7 @@ import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
+import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
 import { MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
 import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
@@ -105,7 +106,7 @@ function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
-type Held = import('./importer').ImportNeedsDecision
+type Held = import('./importer').ImportNeedsDecision | MappingHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = []
   const subs = new Set<() => void>()
@@ -138,6 +139,7 @@ async function importFiles(picked: File[]) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
+      if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
       const msg = String(e?.message ?? e)
       await imp.recordFileFailure(f, msg).catch(() => {})
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
@@ -156,13 +158,31 @@ function ImportLog() {
     <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
-      {held.map(h => <HeldImport key={h.file.name + h.file.size} h={h} />)}
+      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )
 }
 
+/** Nieznany lub niepewny układ pliku: użytkownik wskazuje format i kolumny, potem import z tym układem. */
+function MappingImport({ h }: { h: MappingHeld }) {
+  const submit = async (layout: import('./core/parsers/xtbLedger').XtbLayout, remember: boolean) => {
+    const imp = await import('./importer')
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { layout, remember }))) }
+    catch (e: any) {
+      if (e instanceof imp.ImportNeedsDecision) { importLog.release(h, `⏸ ${h.file.name}: układ przyjęty, import wstrzymany – wybierz, co zrobić (poniżej)`); importLog.hold(e); return }
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`)
+    }
+  }
+  const skip = async () => {
+    const imp = await import('./importer')
+    await imp.recordFileFailure(h.file, h.need.recognized ? 'nietypowy układ kolumn – pominięty przez użytkownika' : 'nierozpoznany format pliku').catch(() => {})
+    importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (wpis w Transakcje › Do poprawy)`)
+  }
+  return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
+}
+
 /** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
-function HeldImport({ h }: { h: Held }) {
+function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
   const r = h.risk
   const [busy, setBusy] = useState(false)
   const [sure, setSure] = useState(false)

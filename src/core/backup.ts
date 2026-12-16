@@ -31,6 +31,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   reportDates: mapOf(x => typeof x === 'string'),
   /** Korekty wpisów z importu XTB (extId → zmienione pola); przetrwają ponowny import. */
   txEdits: mapOf(isObj),
+  /** Nazwy kolumn i arkuszy wskazane przez użytkownika przy nieznanym układzie pliku (pole → nagłówki). */
+  columnAliases: mapOf(x => Array.isArray(x) && x.every(y => typeof y === 'string')),
   /** Wpłaty na IKE/IKZE/OKI w roku wpisane ręcznie (opakowanie|rok → zł). */
   wrapperPaid: mapOf(x => typeof x === 'number' && x >= 0),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
@@ -45,6 +47,7 @@ export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout']
 export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
+  columnAliases: 'mapowanie kolumn importu',
 }
 
 export interface BackupCheck {
