@@ -5,8 +5,8 @@ import { cash, open, sheets } from './fixtures/xtbSample'
 
 // Odczyt xlsx i pdf.js zastępujemy – testujemy logikę importu na prawdziwym Dexie (fake-indexeddb).
 vi.mock('read-excel-file/universal-single-thread', () => ({ default: async (f: { sheets: Sheet[] }) => f.sheets }))
-vi.mock('pdfjs-dist', () => ({ GlobalWorkerOptions: {} }))
-vi.mock('pdfjs-dist/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
+vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 
 const { db } = await import('../src/db')
 const { importFile, ImportNeedsDecision } = await import('../src/importer')

@@ -116,7 +116,10 @@ const importLog = (() => {
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
 
-async function importFiles(files: File[]) {
+async function importFiles(picked: File[]) {
+  // najpierw raporty stanu (PDF), potem historie – wtedy już pierwszy import porównuje historię z raportem,
+  // a wynik nie zależy od kolejności wybrania plików
+  const files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
   const out: string[] = []
   importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
   let imp: typeof import('./importer')
@@ -765,6 +768,8 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
 
 const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowano', warning: 'zaimportowano – sprawdź', mismatch: 'niezgodność z raportem' }
 const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
+const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
+  db.issues.update(i.id!, { status, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 /** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
@@ -792,9 +797,10 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
             {i.status === 'open' ? <>
               {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
               {i.account && !i.proposal && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
-              <button onClick={() => db.issues.update(i.id!, { status: 'fixed' })}>Poprawione</button>
-              <button onClick={() => db.issues.update(i.id!, { status: 'ignored' })}>Pomiń</button>
-            </> : <button onClick={() => db.issues.update(i.id!, { status: 'open' })}>Otwórz ponownie</button>}
+              <button onClick={() => setStatus(i, 'fixed', 'oznaczone przez Ciebie jako poprawione')}>Poprawione</button>
+              <button onClick={() => setStatus(i, 'ignored', 'pominięte przez Ciebie')}>Pomiń</button>
+            </> : <button onClick={() => setStatus(i, 'open', 'otwarte ponownie przez Ciebie')}>Otwórz ponownie</button>}
+            {(i.history?.length ?? 0) > 1 && <details className="small"><summary>Historia ({i.history!.length})</summary>{i.history!.map((h, j) => <div key={j}>{date(h.at)} · {STATUS_PL[h.status]} · {h.why}</div>)}</details>}
           </div>
         </div>))}
     </div>
@@ -810,7 +816,7 @@ function Transactions({ m }: { m: Model }) {
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
   const first = activeAccounts(m.accounts.values())[0]?.key
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
-    onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
+    onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id, history: [...(fixing.history ?? []), { at: new Date().toISOString(), status: 'fixed', why: 'poprawione transakcją z propozycji' }] }) }} />
   const fix = (i: ImportIssue) => {
     setFixing(i)
     if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
