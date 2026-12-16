@@ -362,10 +362,13 @@ function Portfolio({ m }: { m: Model }) {
   }
   return (
     <>
-      <div className="card viewbar"><label>Widok
-        <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-        <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span>
-        <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
+      {/* Pasek narzędzi przyklejony do góry ekranu: wybór portfela; miejsce na kolejne przełączniki */}
+      <div className="toolbar" role="toolbar" aria-label="Widok portfela">
+        <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
+          <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+        <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}</span>
+        <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
+      </div>
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
       <WrapperCheck m={m} />
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
