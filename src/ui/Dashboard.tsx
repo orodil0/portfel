@@ -197,7 +197,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
-        <section className="kpi"><span>Wynik od początku</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete ? zl(perf.result) : '—'}</b>
+        <section className="kpi"><span>Wynik od początku{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete ? zl(perf.result) : '—'}</b>
           <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Procent od wniesionych pieniędzy; rocznie = XIRR. Kliknij, żeby zobaczyć rozbicie na rachunki.">{pc(perf.resultPct)}{perf.xirr !== null && <> · {pc(perf.xirr * 100)}/rok</>} ›</a> : 'brak danych o wpłatach'}</span></section>
         {summary ? <>
           <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
