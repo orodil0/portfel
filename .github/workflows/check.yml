@@ -1,0 +1,22 @@
+name: Sprawdzenie PR
+# Plan A3: testy, kontrola typów i budowanie przy każdym PR – osobno od publikacji (Deploy działa tylko na main).
+on:
+  pull_request: {}
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Kontrola typów
+        run: npx tsc --noEmit -p .
+      - name: Testy
+        run: npm test
+      - name: Budowanie
+        run: npm run build
