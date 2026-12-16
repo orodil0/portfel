@@ -34,6 +34,8 @@ export interface Performance {
   deposits: number; withdrawals: number; transfersIn: number; openingInKind: number; netInvested: number
   holdingsValue: number; cashValue: number; endValue: number; missingPrices: number
   result: number; resultPct: number | null; xirr: number | null
+  /** Suma wniesionych pieniędzy i papierów (podstawa % wyniku). */
+  paidIn: number
   parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
   /** Wolne środki per rachunek i waluta. */
   cash: { account: string; currency: string; amount: number; pln: number; fromReport?: string }[]
@@ -75,6 +77,10 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
     else if (e.type === 'TRANSFER' && !whole) { transfersIn += e.pln; flows.push({ date: e.date, amount: -e.pln }) }
   }
   const mine = holdings.filter(h => keep(h.account))
+  // pozycje z raportu o znanym koszcie (obligacje: liczba × 100 zł, koszt wpisany ręcznie) wchodzą do wyniku:
+  // koszt jak wniesiony w dniu zakupu, wartość dziś – reszta raportu (bez kosztu, gotówka) zostaje poza wynikiem
+  const known = mine.filter(h => h.fromReport && h.value !== null && h.gain !== null)
+  for (const h of known) { openingInKind += h.cost; flows.push({ date: h.firstLot, amount: -h.cost }) }
   const holdingsValue = mine.reduce((s, h) => s + (h.value ?? 0), 0)
   const missingPrices = mine.filter(h => h.value === null).length
   const cash: Performance['cash'] = [...bal].filter(([, v]) => Math.abs(v) > 0.005).map(([k, amount]) => {
@@ -85,18 +91,21 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   for (const r of rep) if (r.cash) { const c = r.cashCurrency ?? 'PLN', pln = c === 'PLN' ? r.cash : r.cash * fx.rate(c, r.asOf, false); cash.push({ account: r.account, currency: c, amount: r.cash, pln, fromReport: r.asOf }) }
   const cashValue = cash.reduce((s, c) => s + c.pln, 0)
   const endValue = holdingsValue + cashValue
-  const untracked = mine.filter(h => h.fromReport).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => c.fromReport).reduce((s, c) => s + c.pln, 0)
+  const untracked = mine.filter(h => h.fromReport && !known.includes(h)).reduce((s, h) => s + (h.value ?? 0), 0) + cash.filter(c => c.fromReport).reduce((s, c) => s + c.pln, 0)
   const netInvested = deposits + withdrawals + transfersIn + openingInKind
+  const paidIn = deposits + Math.max(0, transfersIn) + openingInKind
   const result = endValue - untracked - netInvested
   if (endValue - untracked > 0) flows.push({ date: today, amount: endValue - untracked })
 
   const ev = engine.cash.filter(e => keep(e.account))
   const sum = (...types: string[]) => ev.filter(e => types.includes(e.type)).reduce((s, e) => s + e.pln, 0)
   const realized = engine.sales.filter(s => keep(s.account)).reduce((s, x) => s + x.income, 0)
-  const unrealized = mine.filter(h => !h.fromReport).reduce((s, h) => s + (h.gain ?? 0), 0)
+  const unrealized = mine.filter(h => !h.fromReport || known.includes(h)).reduce((s, h) => s + (h.gain ?? 0), 0)
   const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
   parts.other = result - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
-    result, resultPct: netInvested > 0 ? (result / netInvested) * 100 : null, xirr: xirr(flows), parts, cash,
+    // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
+    // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
+    result, resultPct: paidIn > 0 ? (result / paidIn) * 100 : null, paidIn, xirr: xirr(flows), parts, cash,
     untracked, untrackedAccounts: [...new Set(rep.map(r => r.account))] }
 }

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { Point } from '../core/sources/types'
 
 export interface Line { name: string; color: string; points: Point[]; dash?: boolean }
-const pct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(1).replace('.', ',')}%`
+const pct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`
 
 /** Skumulowany wynik w % od początku okresu: jedna oś, linia zero, podpisy na końcach, kursor z podpowiedzią. */
 export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: number }) {
