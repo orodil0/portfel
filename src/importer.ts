@@ -161,11 +161,25 @@ export class ImportNeedsMapping extends Error {
   }
 }
 
+/** #71 (etap C): rachunek z pliku CSV, którego nie ma w aplikacji – do decyzji: nowy rachunek czy dopisanie do istniejącego ręcznego. */
+export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[] }
+export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
+/** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
+export class ImportNeedsAccount extends Error {
+  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[]) {
+    super(`plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
+  }
+}
+/** Trwałe przekierowania rachunku z pliku na istniejący rachunek (meta 'accountAliases'): ponowny import trafia w to samo miejsce. */
+export type AccountAliases = Record<string, string>
+
 /** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
 export interface ReplaceConsent { account: string; ids: number[]; raw: number }
 const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
 /** `force`: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent). Samo `true` nie wystarcza do usunięcia danych. */
-export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean }
+export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean
+  /** #71: decyzja z karty wyboru rachunku: rachunek z pliku → rachunek docelowy (ten sam klucz = nowy, osobny rachunek). */
+  accounts?: AccountAliases }
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -287,13 +301,15 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const rows = parseCsv(text)
     const batch = hash(text)
     let n = 0, same = 0, warn = 0
+    // #71 C: nowy rachunek z pliku może być historią rachunku dodanego ręcznie – pytamy przed zapisem, a odpowiedź pamiętamy
+    const route = await routeAccounts(file, rows, opt.accounts)
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
     // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
     // klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
     await db.transaction('rw', db.tx, db.accounts, db.issues, async () => {
       const seen = new Map<string, number>()
       const plan = rows.map((r, i) => {
-        const account = `${r.broker}|${r.number}`
+        const account = route.target(`${r.broker}|${r.number}`)
         const { broker, number, ...rest } = r
         const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
         const k = (seen.get(base) ?? 0) + 1
@@ -325,15 +341,53 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
       for (const [account, count] of perAccount) await assertNotArchived(account, count)
-      for (const p of plan) await ensureAccount(p.r.broker, p.r.number)
+      for (const p of plan) if (p.account === `${p.r.broker}|${p.r.number}`) await ensureAccount(p.r.broker, p.r.number) // przekierowany wiersz trafia na istniejący rachunek
       for (const [id, ch] of migrate) await db.tx.update(id, ch)
       await db.tx.bulkAdd(fresh)
       n = fresh.length
       for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
     })
-    return `CSV: ${n} nowych transakcji (z ${rows.length})${same ? `, ${same} już było w aplikacji` : ''}${issuesNote(warn)}`
+    await route.remember()
+    return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
+}
+
+/** Ustala rachunek docelowy dla każdego rachunku z pliku CSV (#71 C). Rzuca ImportNeedsAccount, gdy potrzebna jest decyzja. */
+async function routeAccounts(file: File, rows: { broker: string; number: string; symbol?: string }[], decided: AccountAliases = {}) {
+  const accounts = await db.accounts.toArray(), have = new Map(accounts.map(a => [a.key, a]))
+  const saved = await getMeta<AccountAliases>('accountAliases', {})
+  const inFile = new Map<string, NewFileAccount>()
+  for (const r of rows) {
+    const key = `${r.broker}|${r.number}`
+    const e = inFile.get(key) ?? { key, broker: r.broker, number: r.number, rows: 0, symbols: [] }
+    e.rows++; if (r.symbol && !e.symbols.includes(r.symbol)) e.symbols.push(r.symbol)
+    inFile.set(key, e)
+  }
+  // przekierowanie działa tylko na istniejący, niezarchiwizowany rachunek; inaczej wracamy do pytania
+  const valid = (to: string | undefined) => !!to && !!have.get(to) && !have.get(to)!.archived
+  const map = new Map<string, string>()
+  const unknown: NewFileAccount[] = []
+  for (const [key, e] of inFile) {
+    if (have.has(key)) { map.set(key, key); continue }
+    const d = decided[key] ?? saved[key]
+    if (d === key || valid(d)) map.set(key, d!)
+    else unknown.push(e)
+  }
+  const manual = accounts.filter(a => a.manual && !a.archived)
+  if (unknown.length && manual.length) {
+    const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
+    const targets: ManualTarget[] = []
+    for (const a of manual) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
+    throw new ImportNeedsAccount(file, unknown, targets)
+  }
+  for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
+  const moved = [...map].filter(([from, to]) => from !== to)
+  return {
+    target: (key: string) => map.get(key) ?? key,
+    note: moved.length ? ` – dopisano do: ${moved.map(([, to]) => have.get(to)!.label).join(', ')}` : '',
+    remember: async () => { if (moved.some(([from, to]) => saved[from] !== to)) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(moved) }) },
+  }
 }
 
 async function importMbank(text: string, fileName: string): Promise<string> {

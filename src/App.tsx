@@ -142,7 +142,7 @@ function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
-type Held = import('./importer').ImportNeedsDecision | MappingHeld
+type Held = import('./importer').ImportNeedsDecision | import('./importer').ImportNeedsAccount | MappingHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = []
   const subs = new Set<() => void>()
@@ -175,6 +175,7 @@ async function importFiles(picked: File[]) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
+      if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: nowy rachunek w pliku – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
       const msg = String(e?.message ?? e)
       await imp.recordFileFailure(f, msg).catch(() => {})
@@ -194,7 +195,7 @@ function ImportLog() {
     <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
-      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
+      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={h.file.name + h.file.size} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )
 }
@@ -215,6 +216,41 @@ function MappingImport({ h }: { h: MappingHeld }) {
     importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (wpis w Transakcje › Do poprawy)`)
   }
   return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
+}
+
+/** #71 (etap C): plik wskazuje rachunek, którego nie ma w aplikacji, a są rachunki dodane ręcznie – użytkownik wybiera cel. Nic nie zapisano. */
+function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount }) {
+  const [pick, setPick] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    const imp = await import('./importer')
+    const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.key]))
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { accounts }))) }
+    catch (e: any) {
+      if (e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: rachunki zmieniły się od wyświetlenia pytania – wybierz jeszcze raz`); importLog.hold(e); return }
+      const msg = String(e?.message ?? e)
+      await imp.recordFileFailure(h.file, msg).catch(() => {})
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
+    }
+  }
+  return (
+    <div className="held">
+      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>
+      {h.unknown.map(u => { const to = h.manual.find(m => m.key === pick[u.key]); return (
+        <div key={u.key} style={{ marginBottom: 8 }}>
+          <label>{u.broker} {u.number} · {u.rows} {u.rows === 1 ? 'wiersz' : u.rows % 10 >= 2 && u.rows % 10 <= 4 && (u.rows % 100 < 12 || u.rows % 100 > 14) ? 'wiersze' : 'wierszy'}{u.symbols.length > 0 && ` · ${u.symbols.slice(0, 5).join(', ')}${u.symbols.length > 5 ? '…' : ''}`}
+            <select aria-label={`Rachunek docelowy dla ${u.broker} ${u.number}`} value={pick[u.key] ?? u.key} onChange={e => setPick({ ...pick, [u.key]: e.target.value })} disabled={busy}>
+              <option value={u.key}>Nowy, osobny rachunek ({u.broker} {u.number})</option>
+              {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (stan ręczny z ${date(m.stateAsOf)})` : ''}</option>)}
+            </select></label>
+          {to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
+        </div>) })}
+      <p className="muted">Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.</p>
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button className="primary" onClick={run} disabled={busy}>Zaimportuj</button>
+    </div>
+  )
 }
 
 /** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
