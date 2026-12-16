@@ -477,6 +477,8 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   const rows = assets(hs, !bondsApart, true)
   const known = rows.filter(a => a.gain !== null)
   const tot = { value: rows.reduce((s, a) => s + (a.value ?? 0), 0), cost: known.reduce((s, a) => s + a.cost, 0), gain: known.reduce((s, a) => s + a.gain!, 0) }
+  // gotówka między walorami według wartości (a nie na końcu tabeli) – ta sama lista co w wartości portfela
+  const lines = [...rows.map(a => ({ asset: a as typeof rows[number] | null, cash: null as Performance['cash'][number] | null, v: a.value ?? 0 })), ...cash.map(c => ({ asset: null, cash: c, v: c.pln }))].sort((x, y) => y.v - x.v)
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
   if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
@@ -487,7 +489,12 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       <div className="scroll"><table className="t">
         <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Kurs</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
         <tbody>
-          {rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
+          {lines.map(l => { if (l.cash) { const c = l.cash; return (
+            <tr key={c.account + c.currency}><td><b>Gotówka {c.currency}</b><div className="muted small">wolne środki</div>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
+              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
+              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r">{zl(c.pln)}</td>
+              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>) }
+            const a = l.asset!, h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
               <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
@@ -496,16 +503,11 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
               <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <> · śr. {pct(a.annualPct)}/rok</>}</div>{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td></tr>) })}
-          {cash.map(c => (
-            <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
-              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r">{zl(c.pln)}</td>
-              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>))}
         </tbody>
         <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Gotówka (wolne środki na rachunkach) jest w tabeli według wartości, bez kosztu i zysku.</p>
     </div>)
 }
 
