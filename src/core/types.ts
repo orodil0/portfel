@@ -32,6 +32,8 @@ export interface Tx {
   amount: number             // zdarzenia gotówkowe, znak jak na rachunku
   source: 'xtb' | 'mbank' | 'csv' | 'manual' | 'opening'
   extId?: string
+  /** Plik, z którego pochodzi wpis (import CSV) – do wykrywania niejednoznacznych powtórzeń. */
+  file?: string
   note?: string
 }
 
@@ -43,6 +45,8 @@ export interface SnapshotPos {
   noPrice?: boolean
 }
 export interface Snapshot { account: string; broker: string; number: string; asOf: string; positions: SnapshotPos[]; cash?: number
+  /** Waluta salda `cash` (domyślnie PLN). */
+  cashCurrency?: string
   /** Stan wpisany ręcznie przez użytkownika (plan B2). */
   manual?: boolean
   /** Poprzedni stan tego rachunku – do przywrócenia po zmianie. */
@@ -83,4 +87,6 @@ export interface ImportIssue extends ImportProblem {
   at: string
   status: 'open' | 'fixed' | 'ignored'
   fixTxId?: number
+  /** Historia zmian statusu (#10 B): kiedy, na jaki, dlaczego. */
+  history?: { at: string; status: 'open' | 'fixed' | 'ignored'; why: string }[]
 }

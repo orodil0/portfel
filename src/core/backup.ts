@@ -3,6 +3,8 @@
  * Czysta logika bez bazy: co wchodzi do kopii, jak sprawdzić plik przed zapisem.
  */
 
+import { TX_TYPES } from './types'
+
 export const BACKUP_VERSION = 2
 
 /** Tabele danych w kopii. `tx` i `accounts` są wymagane, reszta mogła nie istnieć w starszych kopiach. */
@@ -62,9 +64,8 @@ export function checkBackup(d: unknown): BackupCheck {
     if (!Array.isArray(s) || !s.every(isObj)) throw new Error(`Uszkodzona kopia: sekcja „${t}” ma zły format.`)
     counts[t] = s.length
   }
-  for (const [i, x] of (d.tx as Record<string, unknown>[]).entries())
-    if (typeof x.account !== 'string' || typeof x.date !== 'string' || typeof x.type !== 'string')
-      throw new Error(`Uszkodzona kopia: transakcja nr ${i + 1} bez rachunku, daty lub typu.`)
+  const problems = checkRows(d)
+  if (problems.length) throw new Error(`Uszkodzona kopia: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? ` (i ${problems.length - 5} więcej)` : ''}.`)
   let settings: Record<string, unknown> | null = null
   if (version === 2) {
     if (!isObj(d.settings)) throw new Error('Uszkodzona kopia: brak sekcji ustawień.')
@@ -80,4 +81,55 @@ export function checkBackup(d: unknown): BackupCheck {
 /** Czy klucz meta jest sklasyfikowany (ustawienie, pamięć podręczna albo lokalny). */
 export function knownMetaKey(k: string) {
   return SETTINGS_KEYS.includes(k) || LOCAL_KEYS.includes(k) || CACHE_KEYS.some(c => c.endsWith(':') ? k.startsWith(c) : k === c)
+}
+
+/** Klucze główne tabel (jak w bazie) – powtórzony klucz nadpisałby wiersz po cichu. */
+const PK: Record<TableName, (r: Record<string, unknown>) => unknown> = {
+  tx: r => r.id, accounts: r => r.key, raw: r => r.key, snapshots: r => r.account, prices: r => r.symbol,
+  losses: r => r.year, issues: r => r.id, valuations: r => r.account === undefined || r.date === undefined ? undefined : `${r.account} ${r.date}`,
+}
+/** Klucze, które muszą być podane (reszta tabel ma klucz nadawany przez bazę). */
+const PK_REQUIRED: TableName[] = ['accounts', 'raw', 'snapshots', 'prices', 'losses', 'valuations']
+const okDate = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v))
+const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+
+/** Sprawdza wiersze: klucze, powiązania z rachunkami, pola wymagane dla typu operacji, daty. */
+export function checkRows(d: Record<string, unknown>): string[] {
+  const out: string[] = []
+  const rows = (t: TableName) => (d[t] as Record<string, unknown>[] | undefined) ?? []
+  for (const t of TABLES) {
+    const seen = new Map<unknown, number>()
+    rows(t).forEach((r, i) => {
+      const k = PK[t](r)
+      if (k === undefined || k === null) { if (PK_REQUIRED.includes(t)) out.push(`${t} nr ${i + 1}: brak klucza`); return }
+      if (seen.has(k)) out.push(`${t} nr ${seen.get(k)! + 1} i ${i + 1}: ten sam klucz ${String(k)}`)
+      else seen.set(k, i)
+    })
+  }
+  const ext = new Map<string, number>()
+  const accounts = new Set(rows('accounts').map(a => a.key))
+  rows('tx').forEach((x, i) => {
+    const n = `transakcja nr ${i + 1}`
+    if (typeof x.account !== 'string' || !accounts.has(x.account)) out.push(`${n}: rachunek ${String(x.account)} nie istnieje w kopii`)
+    if (!okDate(x.date)) out.push(`${n}: błędna data`)
+    if (!TX_TYPES.includes(x.type as any)) out.push(`${n}: nieznany typ ${String(x.type)}`)
+    else if (x.type === 'BUY' || x.type === 'SELL') {
+      if (typeof x.symbol !== 'string' || !x.symbol) out.push(`${n}: kupno/sprzedaż bez papieru`)
+      if (!fin(x.quantity) || (x.quantity as number) <= 0) out.push(`${n}: kupno/sprzedaż bez ilości`)
+      if (!fin(x.price) || (x.price as number) < 0) out.push(`${n}: kupno/sprzedaż bez ceny`)
+    } else if (!fin(x.amount)) out.push(`${n}: brak kwoty`)
+    if (typeof x.currency !== 'string' || !x.currency) out.push(`${n}: brak waluty`)
+    if (typeof x.extId === 'string' && x.extId) {
+      if (ext.has(x.extId)) out.push(`transakcje nr ${ext.get(x.extId)! + 1} i ${i + 1}: ten sam identyfikator importu`)
+      else ext.set(x.extId, i)
+    }
+  })
+  rows('snapshots').forEach((s, i) => {
+    if (!accounts.has(s.account)) out.push(`raport nr ${i + 1}: rachunek ${String(s.account)} nie istnieje w kopii`)
+    if (!okDate(s.asOf)) out.push(`raport nr ${i + 1}: błędna data`)
+    if (!Array.isArray(s.positions)) out.push(`raport nr ${i + 1}: brak listy pozycji`)
+  })
+  rows('valuations').forEach((v, i) => { if (!okDate(v.date)) out.push(`wycena nr ${i + 1}: błędna data`) })
+  rows('prices').forEach((p, i) => { if (!fin(p.price) || !okDate(p.asOf)) out.push(`cena nr ${i + 1}: błędna cena lub data`) })
+  return out
 }

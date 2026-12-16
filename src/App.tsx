@@ -13,6 +13,7 @@ import { syncPrices } from './feedData'
 import { Dashboard } from './ui/Dashboard'
 import { assets, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
+import { reportState } from './core/reports'
 import { CLS_VERIFIED, classify, type Cls } from './core/classify'
 import type { Performance } from './core/performance'
 import { contributions, savings, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from './core/wrappers'
@@ -117,7 +118,10 @@ const importLog = (() => {
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
 
-async function importFiles(files: File[]) {
+async function importFiles(picked: File[]) {
+  // najpierw raporty stanu (PDF), potem historie – wtedy już pierwszy import porównuje historię z raportem,
+  // a wynik nie zależy od kolejności wybrania plików
+  const files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
   const out: string[] = []
   importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
   let imp: typeof import('./importer')
@@ -172,8 +176,8 @@ function HeldImport({ h }: { h: Held }) {
         <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
         {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
       </ul>
-      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku operacje ({r.uncovered.length})</summary>
-        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {u.type === 'BUY' ? 'kupno' : 'sprzedaż'} {u.symbol} × {u.quantity}</div>)}</details>}
+      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku wpisy ({r.uncovered.length})</summary>
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {u.symbol}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
       <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
       <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
@@ -343,6 +347,7 @@ function Portfolio({ m }: { m: Model }) {
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
+      <ReportStates m={m} keep={keep} perf={p} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
   )
@@ -766,6 +771,8 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
 
 const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowano', warning: 'zaimportowano – sprawdź', mismatch: 'niezgodność z raportem' }
 const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
+const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
+  db.issues.update(i.id!, { status, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
 const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 /** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
@@ -793,9 +800,10 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
             {i.status === 'open' ? <>
               {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
               {i.account && !i.proposal && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
-              <button onClick={() => db.issues.update(i.id!, { status: 'fixed' })}>Poprawione</button>
-              <button onClick={() => db.issues.update(i.id!, { status: 'ignored' })}>Pomiń</button>
-            </> : <button onClick={() => db.issues.update(i.id!, { status: 'open' })}>Otwórz ponownie</button>}
+              <button onClick={() => setStatus(i, 'fixed', 'oznaczone przez Ciebie jako poprawione')}>Poprawione</button>
+              <button onClick={() => setStatus(i, 'ignored', 'pominięte przez Ciebie')}>Pomiń</button>
+            </> : <button onClick={() => setStatus(i, 'open', 'otwarte ponownie przez Ciebie')}>Otwórz ponownie</button>}
+            {(i.history?.length ?? 0) > 1 && <details className="small"><summary>Historia ({i.history!.length})</summary>{i.history!.map((h, j) => <div key={j}>{date(h.at)} · {STATUS_PL[h.status]} · {h.why}</div>)}</details>}
           </div>
         </div>))}
     </div>
@@ -811,7 +819,7 @@ function Transactions({ m }: { m: Model }) {
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
   const first = activeAccounts(m.accounts.values())[0]?.key
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
-    onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
+    onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id, history: [...(fixing.history ?? []), { at: new Date().toISOString(), status: 'fixed', why: 'poprawione transakcją z propozycji' }] }) }} />
   const fix = (i: ImportIssue) => {
     setFixing(i)
     if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
@@ -1104,5 +1112,30 @@ function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
       {cur?.previous && <button onClick={restore}>Przywróć poprzedni ({date(cur.previous.asOf)})</button>}{' '}
       <button onClick={onDone}>Anuluj</button>
     </div>
+  )
+}
+
+/** #9 B: bieżąca wycena rachunku obok ostatniego stanu z raportu (data, źródło, papiery + gotówka). Do kontroli – nie sumujemy. */
+function ReportStates({ m, keep, perf }: { m: Model; keep: (a: string) => boolean; perf: Performance }) {
+  const rows = m.snapshots.filter(s => keep(s.account) && m.accounts.has(s.account)).map(s => {
+    const r = reportState(s, m.engine, m.fx)
+    const hs = m.holdings.filter(h => h.account === s.account)
+    const now = hs.reduce((t, h) => t + (h.value ?? 0), 0) + perf.cash.filter(c => c.account === s.account).reduce((t, c) => t + c.pln, 0)
+    return { s, r, now, missing: hs.filter(h => h.value === null).length }
+  })
+  if (!rows.length) return null
+  return (
+    <details className="card"><summary><b>Stan z ostatnich raportów</b> <span className="small muted">– do porównania z bieżącą wyceną, nie dodaje się do sumy</span></summary>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th className="l">Raport</th><th>Papiery</th><th>Gotówka</th><th>Razem z raportu</th><th>Wycena bieżąca</th></tr></thead>
+        <tbody>{rows.map(({ s, r, now, missing }) => <tr key={s.account}>
+          <td className="l">{m.engine.label(s.account)}</td>
+          <td className="l">{s.manual ? 'stan ręczny' : s.broker} · {date(s.asOf)}</td>
+          <td className="r">{r.securities === null ? `${zl(r.securitiesKnown)} + brak ceny` : zl(r.securities)}</td>
+          <td className="r">{r.cash === null ? 'nieznana' : zl(r.cash)}</td>
+          <td className="r">{r.total === null ? '—' : zl(r.total)}</td>
+          <td className="r">{zl(now)}{missing > 0 && <div className="muted">bez {missing} poz.</div>}</td>
+        </tr>)}</tbody></table></div>
+      <p className="small muted">Wartości z raportu w zł po kursie NBP z dnia raportu. Różnica między raportem a bieżącą wyceną to nie tylko zmiana cen – także wpłaty, wypłaty i transakcje po dacie raportu.</p>
+    </details>
   )
 }
