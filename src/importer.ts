@@ -3,7 +3,7 @@ import * as pdfjs from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { db } from './db'
 import { detectXtb, type Sheet } from './core/parsers/xtb'
-import { parseXtbLedger, reconcileXtb } from './core/parsers/xtbLedger'
+import { parseXtbLedger, reconcileXtb, xtbReplaceRisk, type XtbReplaceRisk } from './core/parsers/xtbLedger'
 import { detectMbank, detectPko, linesFromItems, parseMbank, parsePko } from './core/parsers/pdf'
 import { parseCsv } from './core/parsers/csv'
 import { rowProposal, spinOffProposal } from './core/issues'
@@ -116,21 +116,36 @@ async function decodeText(file: File) {
   try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('windows-1250').decode(buf) }
 }
 
-export async function importFile(file: File): Promise<string> {
+/** Import wstrzymany przed jakąkolwiek zmianą danych – użytkownik decyduje (audyt #8). */
+export class ImportNeedsDecision extends Error {
+  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk) {
+    super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
+  }
+}
+
+export async function importFile(file: File, opt: { force?: boolean } = {}): Promise<string> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
     if (!detectXtb(sheets)) throw new Error('Nieznany plik xlsx (obsługiwany: eksport historii konta XTB).')
     const l = parseXtbLedger(sheets, file.name)
+    const prefix = `xtb:${l.number}:`
+    const accountKey = `XTB|${l.number}`
+    const r = reconcileXtb(l)
+    // Najpierw ocena (tylko odczyt): czy zastąpienie danych z wersji 0.1 jest bezpieczne.
+    const oldTx = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
+    const rawCount = await db.raw.where('account').equals(accountKey).count()
+    const risk = xtbReplaceRisk(oldTx, rawCount, l, r)
+    if (risk.reasons.length && !opt.force) throw new ImportNeedsDecision(file, accountKey, `XTB ${l.currency} (${l.number})`, risk)
     const account = await ensureAccount('XTB', l.number)
     const accRow = await db.accounts.get(account)
     if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.currency}` })
-    const prefix = `xtb:${l.number}:`
-    let added = 0
+    let added = 0, removed = 0
     await db.transaction('rw', db.tx, db.raw, async () => {
       // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
       const old = (await db.tx.where('account').equals(account).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
       await db.tx.bulkDelete(old.map(t => t.id!))
+      removed = old.length
       await db.raw.where('account').equals(account).delete()
       const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
       const fresh = l.tx.filter(t => !have.has(t.extId))
@@ -138,7 +153,6 @@ export async function importFile(file: File): Promise<string> {
       added = fresh.length
     })
     for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
-    const r = reconcileXtb(l)
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const known = new Set(l.tx.map(t => t.symbol))
     const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)
@@ -149,7 +163,11 @@ export async function importFile(file: File): Promise<string> {
     if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
     const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], account)
-    return `XTB ${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${ok ? 'stan zgodny z raportem XTB' : 'niezgodność z raportem XTB'}${issuesNote(n)}`
+    const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
+      : !ok ? 'niezgodność z raportem XTB'
+      : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
+    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${opt.force && risk.reasons.length ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}` : ''
+    return `XTB ${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)

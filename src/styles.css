@@ -61,3 +61,5 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch } .t .r { text-align: right } .t .l, .t th.l { text-align: left } .t td .small { font-weight: 400 } .t tfoot th { border-bottom: 0; font-weight: 600 }
 .t input { width: 100%; min-width: 110px; font-size: 13px; padding: 4px 6px }
 .cash-edit { display: inline-flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 220px } .cash-edit input { width: 110px; font-size: 14px; padding: 4px 6px } .cash-edit .muted { flex-basis: 100%; text-align: right }
+.held { border-top: 1px solid var(--line, #e5e5e5); margin-top: 8px; padding-top: 8px; }
+.held ul { margin: 4px 0; padding-left: 18px; }

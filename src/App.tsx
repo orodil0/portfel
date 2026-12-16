@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { db, exportAll, importAll, wipe, getMeta, setMeta } from './db'
+import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
+import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, createOpening, reconcile, syncOpenings, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
-import { TX_PL, TX_TYPES, WRAPPERS, type ImportIssue, type Tx, type TxType } from './core/types'
+import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
@@ -48,7 +50,7 @@ export default function App() {
 
   if (accepted === undefined) return null
   if (!accepted) return <Welcome />
-  const empty = model && model.tx.length === 0 && model.snapshots.length === 0
+  const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
 
   return (
     <div className="app">
@@ -56,6 +58,7 @@ export default function App() {
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}</div>}
       <main>
         <ImportLog />
+        <SettingsCheckBanner />
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} />}
@@ -97,15 +100,18 @@ function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
+type Held = import('./importer').ImportNeedsDecision
 const importLog = (() => {
-  let lines: string[] = [], busy = false
+  let lines: string[] = [], busy = false, held: Held[] = []
   const subs = new Set<() => void>()
-  let snap = { lines, busy }
-  const emit = () => { snap = { lines, busy }; subs.forEach(f => f()) }
+  let snap = { lines, busy, held }
+  const emit = () => { snap = { lines, busy, held }; subs.forEach(f => f()) }
   return {
     subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f) } },
     get: () => snap,
-    set: (l: string[], b = busy) => { lines = l; busy = b; emit() },
+    set: (l: string[], b = busy) => { lines = l; busy = b; if (!l.length) held = []; emit() },
+    hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
+    release: (h: Held, line: string) => { held = held.filter(x => x !== h); lines = [...lines, line]; emit() },
   }
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
@@ -123,23 +129,55 @@ async function importFiles(files: File[]) {
   for (const [i, f] of files.entries()) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+      if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       const msg = String(e?.message ?? e)
       await imp.recordFileFailure(f, msg).catch(() => {})
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
     }
   }
   const bad = out.filter(l => l.startsWith('⚠') || l.includes('do sprawdzenia')).length
-  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠')).length} z ${files.length} plików zaimportowanych${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
+  const held = out.filter(l => l.startsWith('⏸')).length
+  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠') || l.startsWith('⏸')).length} z ${files.length} plików zaimportowanych${held ? `, ${held} wstrzymanych do Twojej decyzji` : ''}${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
 }
 
 /** Wynik ostatniego importu – widoczny na każdej zakładce, dopóki użytkownik go nie zamknie. */
 function ImportLog() {
-  const { lines, busy } = useImportLog()
+  const { lines, busy, held } = useImportLog()
   if (!lines.length) return null
   return (
-    <div className={`card small${lines.some(l => l.startsWith('⚠')) ? ' warn' : ''}`}>
+    <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
+      {held.map(h => <HeldImport key={h.file.name + h.file.size} h={h} />)}
+    </div>
+  )
+}
+
+/** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
+function HeldImport({ h }: { h: Held }) {
+  const r = h.risk
+  const [busy, setBusy] = useState(false)
+  const [sure, setSure] = useState(false)
+  const force = async () => {
+    setBusy(true)
+    try { const imp = await import('./importer'); importLog.release(h, '✓ ' + (await imp.importFile(h.file, { force: true }))) }
+    catch (e: any) { importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
+  }
+  return (
+    <div className="held">
+      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Zastąpienie mogłoby usunąć dotychczasową historię rachunku <b>{h.label}</b>.</p>
+      <ul>
+        <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
+        <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
+        {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
+      </ul>
+      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku operacje ({r.uncovered.length})</summary>
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {u.type === 'BUY' ? 'kupno' : 'sprzedaż'} {u.symbol} × {u.quantity}</div>)}</details>}
+      <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
+      {!sure ? <button className="danger" onClick={() => setSure(true)} disabled={busy}>Zastąp mimo to…</button>
+        : <button className="danger" onClick={force} disabled={busy}>Tak, usuń {r.oldCount} starych operacji i zaimportuj plik</button>}
     </div>
   )
 }
@@ -685,8 +723,8 @@ function OkiCard({ m }: { m: Model }) {
 const blank = (account: string): Tx => ({ account, date: new Date().toISOString().slice(0, 16), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
-  const [t, setT] = useState<Tx>({ ...init, date: init.date.slice(0, 16) })
-  const set = (k: keyof Tx, v: any) => setT({ ...t, [k]: v })
+  const [t, setT] = useState<Tx>(() => ({ ...init, date: init.date.slice(0, 16), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
+  const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
   const cashType = !['BUY', 'SELL'].includes(t.type)
   const save = async () => {
     const row = { ...t, date: new Date(t.date).toISOString(), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
@@ -698,7 +736,8 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
     <div className="card form">
       <h3>{t.id ? 'Edytuj transakcję' : 'Nowa transakcja'}</h3>
       <label>Rachunek<select value={t.account} onChange={e => set('account', e.target.value)}>
-        {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select></label>
+        {[...m.accounts.values()].filter(a => !a.archived || a.key === t.account).map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select></label>
+      {m.accounts.get(t.account)?.archived && <p className="small warn">Rachunek jest w archiwum. Zmiana jego historii zmienia też podatek i wyniki z przeszłości.</p>}
       <div className="two">
         <label>Typ<select value={t.type} onChange={e => set('type', e.target.value as TxType)}>{TX_TYPES.map(x => <option key={x} value={x}>{TX_PL[x]}</option>)}</select></label>
         <label>Data<input type="datetime-local" value={t.date} onChange={e => set('date', e.target.value)} /></label>
@@ -765,7 +804,7 @@ function Transactions({ m }: { m: Model }) {
   const [acc, setAcc] = useState('')
   const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
-  const first = [...m.accounts.keys()][0]
+  const first = activeAccounts(m.accounts.values())[0]?.key
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={id => { if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id }) }} />
   const fix = (i: ImportIssue) => {
@@ -781,8 +820,8 @@ function Transactions({ m }: { m: Model }) {
       <div className="card row">
         <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
         <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
-          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}</option>)}</select>
-        <button className="primary" disabled={!first} onClick={() => setEdit(blank(first))}>+ Dodaj</button>
+          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
+        <button className="primary" disabled={!first} title={first ? '' : 'Najpierw dodaj rachunek w zakładce Więcej'} onClick={() => setEdit(blank(first))}>+ Dodaj</button>
       </div>
       <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
       <div className="card list">
@@ -841,17 +880,11 @@ function More({ m }: { m: Model | null }) {
   const prices = useLive(() => db.prices.toArray()) ?? []
   const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
   const [ps, setPs] = useState(''), [pp, setPp] = useState(0), [pc, setPc] = useState('PLN')
+  const [restore, setRestore] = useState<Restore | null>(null)
   return (
     <>
       <ImportBox />
-      <div className="card"><h3>Rachunki</h3>
-        {accounts.map(a => (
-          <div key={a.key} className="row">
-            <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
-            <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
-          </div>))}
-        <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
-      </div>
+      <AccountsCard accounts={accounts} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
         {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => db.losses.delete(l.year)}>Usuń</button></div>)}
         <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
@@ -870,12 +903,15 @@ function More({ m }: { m: Model | null }) {
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
+      {restore && <RestorePreview r={restore} onClose={() => setRestore(null)} />}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <button onClick={async () => download(`portfel_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj dane</button>{' '}
         <label className="btn">Importuj kopię<input type="file" accept=".json" hidden onChange={async e => {
-          const f = e.target.files?.[0]; if (!f) return
-          if (confirm('Zastąpić wszystkie dane na tym urządzeniu danymi z pliku?')) { try { await importAll(JSON.parse(await f.text())) } catch (x: any) { alert(x.message) } }
+          const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
+          let d: unknown
+          try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
+          try { setRestore({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
         }} /></label>{' '}
         <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
       </div>
@@ -883,5 +919,117 @@ function More({ m }: { m: Model | null }) {
       <div className="card small muted"><p>Portfel – wersja 0.1. Szacunki podatkowe według stanu prawnego na 2026 r.: FIFO, kursy NBP D-1, 19%.
         Aplikacja nie jest doradztwem podatkowym ani inwestycyjnym. Dane nie opuszczają urządzenia.</p></div>
     </>
+  )
+}
+
+const TABLE_LABEL: Record<TableName, string> = {
+  tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
+  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny',
+}
+interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
+
+/** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
+function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
+  const { check: c, local } = r
+  const current = useLive(async () => Object.fromEntries((await db.meta.bulkGet(SETTINGS_KEYS)).filter(Boolean).map(m => [m!.key, m!.value])))
+  const [v1, setV1] = useState<'keep' | 'defaults'>('keep')
+  const [miss, setMiss] = useState<'clear' | 'keep'>('clear')
+  const [err, setErr] = useState<string | null>(null)
+  const lostMissing = c.missing.filter(t => local[t] > 0)
+  const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
+  return (
+    <div className="card warn"><h3>Przywrócić kopię?</h3>
+      <p className="small">Plik {r.name}{c.exportedAt && <>, z dnia {date(c.exportedAt)}</>} (wersja {c.version}). Zastąpi dane na tym urządzeniu:</p>
+      <table className="t small"><thead><tr><th className="l">Dane</th><th>Na urządzeniu</th><th>W kopii</th></tr></thead><tbody>
+        {(Object.keys(TABLE_LABEL) as TableName[]).map(t => <tr key={t}><td className="l">{TABLE_LABEL[t]}</td><td className="r">{local[t]}</td><td className="r">{c.missing.includes(t) ? 'brak sekcji' : c.counts[t]}</td></tr>)}
+      </tbody></table>
+      {c.settings ? <>
+        <p className="small">Ustawienia wpływające na wyniki zostaną wzięte z kopii (brak w kopii = wartość domyślna):</p>
+        <table className="t small"><tbody>{SETTINGS_KEYS.filter(k => k !== 'settingsUnconfirmed').map(k => <tr key={k}><td className="l">{SETTING_LABEL[k]}</td><td>{show(current?.[k])} → {show(c.settings![k])}</td></tr>)}</tbody></table>
+      </> : <>
+        <p className="small"><b>Starsza kopia bez ustawień</b> (stawka podatku, JDG, OKI, ręczne klasyfikacje, kursy zapasowe). Nie da się ich odczytać z pliku. Wyniki zostaną oznaczone do sprawdzenia, dopóki nie potwierdzisz ustawień.</p>
+        <label className="check small"><input type="radio" checked={v1 === 'keep'} onChange={() => setV1('keep')} /> zostaw ustawienia z tego urządzenia</label>
+        <label className="check small"><input type="radio" checked={v1 === 'defaults'} onChange={() => setV1('defaults')} /> przywróć wartości domyślne</label>
+      </>}
+      {lostMissing.length > 0 && <>
+        <p className="small">Kopia nie zawiera sekcji: {lostMissing.map(t => `${TABLE_LABEL[t]} (${local[t]} na urządzeniu)`).join(', ')}. Brak sekcji to nie to samo co pusta lista.</p>
+        <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
+        <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
+      </>}
+      <p className="small muted">Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
+      {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
+      <button onClick={async () => download(`portfel_przed_przywroceniem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj obecne dane</button>{' '}
+      <button className="danger" onClick={async () => { try { await importAll(r.data, { v1Settings: v1, missing: miss }); onClose() } catch (x: any) { setErr(x.message) } }}>Przywróć</button>{' '}
+      <button onClick={onClose}>Anuluj</button>
+    </div>
+  )
+}
+
+/** Po przywróceniu kopii bez ustawień: wyniki zależne od parametrów wymagają sprawdzenia. */
+function SettingsCheckBanner() {
+  const flag = useLive(() => getMeta('settingsUnconfirmed', false))
+  if (!flag) return null
+  return (
+    <div className="card warn small">⚠ Przywrócona kopia nie zawierała ustawień. Wyniki zależne od stawki podatku, JDG, kwalifikacji OKI, klasyfikacji i kursów zapasowych wymagają sprawdzenia (zakładki IKE/IKZE i Więcej).{' '}
+      <button onClick={() => db.meta.delete('settingsUnconfirmed')}>Sprawdziłem, ustawienia są poprawne</button></div>
+  )
+}
+const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
+
+/** Rachunki: ręczne dodanie, zmiana nazwy i opakowania, archiwum (plan B1). */
+function AccountsCard({ accounts }: { accounts: Account[] }) {
+  const [adding, setAdding] = useState(false)
+  const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
+  const [err, setErr] = useState<string | null>(null)
+  const [asking, setAsking] = useState<{ a: Account; left: ReturnType<typeof leftovers> } | null>(null)
+  const active = accounts.filter(a => !a.archived), archived = accounts.filter(a => a.archived)
+  const add = async () => {
+    try {
+      const k = newAccountKey(f.broker, f.number, new Set(accounts.map(a => a.key)))
+      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, currency: f.currency, manual: true })
+      setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
+    } catch (e: any) { setErr(e.message) }
+  }
+  const archive = async (a: Account) => {
+    const left = leftovers(await db.tx.where('account').equals(a.key).toArray(), a.key)
+    if (left.positions.length || left.cash.length) setAsking({ a, left })
+    else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
+  }
+  return (
+    <div className="card"><h3>Rachunki</h3>
+      {active.map(a => (
+        <div key={a.key} className="row">
+          <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
+          <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
+        </div>))}
+      {!active.length && <p className="small muted">Brak rachunków. Zaimportuj plik od brokera albo dodaj rachunek ręcznie.</p>}
+      {asking && <div className="held small">
+        <p>Na rachunku <b>{asking.a.label}</b> według historii coś jeszcze zostało:
+          {[...asking.left.positions.map(p => ` ${p.symbol} × ${p.quantity}`), ...asking.left.cash.map(c => ` ${zl(c.amount)} ${c.currency}`)].join(',')}.</p>
+        <p className="muted">Po archiwizacji ta wartość dalej liczy się w sumie portfela, ale rachunek nie przyjmuje nowych operacji. Zwykle lepiej najpierw dopisać sprzedaż lub wypłatę.</p>
+        <button onClick={() => setAsking(null)}>Anuluj</button>{' '}
+        <button className="danger" onClick={async () => { await db.accounts.update(asking.a.key, { archived: new Date().toISOString().slice(0, 10) }); setAsking(null) }}>Archiwizuj mimo to</button>
+      </div>}
+      {!adding ? <button onClick={() => setAdding(true)}>+ Dodaj rachunek</button> : <div className="form">
+        <div className="two">
+          <label>Instytucja<input value={f.broker} onChange={e => setF({ ...f, broker: e.target.value })} placeholder="np. Bossa, Revolut, bank" /></label>
+          <label>Nazwa<input value={f.label} onChange={e => setF({ ...f, label: e.target.value })} placeholder="np. Konto emerytalne" /></label>
+        </div>
+        <div className="three">
+          <label>Numer (opcjonalnie)<input value={f.number} onChange={e => setF({ ...f, number: e.target.value })} placeholder="końcówka wystarczy" /></label>
+          <label>Waluta<select value={f.currency} onChange={e => setF({ ...f, currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>Opakowanie<select value={f.wrapper} onChange={e => setF({ ...f, wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select></label>
+        </div>
+        {err && <p className="small">⚠ {err}</p>}
+        <button className="primary" onClick={add}>Zapisz rachunek</button>{' '}<button onClick={() => { setAdding(false); setErr(null) }}>Anuluj</button>
+        <p className="small muted">Numer jest potrzebny tylko po to, żeby późniejszy import od tego brokera trafił na ten sam rachunek (wpisz pełny numer z wyciągu).</p>
+      </div>}
+      {archived.length > 0 && <details className="small"><summary>Archiwum ({archived.length})</summary>
+        {archived.map(a => <div key={a.key} className="row"><span>{a.label} · od {a.archived}</span><button onClick={() => db.accounts.update(a.key, { archived: undefined })}>Przywróć</button></div>)}
+        <p className="muted">Historia rachunków z archiwum zostaje w podatku, wynikach i wykresach. Nie można dodawać na nich nowych operacji.</p>
+      </details>}
+      <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
+    </div>
   )
 }
