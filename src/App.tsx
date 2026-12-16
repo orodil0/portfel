@@ -346,6 +346,7 @@ function Portfolio({ m }: { m: Model }) {
         <span className="small muted">Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków.</span>
         <button onClick={() => setEditing(!editing)}>⚙ Układ pulpitu</button></div>
       {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
+      <WrapperCheck m={m} />
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
       <MissingCosts holdings={hs} />
@@ -388,6 +389,21 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
       <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>
+    </div>)
+}
+
+/** Rachunki z importu, których rodzaju (zwykły, IKE, IKZE, OKI) użytkownik jeszcze nie potwierdził – od tego zależy podatek i limity. */
+function WrapperCheck({ m }: { m: Model }) {
+  const todo = [...m.accounts.values()].filter(a => !a.archived && !a.wrapperSet)
+  if (!todo.length) return null
+  return (
+    <div className="card warn"><h3>Sprawdź rodzaj rachunków ({todo.length})</h3>
+      <p className="small">Rodzaj rachunku decyduje o podatku (IKE, IKZE i OKI bez podatku Belki) i licznikach limitów. Aplikacja podpowiada go z pliku, ale decyzja należy do Ciebie. Zmienisz go też później w Więcej › Rachunki.</p>
+      {todo.map(a => <div key={a.key} className="row">
+        <span>{a.label}</span>
+        <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+        <button onClick={() => db.accounts.update(a.key, { wrapperSet: true })}>Potwierdź: {a.wrapper}</button>
+      </div>)}
     </div>)
 }
 
@@ -1052,7 +1068,7 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
   const add = async () => {
     try {
       const k = newAccountKey(f.broker, f.number, new Set(accounts.map(a => a.key)))
-      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, currency: f.currency, manual: true })
+      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, wrapperSet: true, currency: f.currency, manual: true })
       setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
     } catch (e: any) { setErr(e.message) }
   }
@@ -1066,7 +1082,7 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
       {active.map(a => (
         <div key={a.key} className="row">
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
-          <select value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
+          <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
           <button onClick={() => setStateFor(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
           <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
         </div>))}

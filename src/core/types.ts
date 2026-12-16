@@ -15,7 +15,9 @@ export interface Account { key: string; broker: string; number: string; label: s
   /** Waluta rachunku (ręczne rachunki). */
   currency?: string
   /** Data archiwizacji: historia zostaje w podatku i wynikach, rachunek nie przyjmuje nowych operacji. */
-  archived?: string }
+  archived?: string
+  /** Rodzaj rachunku wybrał/potwierdził użytkownik – import go już nie zmienia (bez tego to tylko propozycja z pliku). */
+  wrapperSet?: boolean }
 
 export interface Tx {
   id?: number

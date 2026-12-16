@@ -18,7 +18,10 @@ const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; 
 
 export async function ensureAccount(broker: string, number: string, wrapper: Account['wrapper'] = 'Zwykły') {
   const key = `${broker}|${number}`
-  if (!(await db.accounts.get(key))) await db.accounts.put({ key, broker, number, label: `${broker} …${number.slice(-4)}`, wrapper })
+  const cur = await db.accounts.get(key)
+  if (!cur) await db.accounts.put({ key, broker, number, label: `${broker} …${number.slice(-4)}`, wrapper })
+  // plik może doprecyzować propozycję (np. „IKZE WPŁATA” w mBanku), ale nigdy nie zmienia wyboru użytkownika
+  else if (!cur.wrapperSet && wrapper !== 'Zwykły' && cur.wrapper === 'Zwykły') await db.accounts.update(key, { wrapper })
   return key
 }
 
@@ -252,7 +255,6 @@ export async function importFile(file: File, opt: { force?: boolean } = {}): Pro
 async function importMbank(text: string, fileName: string): Promise<string> {
   const f = parseMbankCsv(text)
   const account = await ensureAccount('mBank', f.number, f.ikze ? 'IKZE' : 'Zwykły')
-  if (f.ikze) await db.accounts.update(account, { wrapper: 'IKZE' })
   let added = 0
   await db.transaction('rw', db.tx, async () => {
     const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
