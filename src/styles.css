@@ -47,7 +47,7 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .num { font-variant-numeric: tabular-nums }
 .hero { background: #18181b; color: #fff; border-radius: 14px; padding: 18px 16px 14px; margin: 10px 0 } .hero .small { color: #9c9c96 }
 .hero .big { font-size: 28px; font-weight: 600 } .hero .row { align-items: baseline } .hero .up-pos { color: #6ee79a; font-weight: 600 } .hero .up-neg { color: #ff8a80; font-weight: 600 }
-.seg.dark { background: #2a2a2e; padding: 4px; border-radius: 10px; margin-top: 12px; gap: 2px; flex-wrap: nowrap } .seg.dark button { flex: 1; background: none; border: 0; color: #b8b8b2 } .seg.dark button.on { background: #fff; color: #18181b }
+.seg.dark { background: #2a2a2e; padding: 4px; border-radius: 10px; margin-top: 12px; gap: 2px; flex-wrap: wrap } .seg.dark button { flex: 1; background: none; border: 0; color: #b8b8b2 } .seg.dark button.on { background: #fff; color: #18181b }
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin: 10px 0 } @media (min-width: 900px) { .tiles { grid-template-columns: repeat(4, minmax(0,1fr)) } }
 .tiles .kpi span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis } .tiles .kpi b { font-size: 19px; display: block }
 .spark { width: 100%; height: 22px; margin-top: 4px } .spark path { fill: none; stroke: var(--muted); stroke-width: 2 } .spark .stroke-pos { stroke: var(--pos) } .spark .stroke-neg { stroke: var(--neg) } .row-spark { width: 60px; flex: none }
@@ -82,3 +82,4 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .donut { width: 170px; height: 170px; flex: none } .donut path { cursor: default; transition: opacity .15s }
 .donut-t { font-size: 8px; fill: var(--muted) } .donut-v { font-size: 11px; font-weight: 600; fill: var(--text) }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 8px; vertical-align: -1px }
+.card.update { border-color: var(--accent) }

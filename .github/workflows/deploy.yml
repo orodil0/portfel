@@ -1,40 +1,24 @@
 name: Deploy
-# Aplikacja + dzienny plik notowań. Notowania leżą na osobnej gałęzi "data", żeby nie zaśmiecać historii kodu.
+# Publikacja aplikacji na GitHub Pages razem z ostatnio zapisanymi notowaniami (gałąź "data").
+# Notowania odświeża osobny workflow "Notowania"; po jego udanym przebiegu publikujemy ponownie.
 on:
   push: { branches: [main] }
-  schedule: [{ cron: "30 17 * * 1-5" }]   # dni robocze, 18:30 czasu polskiego zimą (po sesji GPW)
-  workflow_dispatch:
-    inputs:
-      back_chunk:
-        description: "Ile dni historii GPW dociągnąć wstecz w tym uruchomieniu (2600 ≈ do 2019 w jednym przebiegu, ok. 40 min)"
-        default: "365"
-permissions: { contents: write, pages: write, id-token: write }
+  workflow_run: { workflows: [Notowania], types: [completed] }
+  workflow_dispatch: {}
+permissions: { contents: read, pages: write, id-token: write }
 concurrency: { group: deploy, cancel-in-progress: false }
 jobs:
   build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with: { ref: main }
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - name: Pobierz zapisane notowania (gałąź data)
-        id: data
-        run: |
-          git fetch origin data:data 2>/dev/null && git worktree add public/data data || (git worktree add --orphan -b data public/data && echo "nowa gałąź data")
-          # Odświeżamy przy harmonogramie i ręcznym uruchomieniu, a przy zmianie kodu tylko wtedy, gdy notowań jeszcze nie ma.
-          if [ "${{ github.event_name }}" != push ] || [ ! -f public/data/q/index.json ]; then echo "refresh=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Odśwież notowania
-        if: steps.data.outputs.refresh == 'true'
-        run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "${{ inputs.back_chunk || '365' }}"
-      - name: Zapisz notowania
-        if: steps.data.outputs.refresh == 'true'
-        working-directory: public/data
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git diff --cached --quiet || git commit -q -m "Notowania $(date -u +%F)"
-          git push -q origin data
+        with: { node-version: 22, cache: npm }
+      - name: Dołącz zapisane notowania (gałąź data)
+        run: git fetch origin data:data 2>/dev/null && git worktree add public/data data || echo "brak gałęzi data – publikacja bez notowań"
       - run: npm ci
       - run: npm test
       - run: npm run build
