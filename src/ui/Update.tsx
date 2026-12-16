@@ -23,15 +23,10 @@ export function ReloadButton({ primary }: { primary?: boolean }) {
   return <button className={primary ? 'primary' : ''} disabled={busy} onClick={() => { setBusy(true); reloadInterface() }}>{busy ? 'Przeładowuję…' : 'Przeładuj interfejs'}</button>
 }
 
-export function UpdateBanner() {
-  const next = useNewVersion()
-  if (!next) return null
-  return (<div className="card update" role="status"><div className="row"><span><b>Jest nowa wersja aplikacji.</b> <span className="small muted">Twoje dane zostają na urządzeniu – wymieniany jest tylko interfejs.</span></span><ReloadButton primary /></div></div>)
-}
-
-export function VersionCard() {
-  const next = useNewVersion()
-  return (<div className="card"><h3>Wersja aplikacji</h3>
+/** Kafelek „Wersja aplikacji” (zakładka Więcej): tu pojawia się też informacja o nowej wersji – bez osobnego kafelka na górze. */
+export function VersionCard({ next }: { next: string | null }) {
+  return (<div className={'card' + (next ? ' update' : '')} role={next ? 'status' : undefined}><h3>Wersja aplikacji</h3>
+    {next && <p><b>Jest nowa wersja aplikacji.</b> <span className="small muted">Twoje dane zostają na urządzeniu – wymieniany jest tylko interfejs.</span></p>}
     <div className="row"><span className="small">Wczytana wersja: <b>{BUILD}</b>{next ? <> · na serwerze jest nowsza: <b>{next}</b></> : BUILD !== 'dev' && <> · aktualna</>}</span><ReloadButton primary={!!next} /></div>
     <p className="small muted">Przycisk pobiera świeże pliki interfejsu i wczytuje aplikację od nowa. Dane portfela (operacje, ceny, ustawienia) nie są ruszane.</p></div>)
 }

@@ -14,7 +14,7 @@ import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { QuotesStatus, useQuotes } from './ui/Quotes'
-import { UpdateBanner, VersionCard } from './ui/Update'
+import { useNewVersion, VersionCard } from './ui/Update'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -64,6 +64,8 @@ export default function App() {
   /** Miejsce na pasek widoku na samej górze strony (nad nagłówkiem i komunikatami). */
   const [topbar, setTopbar] = useState<HTMLElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // nowa wersja interfejsu: kropka przy „Więcej”, szczegóły i przycisk w kafelku „Wersja aplikacji”
+  const newVersion = useNewVersion()
   // #57: gdy przeliczenie się nie uda, na ekranie zostaje ostatnie udane – z wyraźną godziną, żeby stare kwoty nie udawały bieżących
   const [built, setBuilt] = useState<string | null>(null)
   const [stale, setStale] = useState(false)
@@ -94,7 +96,6 @@ export default function App() {
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}
         {stale && model && built && <p className="small"><b>Widzisz ostatnie udane wyliczenie z {date(built)}, godz. {new Date(built).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}.</b> Dane zmieniły się od tego czasu – kwoty poniżej mogą być nieaktualne.</p>}</div>}
       <main>
-        <UpdateBanner />
         <ImportLog />
         <SettingsCheckBanner />
         {model && <UnpricedCard m={model} />}
@@ -105,14 +106,15 @@ export default function App() {
             {tab === 'optymalizacja' && <Optimize m={model} />}
             {tab === 'opakowania' && <Wrappers m={model} />}
             {tab === 'transakcje' && <Transactions m={model} />}
-            {tab === 'wiecej' && <More m={model} />}
+            {tab === 'wiecej' && <More m={model} newVersion={newVersion} />}
           </>
         )}
-        {tab === 'wiecej' && !model && <More m={null} />}
+        {tab === 'wiecej' && !model && <More m={null} newVersion={newVersion} />}
       </main>
       <nav className="tabbar">
         {TABS.map(([k, label, icon]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}><span className="ico">{icon}</span>{label}</button>
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)} title={k === 'wiecej' && newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : undefined}>
+            <span className="ico">{icon}{k === 'wiecej' && newVersion && <i className="badge" aria-label="nowa wersja aplikacji" />}</span>{label}</button>
         ))}
       </nav>
     </div>
@@ -1135,7 +1137,7 @@ function ClassCard({ m }: { m: Model }) {
     </details></div>)
 }
 
-function More({ m }: { m: Model | null }) {
+function More({ m, newVersion }: { m: Model | null; newVersion: string | null }) {
   const accounts = useLive(() => db.accounts.toArray()) ?? []
   const losses = useLive(() => db.losses.toArray()) ?? []
   const prices = useLive(() => db.prices.toArray()) ?? []
@@ -1143,7 +1145,7 @@ function More({ m }: { m: Model | null }) {
   const [restore, setRestore] = useState<Restore | null>(null)
   return (
     <>
-      <VersionCard />
+      <VersionCard next={newVersion} />
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
