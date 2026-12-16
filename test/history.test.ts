@@ -62,25 +62,57 @@ describe('#65: wartość i wpłaty w walucie widoku', () => {
   })
 })
 
-import { addSeries, reportedSeries } from '../src/core/history'
-describe('wartość w czasie obejmuje rachunki znane tylko z raportów', () => {
+import { addSeries, reportedSeries, valueLines, inCurrency as inCcy } from '../src/core/history'
+describe('wartość w czasie obejmuje rachunki znane tylko z raportów (#93)', () => {
   const dates = ['2026-01-01', '2026-02-01', '2026-03-01', '2026-04-01']
-  it('rachunek istniejący przed okresem: wartość od pierwszego dnia, bez przepływu; zmiany wyceny to wynik', () => {
+  it('wartość = ostatnia wycena z raportu, bez wygładzania; każda zmiana wyceny jest neutralna dla wyniku', () => {
     const s = reportedSeries([{ points: [{ date: '2025-12-20', value: 1000 }, { date: '2026-02-15', value: 1100 }, { date: '2026-04-01', value: 1200 }] }], dates)
-    expect(s.map(p => Math.round(p.value))).toEqual([1021, 1075, 1131, 1200]) // liniowo między raportami
-    expect(s.map(p => p.flow)).toEqual([0, 0, 0, 0])
+    expect(s.map(p => p.value)).toEqual([1000, 1000, 1100, 1200])
+    expect(s.map(p => p.flow)).toEqual([0, 0, 100, 100])
+    expect(periodGain(s)).toBe(0)
   })
-  it('rachunek pojawia się w trakcie okresu: jego pierwsza wycena liczy się jak wpłata, nie jak zysk', () => {
-    const s = reportedSeries([{ points: [{ date: '2026-02-10', value: 500 }, { date: '2026-03-20', value: 520 }] }], dates)
-    expect(s.map(p => p.value)).toEqual([0, 0, 510, 520])
-    expect(s.map(p => p.flow)).toEqual([0, 0, 500, 0])
-    expect(s[2].flows).toEqual([{ date: '2026-02-10', amount: 500 }])
+  it('rachunek pojawia się w trakcie okresu, potem dopłata: nic z tego nie jest zyskiem', () => {
+    const s = reportedSeries([{ points: [{ date: '2026-02-10', value: 500 }, { date: '2026-03-20', value: 1525 }] }], dates)
+    expect(s.map(p => p.value)).toEqual([0, 0, 500, 1525])
+    expect(periodGain(s)).toBe(0)
+    expect(twr(s).at(-1)!.value).toBeCloseTo(0, 9)
   })
   it('suma z szeregiem z operacji: końcowa wartość = operacje + raporty', () => {
     const tx = [{ date: '2026-01-01', value: 100, flow: 0 }, { date: '2026-02-01', value: 110, flow: 0 }, { date: '2026-03-01', value: 120, flow: 5 }, { date: '2026-04-01', value: 130, flow: 0 }]
     const all = addSeries(tx, reportedSeries([{ points: [{ date: '2025-12-20', value: 1000 }] }, { points: [{ date: '2026-02-10', value: 500 }] }], dates))
     expect(all.map(p => p.value)).toEqual([1100, 1110, 1620, 1630])
     expect(all.map(p => p.flow)).toEqual([0, 0, 505, 0])
+  })
+})
+
+describe('#93: przykład audytora – A z historią, B tylko z wycen', () => {
+  const d = ['2025-01-01', '2025-01-02', '2025-01-03']
+  const A = [1000, 1000, 1100].map((value, i) => ({ date: d[i], value, flow: 0, flows: [] }))
+  const B = reportedSeries([{ points: [0, 500, 525].map((value, i) => ({ date: d[i], value })) }], d)
+  it('A+B: wykres kończy się na 1 625, ale wynik to tylko 100 zł z A; 525 zł to zmiana wyceny B bez rozbicia', () => {
+    const l = valueLines(A, B, () => 1)
+    expect(l.value.map(p => p.value)).toEqual([1000, 1500, 1625])
+    expect(l.paid.map(p => p.value)).toEqual([1000, 1500, 1525])
+    expect(l.result).toBe(100); expect(l.loose).toBe(525); expect(l.flows).toBe(0)
+    expect(l.value.at(-1)!.value - l.paid.at(-1)!.value).toBe(periodGain(A)) // karta wartości = kafel „Wynik w okresie”
+    expect(periodGain(addSeries(A, B))).toBe(100)
+    expect(twr(A).at(-1)!.value).toBeCloseTo(10, 9)
+  })
+  it('A osobno: bez zmian; B osobno: wartość jest, wyniku nie ma', () => {
+    const a = valueLines(A, null, () => 1); expect([a.result, a.loose]).toEqual([100, 0]); expect(a.paid).toEqual(inCcy(A, () => 1).paid)
+    const zero = d.map(date => ({ date, value: 0, flow: 0, flows: [] }))
+    const b = valueLines(zero, B, () => 1); expect(b.value.map(p => p.value)).toEqual([0, 500, 525]); expect([b.result, b.loose]).toEqual([0, 525])
+  })
+  it('okres D1–D2: początek zawiera już 500 zł B; wynik 100 zł z A, zmiana wyceny B 25 zł', () => {
+    const l = valueLines(A.slice(1), reportedSeries([{ points: [0, 500, 525].map((value, i) => ({ date: d[i], value })) }], d.slice(1)), () => 1)
+    expect(l.value[0].value).toBe(1500); expect([l.result, l.loose]).toEqual([100, 25])
+  })
+  it('inna waluta: zmiana kursu na rachunku z raportu nie trafia do wyniku', () => {
+    const rate = (x: string) => (x === d[0] ? 4 : 5)
+    const flat = reportedSeries([{ points: [{ date: d[0], value: 2000 }] }], d)
+    const l = valueLines(A, flat, rate)
+    expect(l.loose).toBeCloseTo(2000 / 5 - 2000 / 4, 9)
+    expect(l.result).toBeCloseTo(1100 / 5 - 1000 / 4, 9)
   })
 })
 
