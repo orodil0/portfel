@@ -298,17 +298,24 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
-  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['map', 'Mapa wyników'],
+  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
   ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['result', 'Wynik od początku'],
   ['leaders', 'Liderzy i maruderzy'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
 const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
-/** Zapisany układ + sekcje dodane w nowszej wersji (na końcu, włączone). */
+/** Zapisany układ + sekcje dodane w nowszej wersji (włączone, w miejscu z domyślnego układu). */
 export const mergeLayout = (saved: Layout | null): Layout => {
   const known = new Set(SECTIONS.map(([id]) => id))
   const base = (saved ?? []).filter(x => known.has(x.id))
-  return [...base, ...DEFAULT_LAYOUT.filter(d => !base.some(b => b.id === d.id))]
+  // nowa sekcja trafia za sekcję, która w domyślnym układzie jest przed nią
+  const out = [...base]
+  DEFAULT_LAYOUT.forEach((d, i) => {
+    if (out.some(b => b.id === d.id)) return
+    const prev = i > 0 ? out.findIndex(b => b.id === DEFAULT_LAYOUT[i - 1].id) : -1
+    out.splice(prev + 1, 0, d)
+  })
+  return out
 }
 
 function LayoutEditor({ layout, onDone }: { layout: Layout; onDone: () => void }) {
