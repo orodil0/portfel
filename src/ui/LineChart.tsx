@@ -3,6 +3,24 @@ import type { Point } from '../core/sources/types'
 
 export interface Line { name: string; color: string; points: Point[]; dash?: boolean }
 const pct = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`
+/** Podpis osi Y: liczby całkowite bez miejsc po przecinku (+10%), ułamki z jednym (+2,5%). */
+export const tickPct = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Number.isInteger(v) ? Math.abs(v) : Math.abs(v).toFixed(1).replace('.', ',')}%`
+const MON = ['sty', 'lut', 'mar', 'kwi', 'maj', 'cze', 'lip', 'sie', 'wrz', 'paź', 'lis', 'gru']
+export const dayPl = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`
+
+/** Podpisy osi czasu: dni (krótki okres), miesiące z rokiem przy styczniu i pierwszym podpisie, albo lata. */
+export function timeTicks(dates: string[], max = 6): { date: string; label: string }[] {
+  if (!dates.length) return []
+  const span = (Date.parse(dates.at(-1)!) - Date.parse(dates[0])) / 864e5
+  const pick = <T,>(xs: T[]) => { const every = Math.max(1, Math.ceil(xs.length / max)); return xs.filter((_, i) => i % every === 0) }
+  if (span <= 62) return pick(dates).map(d => ({ date: d, label: `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]}` }))
+  if (span <= 800) {
+    const starts = dates.filter((d, i) => i > 0 && d.slice(0, 7) !== dates[i - 1].slice(0, 7))
+    return pick(starts).map((d, i, xs) => ({ date: d, label: MON[+d.slice(5, 7) - 1] + (i === 0 || xs[i - 1].slice(0, 4) !== d.slice(0, 4) ? ` ${d.slice(0, 4)}` : '') }))
+  }
+  const years = dates.filter((d, i) => i > 0 && d.slice(0, 4) !== dates[i - 1].slice(0, 4))
+  return pick(years).map(d => ({ date: d, label: d.slice(0, 4) }))
+}
 
 /** Skumulowany wynik w % od początku okresu: jedna oś, linia zero, podpisy na końcach, kursor z podpowiedzią. */
 export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: number }) {
@@ -20,8 +38,7 @@ export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: num
   const step = niceStep((hi - lo) / 4)
   const ticks: number[] = []
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(+v.toFixed(6))
-  const months = dates.filter((d, i) => i === 0 || d.slice(0, 7) !== dates[i - 1].slice(0, 7))
-  const every = Math.max(1, Math.ceil(months.length / 6))
+  const xticks = timeTicks(dates)
   const hd = hover !== null ? dates[hover] : null
   const valAt = (l: Line, d: string) => { let v: number | null = null; for (const p of l.points) { if (p.date <= d) v = p.value; else break } return v }
   // podpisy na końcach linii, rozsunięte, żeby się nie nakładały
@@ -40,15 +57,15 @@ export function LineChart({ lines, height = 200 }: { lines: Line[]; height?: num
       <div className="legend small">{lines.map(l => <span key={l.name}><i style={l.dash ? { borderTop: `2px dashed ${l.color}`, height: 0, borderRadius: 0 } : { background: l.color }} />{l.name}</span>)}</div>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${pct(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
         {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 ? 'zero' : 'grid'} />
-          <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{pct(v).replace(',0', '')}</text></g>)}
-        {months.filter((_, i) => i % every === 0).map(d => <text key={d} x={x(d)} y={H - 6} className="ax">{d.slice(5, 7)}.{d.slice(2, 4)}</text>)}
-        {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={l.dash ? 2 : 2.5} strokeDasharray={l.dash ? '5 4' : undefined} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
+          <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{tickPct(v)}</text></g>)}
+        {xticks.map(t => <text key={t.date} x={x(t.date)} y={H - 6} textAnchor="middle" className="ax">{t.label}</text>)}
+        {lines.map(l => <polyline key={l.name} fill="none" stroke={l.color} strokeWidth={2} strokeDasharray={l.dash ? '5 4' : undefined} strokeLinejoin="round" points={l.points.map(p => `${x(p.date)},${y(p.value)}`).join(' ')} />)}
         {labelY.map(({ l, v, yy }) => <text key={l.name} x={W - R + 6} y={yy + 4} className="end">{pct(v)}</text>)}
         {hd && <g><line x1={x(hd)} x2={x(hd)} y1={T} y2={H - B} className="cross" />
           {lines.map(l => { const v = valAt(l, hd); return v === null ? null : <circle key={l.name} cx={x(hd)} cy={y(v)} r={4} fill={l.color} stroke="var(--card)" strokeWidth={2} /> })}</g>}
         <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)} />
       </svg>
-      {hd && <div className="tip small"><b>{hd}</b>{lines.map(l => { const v = valAt(l, hd); return <div key={l.name}><i style={{ background: l.color }} />{l.name}: {v === null ? '—' : pct(v)}</div> })}</div>}
+      {hd && <div className="tip small"><b>{dayPl(hd)}</b>{lines.map(l => { const v = valAt(l, hd); return <div key={l.name}><i style={{ background: l.color }} />{l.name}: {v === null ? '—' : pct(v)}</div> })}</div>}
     </div>
   )
 }

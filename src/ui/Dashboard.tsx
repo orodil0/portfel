@@ -7,7 +7,7 @@ import { periodGain, pointAt, sampleDates, twr, valueSeries } from '../core/hist
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
-import { LineChart } from './LineChart'
+import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { zl } from '../fmt'
 
@@ -17,7 +17,7 @@ export const BENCH = [
   { id: 'HICP', label: 'Inflacja PL', long: 'Inflacja PL (HICP)', fx: 'PLN' },
 ] as const
 type BenchId = (typeof BENCH)[number]['id']
-const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['1R', 365], ['Max', 0]] as const
+const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['YTD', -1], ['1R', 365], ['3L', 1096], ['5L', 1826], ['Max', 0]] as const
 type PeriodId = (typeof PERIODS)[number][0]
 
 const pc = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(2).replace('.', ',') + '%')
@@ -57,7 +57,11 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
 export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sections, extra }: { m: Model; keep: (a: string) => boolean; summary: boolean; perf: Performance; bondsTogether: boolean; onBonds: (together: boolean) => void
   /** Widoczne sekcje w kolejności wybranej przez użytkownika. */ sections: string[]; extra: Record<string, ReactNode> }) {
   const [bench, setBench] = useState<BenchId>('SP500')
-  const [period, setPeriod] = useState<PeriodId>('3M')
+  const [period, setPeriodRaw] = useState<PeriodId>('3M')
+  /** Własny początek okresu (RRRR-MM-DD) – zastępuje przyciski. */
+  const [customFrom, setCustomFrom] = useState<string | null>(null)
+  const setPeriod = (p: PeriodId) => { setPeriodRaw(p); setCustomFrom(null) }
+  const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
   const [mapMode, setMapMode] = useState<'buy' | 'period'>('buy')
   const { data, err } = useMarket(m, bench, keep)
   const holdings = m.holdings.filter(h => keep(h.account))
@@ -72,21 +76,24 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   if (data && coverage) {
     const earliest = firstTx > coverage ? firstTx : coverage
     const days = PERIODS.find(p => p[0] === period)![1]
-    const want = days ? addDays(today, -days) : earliest
+    const want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : firstTx)
     from = want < earliest ? earliest : want
-    if (from > want) note = `Dane od ${from} – wcześniej brak notowań.`
-    const dates = sampleDates(from, today, days && days <= 182 ? 1 : 3)
+    if (from > want) note = `Wykres od ${dayPl(from)}: ${coverage > firstTx ? `notowania w aplikacji zaczynają się ${dayPl(coverage)}, a Twoje pierwsze operacje są z ${dayPl(firstTx)} (starsze notowania są dociągane stopniowo)` : 'wcześniej nie było operacji'}.`
+    const span = (Date.parse(today) - Date.parse(from)) / 864e5
+    const dates = sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7)
     const priceAt = (s: string, d: string) => { const x = data.prices.get(s); const v = x ? pointAt(x.points, d) : null; return v === null ? null : { value: v, currency: x!.currency ?? 'PLN' } }
     try {
       const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary)
       mine = twr(vs.points); gain = periodGain(vs.points); atCost = vs.atCost
     } catch (e: any) { note = String(e?.message ?? e) }
     const b = summary ? data.bench : null
+    if (summary && !b?.points.length) note += bench === 'HICP' ? ' Nie udało się pobrać danych o inflacji z Eurostatu – spróbuj później.' : ` Brak notowań benchmarku ${meta.label}.`
     if (b?.points.length) try {
       if (bench === 'HICP') {
         bl = dates.map(d => ({ date: d, value: cumulativeInflation(b.points, from, d) })).filter(p => !isNaN(p.value))
         const last = b.points.at(-1)!.date
-        if (last < today.slice(0, 7)) note += ` Inflacja (HICP, Eurostat) znana do ${last}; za późniejsze miesiące przyjęto brak zmian cen.`
+        note += ` Linia inflacji pokazuje, o ile wzrosły ceny (HICP, Eurostat) – tyle portfel musiał zarobić, żeby nie stracić siły nabywczej.`
+        if (last < today.slice(0, 7)) note += ` Inflacja znana do ${last}; za późniejsze miesiące przyjęto brak zmian cen.`
       }
       else {
         const fx = (d: string) => (meta.fx === 'PLN' ? 1 : m.fx.rate(meta.fx, d, false))
@@ -151,7 +158,11 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     trend: (<div key="trend" className="card">
         <div className="row"><h3>{summary ? 'Trend vs benchmark' : 'Trend portfela'}</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}</div>
         {summary && <div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
-        {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--muted)', points: bl, dash: true }] : [])]} />
+        <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}
+          <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
+            <input type="date" aria-label="Własny początek okresu" value={customFrom ?? from} max={today} style={{ width: 'auto' }}
+              onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
+        {mine.length > 1 ? <LineChart lines={[{ name: 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{!hasTx ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {note}
           {atCost.length > 0 && <> Bez notowań, liczone po koszcie: {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}</p>
@@ -159,7 +170,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">
           <button className={mapMode === 'buy' ? 'on' : ''} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
-          <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Zmiana ceny w okresie {period}</button>
+          <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Zmiana ceny w okresie {periodLabel}</button>
           <button className={bondsTogether ? 'on' : ''} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
         </div>
         <div className="treemap" role="img" aria-label={`Pozycje według wartości; kolor to ${mapMode === 'buy' ? 'wynik od zakupu' : 'zmiana ceny w okresie'}`}>
@@ -169,7 +180,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
               title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
               <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
         </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${period}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `zmiana ceny w okresie ${periodLabel}`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
         {rows.map(r => { const rel = !summary || bv === null ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
@@ -186,7 +197,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
         <div className="small">{!hasTx ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? `${zl(gain)} w okresie, bez wpłat i wypłat` : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
-        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
+        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
     </>
