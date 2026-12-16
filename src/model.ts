@@ -2,7 +2,7 @@ import { liveQuery } from 'dexie'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { FX, type FxCache } from './core/fx'
-import { TaxEngine, type Holding } from './core/tax'
+import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
@@ -79,6 +79,7 @@ export async function buildModel(): Promise<Model> {
   const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
   const reportDates = await getMeta<Record<string, string>>('reportDates', {})
+  const divSource = await getMeta<Record<string, DivSource>>('dividendSource', {})
   const tx = applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {}))
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = await getMeta<Record<string, number>>('fxFallback', {})
@@ -98,8 +99,8 @@ export async function buildModel(): Promise<Model> {
   for (;;) {
     const txIn = tx.filter(t => !skip.has(t.account)), snapsIn = snapshots.filter(s => !skip.has(s.account))
     try {
-      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses)
-      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses)
+      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource)
+      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource)
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)

@@ -65,7 +65,7 @@ export default function App() {
   const [stale, setStale] = useState(false)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts'), db.meta.get('reportDates'), db.meta.get('txEdits')]); return Math.random() })
+  const stamp = useLive(async () => { await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.meta.get('fxFallback'), db.meta.get('reportCosts'), db.meta.get('reportDates'), db.meta.get('txEdits'), db.meta.get('dividendSource')]); return Math.random() })
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
@@ -714,9 +714,13 @@ function OpeningBanner({ m, rows }: { m: Model; rows: ReconRow[] }) {
 
 /* ------------------------------------------------------------------ podatek */
 function TaxView({ m }: { m: Model }) {
-  const years = [...new Set([YEAR, ...m.engine.sales.map(s => s.year)])].sort((a, b) => b - a)
-  const [y, setY] = useState(YEAR)
+  const years = m.engine.taxYears(YEAR)
+  const [sel, setY] = useState(YEAR)
+  const y = years.includes(sel) ? sel : YEAR // po przywróceniu kopii albo usunięciu danych wybrany rok może zniknąć
   const p = m.engine.pit38(y)
+  const issues = m.engine.dividendIssues(y)
+  const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
+  const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${s.symbol}`, s => s.income).sort((a, b) => a[1] - b[1])
   const dv = m.engine.dividends(y)
@@ -734,7 +738,7 @@ function TaxView({ m }: { m: Model }) {
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
         <div className="row"><span>Podstawa opodatkowania</span><b>{zl(p.base)}</b></div>
         <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
-        <div className="row"><span>Dywidendy zagraniczne – do dopłaty</span><b>{zl(p.taxDividends)}</b></div>
+        <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
         {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach</span><b>{zl(p.lossToCarry)}</b></div>}
         <p className="muted">FIFO w ramach rachunku, kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
@@ -745,9 +749,17 @@ function TaxView({ m }: { m: Model }) {
       <div className="card"><h3>Wynik wg instrumentu</h3>
         <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
           <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
-      {dv.length > 0 && <div className="card"><h3>Dywidendy</h3>
-        <table className="t small"><thead><tr><th>Symbol</th><th>Brutto</th><th>Pobrany</th><th>Dopłata</th></tr></thead>
-          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{d.symbol}{d.domestic && ' (PL)'}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td><td>{n2(d.due)}</td></tr>)}</tbody></table></div>}
+      {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
+        {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
+          <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
+        {dv.length > 0 && <table className="t small"><thead><tr><th>Symbol</th><th>Brutto</th><th>Pobrany</th><th>Źródło</th><th>Dopłata</th></tr></thead>
+          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{d.symbol}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
+            <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${d.symbol}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
+              <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
+              <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
+            <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table>}
+        <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
+          Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, '﻿data;rachunek;symbol;ilosc;przychod_pln;koszt_pln;dochod_pln\n' +
         sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)].join(';')).join('\n'), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
@@ -811,7 +823,7 @@ function Wrappers({ m }: { m: Model }) {
   if (jdg === undefined || pitRate === undefined || manual === undefined) return null
   const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
   const rows = contributions(m.engine, y, jdg, manual)
-  const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual)
+  const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual, !!jdg)
   const savePaid = async (w: Wrapper, v: string | null) => {
     const next = { ...manual }, k = paidKey(w, y)
     if (v === null || v.trim() === '') delete next[k]
@@ -826,14 +838,16 @@ function Wrappers({ m }: { m: Model }) {
         <div className="kpis">
           <div className="kpi hl"><span>Razem, netto</span><b className={sign(sv.net)}>{zl(sv.net)}</b></div>
           <div className="kpi"><span>Podatek niezapłacony od sprzedaży, dywidend i odsetek</span><b>{zl(sv.realized)}</b></div>
-          <div className="kpi"><span>Zwrot podatku z wpłat na IKZE</span><b>{zl(sv.ikzeRefund)}</b></div>
+          <div className="kpi"><span title="Najwyżej tyle, przy wystarczającym dochodzie do odliczenia; tylko od wpłat do rocznego limitu">Zwrot podatku z wpłat na IKZE (maks.)</span><b>{zl(sv.ikzeRefund)}</b></div>
           <div className="kpi"><span>Belka, której nie zapłacisz od obecnych zysków IKE/OKI</span><b>{zl(sv.unrealized)}</b></div>
           <div className="kpi"><span>Minus {IKZE_EXIT * 100}% przy wypłacie z IKZE</span><b className="neg">{zl(-sv.ikzeExit)}</b></div>
         </div>
         {sv.years.length > 0 && <table className="t small"><thead><tr><th>Rok</th><th>Sprzedaże</th><th>Dywidendy PL i odsetki</th><th>Zwrot IKZE</th><th>Razem</th></tr></thead>
           <tbody>{[...sv.years].reverse().map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table>}
         <p className="small muted">Porównanie z sytuacją, w której te same transakcje byłyby na zwykłym rachunku: FIFO, kursy NBP, 19%.
-          Zwrot z IKZE liczony po Twojej stawce podatku (niżej). Wartość niezrealizowana według bieżących cen. Szacunek, nie doradztwo podatkowe.</p>
+          Zwrot z IKZE liczony po Twojej stawce podatku (niżej), tylko od wpłat do rocznego limitu i przy założeniu, że masz dochód do odliczenia – to górna granica, nie pewna kwota.
+          {sv.years.some(r => r.ikzePaid > r.ikzeDeductible + 0.005) && <b> Wpłaty ponad limit ({sv.years.filter(r => r.ikzePaid > r.ikzeDeductible + 0.005).map(r => r.year).join(', ')}) nie dają odliczenia.</b>}
+          {' '}Limit ({jdg ? 'dla działalności' : 'zwykły'}) stosuję do wszystkich lat według obecnego ustawienia. Wartość niezrealizowana według bieżących cen. Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
@@ -851,7 +865,7 @@ function Wrappers({ m }: { m: Model }) {
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
         <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie (bez bilansu otwarcia). Gdy historia nie jest zaimportowana albo jest niepełna, wpisz łączną kwotę wpłat w roku – zastąpi tę z historii (także w zwrocie podatku z IKZE). Wypłata nie przywraca limitu.</p>
       </div>
-      <Calculator m={m} pitRate={pitRate} />
+      <Calculator m={m} pitRate={pitRate} jdg={!!jdg} />
       <Allocator m={m} jdg={jdg} />
       <OkiCard m={m} />
       <div className="card"><h3>Twoje ustawienia</h3>
@@ -871,7 +885,7 @@ function Wrappers({ m }: { m: Model }) {
 const OKI_KINDS: [OkiKind, string][] = [['inwestycyjne', 'Kwalifikowane'], ['bezpieczne', 'Część bezpieczna'], ['niekwalifikowane', 'Niekwalifikowane']]
 function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind>>('okiOverrides', {})) ?? {} }
 
-function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
+function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boolean }) {
   const ov = useOkiOverrides()
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
@@ -883,7 +897,7 @@ function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
   const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow })
   const z = rows.find(r => r.wrapper === 'Zwykły')!.net
   const num = (v: number, set: (x: number) => void, step = 1) => <input type="number" inputMode="decimal" step={step} value={v} onChange={e => set(e.target.value === '' ? 0 : +e.target.value)} />
-  const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, YEAR, true) ?? Infinity))
+  const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, YEAR, jdg) ?? Infinity))
   return (
     <div className="card"><h3>Co jeśli zainwestuję w opakowaniu?</h3>
       <label>Skąd pieniądze<select value={src} onChange={e => setSrc(+e.target.value)}>
@@ -898,7 +912,7 @@ function Calculator({ m, pitRate }: { m: Model; pitRate: number }) {
           <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table>
       {over.length > 0 && <p className="small warn">Kwota przekracza roczny limit {over.join(' i ')} – w praktyce rozłożysz ją na kilka lat.</p>}
       <p className="small muted">Model uproszczony: stały zwrot, bez prowizji i inflacji, wypłata na końcu okresu (IKE po 60., IKZE po 65. roku życia).
-        Zwrot z IKZE wg stawki z ustawień. Wynik zależy od Twoich założeń – to nie prognoza.</p>
+        Zwrot z IKZE wg stawki z ustawień. Stawka podatku OKI jest potwierdzona tylko dla 2027 r. – dla kolejnych lat to założenie. Wynik zależy od Twoich założeń – to nie prognoza.</p>
     </div>
   )
 }
@@ -935,7 +949,7 @@ function OkiCard({ m }: { m: Model }) {
         <div className="kpi"><span>Kwalifikowane (wszystkie rachunki)</span><b>{zl(sum('inwestycyjne'))}</b></div>
         <div className="kpi"><span>Część bezpieczna</span><b>{zl(sum('bezpieczne'))}</b></div>
         <div className="kpi"><span>Niekwalifikowane</span><b>{zl(sum('niekwalifikowane'))}</b></div>
-        <div className="kpi hl"><span>Podatek OKI rocznie (obecne OKI)</span><b>{zl(t.tax)}</b></div>
+        <div className="kpi hl"><span title="Symulacja: bieżąca wartość zamiast średniej rocznej, stawka z 2027 r.">Podatek OKI rocznie – symulacja (obecne OKI)</span><b>{zl(t.tax)}</b></div>
       </div>
       <details className="small"><summary>Ustaw kwalifikację instrumentów ({syms.length})</summary>
         {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{h.symbol} <span className="muted">{h.region} · {h.exposure}</span></span>

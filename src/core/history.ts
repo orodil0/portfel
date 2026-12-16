@@ -7,7 +7,9 @@ import type { FX } from './fx'
 import type { Point } from './sources/types'
 
 export type PriceAt = (symbol: string, date: string) => { value: number; currency: string } | null
-export interface ValuePoint { date: string; value: number; flow: number }
+export interface ValuePoint { date: string; value: number; flow: number
+  /** Pojedyncze przepływy z datą operacji (zł) – do przeliczenia na inną walutę po kursie z dnia operacji (#65). */
+  flows?: { date: string; amount: number }[] }
 
 const day = (s: string) => s.slice(0, 10)
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -43,19 +45,21 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
   let i = 0
   for (const d of dates) {
     let flow = 0
+    const flows: { date: string; amount: number }[] = []
+    const ext = (date: string, amount: number) => { flow += amount; flows.push({ date, amount }) }
     for (; i < sorted.length && day(sorted[i].date) <= d; i++) {
       const t = sorted[i], s = t.symbol ?? '?', r = rate(t.currency, day(t.date))
       if (t.type === 'BUY') {
         const v = (t.quantity * t.price + t.fee) * r
         add(qty, s, t.quantity); add(cost, s, v)
-        if (t.source === 'opening') flow += v; else add(cash, t.currency, -(t.quantity * t.price + t.fee))
+        if (t.source === 'opening') ext(day(t.date), v); else add(cash, t.currency, -(t.quantity * t.price + t.fee))
       } else if (t.type === 'SELL') {
         const q = qty.get(s) ?? 0
         if (q > 1e-9) add(cost, s, -(cost.get(s) ?? 0) * Math.min(1, t.quantity / q))
         add(qty, s, -t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
       } else {
         add(cash, t.currency, t.amount)
-        if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || (t.type === 'TRANSFER' && !whole)) flow += t.amount * r
+        if (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || (t.type === 'TRANSFER' && !whole)) ext(day(t.date), t.amount * r)
       }
     }
     let value = 0
@@ -66,9 +70,25 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
       else { value += cost.get(s) ?? 0; atCost.add(s) }
     }
     for (const [c, v] of cash) if (Math.abs(v) > 0.005) value += v * rate(c, d)
-    out.push({ date: d, value, flow })
+    out.push({ date: d, value, flow, flows })
   }
   return { points: out, atCost: [...atCost] }
+}
+
+/**
+ * Wartość i „wpłacone netto” w walucie widoku (#65). Wartość przeliczamy po kursie z dnia próbki, a kapitał tak:
+ * wartość z początku okresu zamrożona po kursie z pierwszego dnia, każdy przepływ po kursie z dnia operacji.
+ * Dzięki temu sama zmiana kursu jest wynikiem, a nie „wypłatą”. `rate(d)` = ile zł za jednostkę waluty w dniu d.
+ */
+export function inCurrency(points: ValuePoint[], rate: (date: string) => number): { value: Point[]; paid: Point[] } {
+  const value: Point[] = [], paid: Point[] = []
+  let p = 0
+  points.forEach((pt, i) => {
+    if (!i) p = pt.value / rate(pt.date)
+    else for (const f of pt.flows ?? [{ date: pt.date, amount: pt.flow }]) p += f.amount / rate(f.date)
+    value.push({ date: pt.date, value: pt.value / rate(pt.date) }); paid.push({ date: pt.date, value: p })
+  })
+  return { value, paid }
 }
 
 /** TWR: przepływ traktowany jak wniesiony na początku okresu. Zwraca skumulowany wynik w % dla każdej daty. */

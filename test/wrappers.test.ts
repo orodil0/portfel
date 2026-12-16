@@ -88,3 +88,32 @@ describe('wpłaty wpisane ręcznie', () => {
     expect(contributions(e, 2026, false).find(x => x.wrapper === 'IKE')!.paid).toBe(30000)
   })
 })
+
+describe('#59: zwolnienie OKI – część bezpieczna do 25 tys. zł, łącznie do 100 tys. zł', () => {
+  it('podstawa dla S/I = 25/0, 30/0, 30/50, 30/90, 0/110 tys. zł: 0, 5, 5, 20, 10 tys. zł', () => {
+    const base = (s: number, i: number, n = 0) => okiTax({ bezpieczne: s * 1000, inwestycyjne: i * 1000, niekwalifikowane: n * 1000 }).base
+    expect([base(25, 0), base(30, 0), base(30, 50), base(30, 90), base(0, 110)]).toEqual([0, 5000, 5000, 20000, 10000])
+    expect(base(10, 95)).toBe(5000) // niewykorzystana część bezpieczna powiększa miejsce dla inwestycyjnej
+    expect(base(30, 50, 7)).toBe(12000) // część bez zwolnienia w całości
+    expect(okiTax({ bezpieczne: 30000, inwestycyjne: 0, niekwalifikowane: 0 }).tax).toBeCloseTo(42.5)
+  })
+})
+
+describe('#60: zwrot z IKZE tylko od wpłat do limitu', () => {
+  const real = new TaxEngine(tx, accounts, new FX({}, {}), new Map(), []), hypo = new TaxEngine(tx, asTaxable(accounts), new FX({}, {}), new Map(), [])
+  const refund = (paid: number, jdg: boolean) => savings(real, hypo, 0.19, [], { 'IKZE|2026': paid }, jdg).years.find(y => y.year === 2026)!
+  it('20 000 zł w 2026 przy 19%: najwyżej 2 147,76 zł, a z limitem dla działalności 3 221,64 zł', () => {
+    expect(refund(20000, false).ikzeRefund).toBeCloseTo(2147.76)
+    expect(refund(20000, true).ikzeRefund).toBeCloseTo(3221.64)
+    expect(refund(20000, false)).toMatchObject({ ikzePaid: 20000, ikzeDeductible: 11304 }) // wpis zostaje, ograniczona jest podstawa
+    expect(contributions(real, 2026, false, { 'IKZE|2026': 20000 }).find(r => r.wrapper === 'IKZE')!.over).toBeCloseTo(8696)
+  })
+  it('próg ±0,01 zł', () => {
+    expect(refund(11303.99, false).ikzeDeductible).toBe(11303.99)
+    expect(refund(11304, false).ikzeDeductible).toBe(11304)
+    expect(refund(11304.01, false).ikzeDeductible).toBe(11304)
+  })
+  it('wpłaty z historii bez wpisu ręcznego: 10 000 zł, bez podwojenia', () => {
+    expect(savings(real, hypo, 0.19, [], {}, false).years.find(y => y.year === 2026)!.ikzeRefund).toBeCloseTo(1900)
+  })
+})

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Model } from '../model'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
+import { inCurrency, periodGain, pointAt, sampleDates, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -121,8 +121,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   let valLine: Point[] = [], paidLine: Point[] = [], valNote = ''
   if (vsPts.length > 1) try {
     const r = (d: string) => (valCcy === 'PLN' ? 1 : m.fx.rate(valCcy, d, false))
-    let paid = vsPts[0].value
-    vsPts.forEach((p, i) => { if (i) paid += p.flow; valLine.push({ date: p.date, value: p.value / r(p.date) }); paidLine.push({ date: p.date, value: paid / r(p.date) }) })
+    // kapitał liczony w walucie widoku: start po kursie z pierwszego dnia, każda wpłata i wypłata po kursie z dnia operacji (#65)
+    const c = inCurrency(vsPts, r); valLine = c.value; paidLine = c.paid
   } catch { valLine = []; paidLine = []; valNote = `Brak kursów NBP ${valCcy} dla tego okresu – sprawdź połączenie z internetem.` }
   const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
   const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
@@ -207,7 +207,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
             lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
           : <p className="small muted">{valNote || (!hasTx ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
-        <p className="small muted">Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wartość na początku okresu plus wpłaty minus wypłaty – różnica między liniami to wynik.{valCcy !== 'PLN' && ` Przeliczone na ${valCcy} po średnim kursie NBP z każdego dnia, więc wykres pokazuje też zmiany kursu złotego.`}{atCost.length > 0 && ' Papiery bez notowań liczone po koszcie zakupu.'}
+        <p className="small muted">Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wartość na początku okresu plus wpłaty minus wypłaty – różnica między liniami to wynik.{valCcy !== 'PLN' && ` Wartość przeliczona na ${valCcy} po średnim kursie NBP z każdego dnia, wpłaty i wypłaty po kursie z dnia operacji – zmiana kursu złotego jest więc częścią wyniku, nie przepływem.`}{atCost.length > 0 && ' Papiery bez notowań liczone po koszcie zakupu.'}
           {vsPts.length > 1 && perf.endValue - vsPts.at(-1)!.value > 1 && <> Bez pozycji znanych tylko z raportów brokera (bez historii operacji, np. obligacje i ETF-y z raportu PKO): {zl(perf.endValue - vsPts.at(-1)!.value)} – dla nich nie da się odtworzyć wartości w czasie.</>}</p>
       </div>),
     map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>

@@ -24,6 +24,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   jdg: v => typeof v === 'boolean',
   okiOverrides: mapOf(x => typeof x === 'string'),
   classOverrides: mapOf(isObj),
+  /** Źródło dywidend potwierdzone przez użytkownika (symbol → 'PL' | 'zagranica'), #61. */
+  dividendSource: mapOf(x => x === 'PL' || x === 'zagranica'),
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
   /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
   reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
@@ -40,12 +42,12 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
 }
 export const SETTINGS_KEYS = Object.keys(SETTINGS)
 /** Pamięć podręczna – odtwarzalna z sieci, poza kopią. Klucze z prefiksem kończą się dwukropkiem. */
-export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:']
+export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed']
 /** Lokalne zgody i preferencje widoku tego urządzenia – poza kopią. */
 export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout']
 
 export const SETTING_LABEL: Record<string, string> = {
-  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI',
+  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
   txEdits: 'korekty wpisów z importu', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
