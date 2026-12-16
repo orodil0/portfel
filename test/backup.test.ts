@@ -130,3 +130,36 @@ it('każdy klucz meta używany w kodzie jest sklasyfikowany (ustawienie / pamię
   const unknown = [...keys].filter(k => !knownMetaKey(k) && !['portfel'].includes(k))
   expect(unknown).toEqual([])
 })
+
+describe('#20 weryfikacja: wadliwy raport stanu w kopii nie zastępuje bazy', () => {
+  const base = (snap: unknown) => ({ app: 'portfel', version: 2, settings: {}, tx: [], accounts: [{ key: 'D|a', label: 'A', wrapper: 'Zwykły' }], snapshots: [snap] })
+  const pos = { symbol: 'ABC', name: 'ABC', quantity: 1, price: 10, currency: 'PLN', value: 10, valueCurrency: 'PLN', cost: null }
+  const snap = (over: object = {}) => ({ account: 'D|a', broker: 'D', number: 'a', asOf: '2026-02-02T12:00:00Z', positions: [pos], ...over })
+  const bad: [string, unknown, RegExp][] = [
+    ['pusty element listy pozycji', snap({ positions: [null] }), /raport nr 1, pozycja 1: pusty albo błędny wiersz/],
+    ['pozycja bez waluty wartości', snap({ positions: [{ ...pos, valueCurrency: undefined }] }), /pozycja 1: brak pola valueCurrency/],
+    ['ilość nie jest liczbą', snap({ positions: [{ ...pos, quantity: '5' }] }), /pole quantity/],
+    ['złe wolne środki', snap({ cash: 'dużo' }), /wolne środki/],
+    ['wadliwy poprzedni stan', snap({ previous: snap({ positions: [null] }) }), /poprzedni stan, pozycja 1/],
+  ]
+  for (const [name, s, re] of bad) it(name, async () => {
+    await seed()
+    const before = { ...(await exportAll()), exportedAt: '' }
+    await expect(importAll(base(s))).rejects.toThrow(re)
+    expect({ ...(await exportAll()), exportedAt: '' }).toEqual(before)
+  })
+  it('poprawny raport z poprzednim stanem przechodzi i wraca bez zmian', async () => {
+    const f = base(snap({ cash: 5, previous: snap({ asOf: '2026-01-01T12:00:00Z' }) }))
+    await importAll(f)
+    expect((await roundTrip()).snapshots).toEqual(f.snapshots)
+  })
+  it('poprzednik z innego rachunku (#49) nie blokuje kopii – oba wpisy zostają', async () => {
+    const f = base(snap({ previous: snap({ account: 'D|b' }) }))
+    await importAll(f)
+    expect((await db.snapshots.get('D|a'))!.previous!.account).toBe('D|b')
+  })
+  it('każde ustawienie z kopii ma opis w podglądzie', async () => {
+    const { SETTINGS_KEYS, SETTING_LABEL } = await import('../src/core/backup')
+    expect(SETTINGS_KEYS.filter(k => !SETTING_LABEL[k])).toEqual([])
+  })
+})

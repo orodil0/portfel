@@ -37,6 +37,7 @@ export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], c
     return { symbol, name: name || symbol, quantity, price: r.price, currency: r.currency, value: noPrice ? 0 : +(quantity * r.price!).toFixed(2),
       valueCurrency: r.currency, cost: r.cost, category: r.kind === 'amount' ? 'Aktywo (kwota)' : undefined, ...(noPrice ? { noPrice: true } : {}) }
   })
+  if (previous && previous.account !== a.key) throw new Error('Wczytany stan należy do innego rachunku – zamknij formularz i otwórz go ponownie.')
   const prev = previous ? { ...previous, previous: undefined } : undefined
   return { account: a.key, broker: a.broker, number: a.number, asOf: asOf + 'T23:59:59', positions, ...(cash === null ? {} : { cash }), manual: true, ...(prev ? { previous: prev } : {}) }
 }
@@ -46,3 +47,6 @@ export function rowsFrom(s: Snapshot | undefined): ManualRow[] {
   return (s?.positions ?? []).map(p => ({ kind: p.category === 'Aktywo (kwota)' ? 'amount' : 'units', symbol: p.symbol, name: p.name,
     quantity: p.quantity, price: p.noPrice ? null : p.price ?? (p.quantity ? p.value / p.quantity : null), currency: p.valueCurrency, cost: p.cost }))
 }
+
+/** #49: poprzedni stan zapisany pod rachunkiem, do którego nie należy (skutek dawnego błędu formularza). Nie da się go przywrócić. */
+export const foreignPrevious = (s: Snapshot | null | undefined) => !!s?.previous && s.previous.account !== s.account

@@ -244,6 +244,8 @@ export interface XtbReplaceRisk {
   fileRange: [string, string] | null
   /** Stare wpisy (każdego typu), których nie ma w pliku: dzień + typ + papier + ilość lub kwota. */
   uncovered: { date: string; type: string; symbol: string; quantity?: number; amount?: number }[]
+  /** Stare wpisy bez dokładnego odpowiednika, ale o tej samej sumie dnia co wpisy z pliku (inne pogrupowanie częściowych wykonań) – pokazywane, nie blokują. */
+  ambiguous: number
   /** Powody wątpliwości; pusta lista = zastąpienie bezpieczne. */
   reasons: string[]
 }
@@ -259,32 +261,45 @@ const range = (tx: Tx[]): [string, string] | null => tx.length ? [day(tx.reduce(
 export function xtbReplaceRisk(old: Tx[], rawCount: number, l: XtbLedger, r = reconcileXtb(l)): XtbReplaceRisk {
   const reasons: string[] = []
   const trade = (t: Tx) => t.type === 'BUY' || t.type === 'SELL'
-  /** Suma ilości (kupno/sprzedaż) albo kwot (pozostałe typy) na klucz dzień|typ|papier. */
-  const sums = (tx: Tx[]) => {
-    const m = new Map<string, number>()
-    for (const t of tx) { const k = `${day(t.date)}|${t.type}|${t.symbol ?? ''}`; m.set(k, (m.get(k) ?? 0) + (trade(t) ? t.quantity : t.amount)) }
+  const val = (t: Tx) => trade(t) ? t.quantity : t.amount
+  const eps = (t: Tx) => trade(t) ? 1e-6 : 0.005
+  const group = (tx: Tx[]) => {
+    const m = new Map<string, Tx[]>()
+    for (const t of tx) { const k = `${day(t.date)}|${t.type}|${t.symbol ?? ''}|${t.currency ?? ''}`; m.set(k, [...(m.get(k) ?? []), t]) }
     return m
   }
-  const have = sums(l.tx)
+  // Pokrycie liczymy na wystąpienie (dzień, typ, papier, waluta, kwota/ilość ze znakiem), nie na sumę dnia:
+  // większa wpłata w pliku nie „przykrywa” dwóch mniejszych starych wpisów (#8, weryfikacja po wdrożeniu).
+  const have = group(l.tx)
   const uncovered: XtbReplaceRisk['uncovered'] = []
-  for (const [k, v] of sums(old)) {
-    const [date, type, symbol] = k.split('|'), h = have.get(k) ?? 0
-    const isTrade = type === 'BUY' || type === 'SELL'
-    const missing = isTrade ? v - h : (Math.sign(h) === Math.sign(v) ? Math.sign(v) * Math.max(0, Math.abs(v) - Math.abs(h)) : v)
-    if (Math.abs(missing) < (isTrade ? 1e-6 : 0.01)) continue
-    uncovered.push(isTrade ? { date, type, symbol, quantity: +missing.toFixed(6) } : { date, type, symbol, amount: +missing.toFixed(2) })
+  let ambiguous = 0
+  for (const [k, olds] of group(old)) {
+    const [date, type, symbol] = k.split('|')
+    const pool = [...(have.get(k) ?? [])]
+    const left: Tx[] = []
+    for (const o of olds) {
+      const i = pool.findIndex(n => Math.abs(val(n) - val(o)) < eps(o))
+      if (i >= 0) pool.splice(i, 1); else left.push(o)
+    }
+    if (!left.length) continue
+    const sum = (xs: Tx[]) => xs.reduce((a, t) => a + val(t), 0)
+    // te same papiery/kwoty inaczej pogrupowane (np. częściowe wykonania): suma reszty się zgadza – pokrycie niejednoznaczne, ale nie brak
+    if (pool.length && Math.abs(sum(left) - sum(pool)) < eps(left[0])) { ambiguous += left.length; continue }
+    for (const o of left) uncovered.push(trade(o) ? { date, type, symbol, quantity: +o.quantity.toFixed(6) } : { date, type, symbol, amount: +o.amount.toFixed(2) })
   }
   const asOfDay = day(l.asOf)
-  const after = old.filter(t => day(t.date) > asOfDay)
+  // także wpisy z dnia raportu, ale po jego godzinie (gdy plik podaje chwilę raportu)
+  const after = old.filter(t => day(t.date) > asOfDay || (l.asOfKnown && t.date.length > 10 && l.asOf.length > 10 && day(t.date) === asOfDay && Date.parse(t.date) > Date.parse(l.asOf)))
   if (old.length || rawCount) {
     if (!l.tx.length) reasons.push('plik nie zawiera żadnych operacji')
     if (r.cashDiff === null) reasons.push('brak salda kontrolnego (wiersz Total) – nie da się sprawdzić kompletności')
     else if (Math.abs(r.cashDiff) >= 0.01) reasons.push(`saldo gotówki z pliku różni się od raportu XTB o ${r.cashDiff}`)
     if (r.diffs.length) reasons.push(`liczba papierów nie zgadza się z raportem (${r.diffs.map(d => d.symbol).join(', ')})`)
+    if (l.positionsChecked === false) reasons.push('brak arkusza otwartych pozycji – liczby papierów nie da się sprawdzić')
     if (uncovered.length) reasons.push(`${uncovered.length} dotychczasowych wpisów (operacje lub przepływy gotówki) nie ma w pliku`)
-    if (after.length) reasons.push(`${after.length} dotychczasowych wpisów jest późniejszych niż raport w pliku (${asOfDay})`)
+    if (after.length) reasons.push(`${after.length} dotychczasowych wpisów jest późniejszych niż raport w pliku (${l.asOfKnown ? l.asOf.slice(0, 16).replace('T', ' ') : asOfDay})`)
     const o = range(old), f = range(l.tx)
     if (o && f && o[0] < f[0]) reasons.push(`plik zaczyna się ${f[0]}, a dotychczasowa historia ${o[0]}`)
   }
-  return { oldCount: old.length, rawCount, oldRange: range(old), fileRange: range(l.tx), uncovered, reasons }
+  return { oldCount: old.length, rawCount, oldRange: range(old), fileRange: range(l.tx), uncovered, ambiguous, reasons }
 }

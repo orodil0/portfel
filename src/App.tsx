@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
-import { buildManualReport, rowsFrom, type ManualRow } from './core/manualReport'
+import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
@@ -189,8 +189,12 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
   const [sure, setSure] = useState(false)
   const force = async () => {
     setBusy(true)
-    try { const imp = await import('./importer'); importLog.release(h, '✓ ' + (await imp.importFile(h.file, { force: true }))) }
-    catch (e: any) { importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
+    const imp = await import('./importer')
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { force: h.consent, layout: h.layout, remember: h.remember }))) }
+    catch (e: any) {
+      // zakres zmienił się od wyświetlenia ostrzeżenia: zgoda nieważna, pokaż nowe ostrzeżenie
+      if (e instanceof imp.ImportNeedsDecision) { importLog.release(h, `⏸ ${h.file.name}: zakres zastąpienia się zmienił – sprawdź ostrzeżenie jeszcze raz`); importLog.hold(e); return }
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
   }
   return (
     <div className="held">
@@ -199,6 +203,7 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
         <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
         <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
         {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
+        {r.ambiguous > 0 && <li>Niejednoznaczne: {r.ambiguous} dotychczasowych wpisów nie ma dokładnego odpowiednika w pliku, ale suma z dnia się zgadza (możliwe inne pogrupowanie częściowych transakcji).</li>}
       </ul>
       {r.uncovered.length > 0 && <details><summary>Brakujące w pliku wpisy ({r.uncovered.length})</summary>
         {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {u.symbol}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
@@ -1185,6 +1190,12 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
       setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
     } catch (e: any) { setErr(e.message) }
   }
+  const [stateDirty, setStateDirty] = useState(false)
+  /** Przejście do innego rachunku (albo zamknięcie) przy niezapisanych zmianach wymaga zgody użytkownika. */
+  const openState = (key: string | null) => {
+    if (stateFor && stateDirty && !confirm('W formularzu stanu są niezapisane zmiany. Porzucić je?')) return
+    setStateDirty(false); setStateFor(key)
+  }
   const archive = async (a: Account) => {
     const left = leftovers(await db.tx.where('account').equals(a.key).toArray(), a.key)
     if (left.positions.length || left.cash.length) setAsking({ a, left })
@@ -1196,10 +1207,11 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
         <div key={a.key} className="row">
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
           <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
-          <button onClick={() => setStateFor(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
+          <button onClick={() => openState(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
           <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
         </div>))}
-      {stateFor && accounts.find(a => a.key === stateFor) && <ManualReportForm a={accounts.find(a => a.key === stateFor)!} onDone={() => setStateFor(null)} />}
+      {/* #49: osobna instancja formularza dla każdego rachunku (key) – stan pól nie przechodzi z rachunku na rachunek */}
+      {stateFor && accounts.find(a => a.key === stateFor) && <ManualReportForm key={stateFor} a={accounts.find(a => a.key === stateFor)!} onDirty={setStateDirty} onDone={() => { setStateDirty(false); setStateFor(null) }} />}
       {!active.length && <p className="small muted">Brak rachunków. Zaimportuj plik od brokera albo dodaj rachunek ręcznie.</p>}
       {asking && <div className="held small">
         <p>Na rachunku <b>{asking.a.label}</b> według historii coś jeszcze zostało:
@@ -1232,25 +1244,35 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
 }
 
 /** Ręczny stan rachunku na dzień (plan B2): papiery wg jednostek, aktywa wg kwoty, wolne środki. */
-function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
-  const cur = useLive(async () => (await db.snapshots.get(a.key)) ?? null)
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10))
-  const [rows, setRows] = useState<ManualRow[] | null>(null)
-  const [cash, setCash] = useState('')
+function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
+  const cur = useLive(async () => (await db.snapshots.get(a.key)) ?? null, [a.key])
+  const [asOf, setAsOfRaw] = useState(new Date().toISOString().slice(0, 10))
+  const [rows, setRowsRaw] = useState<ManualRow[] | null>(null)
+  const [cash, setCashRaw] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  const touch = () => onDirty?.(true)
+  const setRows = (r: ManualRow[]) => { setRowsRaw(r); touch() }
+  const setCash = (v: string) => { setCashRaw(v); touch() }
+  const setAsOf = (v: string) => { setAsOfRaw(v); touch() }
   useEffect(() => {
     if (cur === undefined || rows) return
-    setRows(rowsFrom(cur ?? undefined)); if (cur?.cash !== undefined) setCash(String(cur.cash))
+    if (cur && cur.account !== a.key) return // nigdy nie wypełniaj formularza stanem innego rachunku
+    setRowsRaw(rowsFrom(cur ?? undefined)); if (cur?.cash !== undefined) setCashRaw(String(cur.cash))
   }, [cur])
-  if (!rows) return null
+  if (!rows) return <p className="small muted">Wczytuję stan rachunku {a.label}…</p>
   const ccy = a.currency ?? 'PLN'
   const blankRow = (kind: ManualRow['kind']): ManualRow => ({ kind, symbol: '', name: '', quantity: kind === 'amount' ? 1 : 0, price: null, currency: ccy, cost: null })
   const upd = (i: number, k: keyof ManualRow, v: any) => setRows(rows.map((r, j) => j === i ? { ...r, [k]: v } : r))
   const num = (v: string) => v.trim() === '' ? null : +v.replace(',', '.')
+  const prevForeign = foreignPrevious(cur)
   const save = async () => {
     try {
-      const s = buildManualReport(a, asOf, rows, num(cash), cur ?? undefined)
       await db.transaction('rw', db.snapshots, db.prices, async () => {
+        // stan czytany w tej samej transakcji co zapis: poprzednik zawsze należy do tego rachunku
+        const now = (await db.snapshots.get(a.key)) ?? undefined
+        if (now && now.account !== a.key) throw new Error('Zapisany stan należy do innego rachunku – przerwano bez zmian.')
+        const s = buildManualReport(a, asOf, rows, num(cash), now && foreignPrevious(now) ? { ...now, previous: undefined } : now)
+        if (s.account !== a.key || (s.previous && s.previous.account !== a.key)) throw new Error('Niezgodny rachunek stanu – przerwano bez zmian.')
         await db.snapshots.put(s)
         for (const p of s.positions) if (!p.noPrice && p.price !== null) {
           const old = await db.prices.get(p.symbol)
@@ -1261,15 +1283,26 @@ function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
     } catch (e: any) { setErr(e.message) }
   }
   const restore = async () => {
-    const p = cur?.previous; if (!p) return
-    await db.snapshots.put(p)
-    for (const x of p.positions) if (!x.noPrice && x.price !== null) await db.prices.put({ symbol: x.symbol, price: x.price, currency: x.currency, asOf: p.asOf, source: p.manual ? 'ręcznie' : p.broker })
-    onDone()
+    try {
+      await db.transaction('rw', db.snapshots, db.prices, async () => {
+        const now = await db.snapshots.get(a.key)
+        const p = now?.previous
+        if (!p) throw new Error('Brak poprzedniego stanu.')
+        if (p.account !== a.key) throw new Error('Poprzedni stan należy do innego rachunku – nie można go przywrócić.')
+        await db.snapshots.put(p)
+        for (const x of p.positions) if (!x.noPrice && x.price !== null) {
+          const old = await db.prices.get(x.symbol)
+          // nie cofamy ceny nowszej niż przywracany stan, jeśli pochodzi z innego źródła niż cofany zapis
+          if (!old || old.asOf <= p.asOf || (old.source === 'ręcznie' && old.asOf === now!.asOf)) await db.prices.put({ symbol: x.symbol, price: x.price, currency: x.currency, asOf: p.asOf, source: p.manual ? 'ręcznie' : p.broker })
+        }
+      })
+      onDone()
+    } catch (e: any) { setErr(e.message) }
   }
   return (
     <div className="held form">
       <h3>Stan rachunku {a.label} na dzień</h3>
-      {cur && <p className="small muted">Obecny stan: {date(cur.asOf)}{cur.manual ? ' (wpisany ręcznie)' : ` (raport ${cur.broker})`}. Zapis zastąpi go nowym{cur.previous ? '; poprzedni można przywrócić' : ''}.</p>}
+      {cur && <p className="small muted">Obecny stan: {date(cur.asOf)}{cur.manual ? ' (wpisany ręcznie)' : ` (raport ${cur.broker})`}. Zapis zastąpi go nowym{cur.previous && !prevForeign ? '; poprzedni można przywrócić' : ''}.</p>}
       <label>Dzień<input type="date" value={asOf} onChange={e => setAsOf(e.target.value)} /></label>
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Rodzaj</th><th className="l">Symbol</th><th className="l">Nazwa</th><th>Jednostki</th><th>Cena / kwota</th><th>Waluta</th><th>Koszt (zł)</th><th></th></tr></thead><tbody>
         {rows.map((r, i) => <tr key={i}>
@@ -1290,8 +1323,9 @@ function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
       <p className="small muted">Bez ceny wartość pozycji jest nieznana (nie zero). Bez kosztu wynik na pozycji jest nieznany. Gdy później dopiszesz operacje, aplikacja uzgodni je z tym stanem na wskazany dzień.</p>
       {err && <p className="small">⚠ {err}</p>}
       <button className="primary" onClick={save}>Zapisz stan</button>{' '}
-      {cur?.previous && <button onClick={restore}>Przywróć poprzedni ({date(cur.previous.asOf)})</button>}{' '}
+      {cur?.previous && !prevForeign && <button onClick={restore}>Przywróć poprzedni ({date(cur.previous.asOf)})</button>}{' '}
       <button onClick={onDone}>Anuluj</button>
+      {prevForeign && <p className="small warn">⚠ Zapisany „poprzedni stan” tego rachunku pochodzi z innego rachunku (skutek naprawionego już błędu formularza) i nie można go przywrócić. Sprawdź obecny stan obu rachunków; właściwe wartości odzyskasz z wcześniejszej kopii zapasowej albo wpisując je ponownie.</p>}
     </div>
   )
 }

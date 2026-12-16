@@ -129,7 +129,12 @@ async function decodeText(file: File) {
 
 /** Import wstrzymany przed jakąkolwiek zmianą danych – użytkownik decyduje (audyt #8). */
 export class ImportNeedsDecision extends Error {
-  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk) {
+  /**
+   * @param consent dokładny zakres, na który użytkownik się godzi (#50): rachunek, identyfikatory usuwanych wpisów, liczba wierszy źródłowych.
+   * @param layout układ pliku uzgodniony na ekranie mapowania – ponowienie importu używa tego samego układu, nie zgaduje od nowa.
+   */
+  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
+    public consent: ReplaceConsent = { account, ids: [], raw: 0 }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
     super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
   }
 }
@@ -141,7 +146,11 @@ export class ImportNeedsMapping extends Error {
   }
 }
 
-export type ImportOptions = { force?: boolean; layout?: Partial<XtbLayout>; remember?: boolean }
+/** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
+export interface ReplaceConsent { account: string; ids: number[]; raw: number }
+const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** `force`: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent). Samo `true` nie wystarcza do usunięcia danych. */
+export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean }
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -151,26 +160,33 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const res = resolveXtb(sheets, file.name, aliases, opt.layout)
     if ('need' in res) throw new ImportNeedsMapping(file, sheets, res.need)
     const l = parseXtbLedger(sheets, file.name, res.layout)
-    if (opt.layout && opt.remember !== false) {
-      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
-      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
-      await setMeta('columnAliases', a)
-    }
     const prefix = `xtb:${l.number}:`
     const accountKey = `XTB|${l.number}`
+    const label = `XTB ${l.wrapper ?? l.currency} (${l.number})`
     const r = reconcileXtb(l)
-    // Najpierw ocena (tylko odczyt): czy zastąpienie danych z wersji 0.1 jest bezpieczne.
-    const oldTx = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
-    const rawCount = await db.raw.where('account').equals(accountKey).count()
-    const risk = xtbReplaceRisk(oldTx, rawCount, l, r)
-    if (risk.reasons.length && !opt.force) throw new ImportNeedsDecision(file, accountKey, `XTB ${l.wrapper ?? l.currency} (${l.number})`, risk)
-    const account = await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
-    const accRow = await db.accounts.get(account)
-    if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
-    let added = 0, removed = 0
-    await db.transaction('rw', db.tx, db.raw, async () => {
+    const account = accountKey
+    let added = 0, removed = 0, rawCount = 0, forced = false, regrouped = 0
+    // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
+    // Rachunek powstaje w tej samej transakcji – przerwany import nie zostawia pustego rachunku.
+    await db.transaction('rw', db.tx, db.raw, db.accounts, async () => {
+      const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
+      rawCount = await db.raw.where('account').equals(accountKey).count()
+      const risk = xtbReplaceRisk(old, rawCount, l, r)
+      const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!).sort((x, y) => x - y), raw: rawCount }
+      if (risk.reasons.length) {
+        if (!opt.force || !sameConsent(opt.force, consent)) {
+          if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
+            ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
+            : 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia')
+          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, opt.layout, opt.remember)
+        }
+        forced = true
+      }
+      regrouped = risk.ambiguous
+      await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
+      const accRow = await db.accounts.get(account)
+      if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
       // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
-      const old = (await db.tx.where('account').equals(account).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
       await db.tx.bulkDelete(old.map(t => t.id!))
       removed = old.length
       await db.raw.where('account').equals(account).delete()
@@ -179,6 +195,12 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       await db.tx.bulkAdd(fresh)
       added = fresh.length
     })
+    // Układ kolumn zapamiętujemy dopiero po udanym zapisie – wstrzymany lub anulowany import nie zmienia rozpoznawania plików (#50).
+    if (opt.layout && opt.remember !== false) {
+      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
+      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
+      await setMeta('columnAliases', a)
+    }
     // #9 B: ostatni stan z raportu XTB (papiery + gotówka, data, źródło) – do kontroli obok bieżącej wyceny; ceny tylko gdy nowsze
     if (l.asOfKnown) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
       positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => ({ symbol, name: v.name || symbol, quantity: v.volume,
@@ -199,7 +221,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
-    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${opt.force && risk.reasons.length ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}` : ''
+    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${forced ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}${regrouped ? `, w tym ${regrouped} dopasowanych po sumie dnia (inaczej pogrupowane częściowe transakcje)` : ''}` : ''
     return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
