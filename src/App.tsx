@@ -550,20 +550,27 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         {years.map(y => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}</button>)}</div>}
       {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
-          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk zrealizowany</th><th className="r">Dywidendy</th></tr></thead>
+          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk w walucie</th><th className="r">Zysk zrealizowany (zł, PIT-38)</th><th className="r">Dywidendy</th></tr></thead>
           <tbody>{shown.map(r => (
             <tr key={r.key}><td><b>{r.symbol}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
               <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
               <td className="r">{qty(r.quantity)}<div className="muted small">{r.sales} {r.sales === 1 ? 'sprzedaż' : 'sprzedaży'}</div></td>
               <td className="r">{zl(r.revenue)}</td><td className="r">{zl(r.cost)}</td>
-              <td className={'r ' + sign(r.income)}>{zl(r.income)}<div className="small">{pct(r.incomePct)}</div></td>
+              <td className={'r ' + (r.incomeCcy === null ? '' : sign(r.incomeCcy))}>{r.currency && r.currency !== 'PLN' ? r.incomeCcy === null ? <span className="muted small">—</span> : <>
+                {n2(r.incomeCcy)} {r.currency}
+                <details className="small"><summary title="Średni kurs NBP z dnia roboczego przed każdą sprzedażą">× kurs NBP = {zl(r.incomeAtSaleRate!)}</summary>
+                  {r.detail.map((d, i) => <div key={i} className="muted">{date(d.date)}: {qty(d.quantity)} szt. {d.incomeCcy === null ? '—' : `${n2(d.incomeCcy)} ${r.currency}`} × {d.rate.toFixed(4).replace('.', ',')}{d.incomeCcy !== null && ` = ${zl(d.incomeCcy * d.rate)}`} (PIT {zl(d.income)})</div>)}
+                </details></> : <span className="muted small">w zł</span>}</td>
+              <td className={'r ' + sign(r.income)}>{zl(r.income)}<div className="small">{pct(r.incomePct)}</div>
+                {r.incomeAtSaleRate !== null && r.currency !== 'PLN' && Math.abs(r.income - r.incomeAtSaleRate) >= 0.01 && <div className="small muted" title="Różnica między zyskiem w zł według PIT-38 (koszt po kursie z dnia przed zakupem) a zyskiem w walucie przeliczonym po kursie z dnia przed sprzedażą">w tym kurs walut {r.income - r.incomeAtSaleRate > 0 ? '+' : '−'}{zl(Math.abs(r.income - r.incomeAtSaleRate))}</div>}</td>
               <td className="r">{r.dividends ? zl(r.dividends) : ''}</td></tr>))}</tbody>
           <tfoot><tr><th>Razem ({rows.length})</th><th></th><th></th><th></th><th className="r">{zl(sum('revenue'))}</th><th className="r">{zl(sum('cost'))}</th>
+            <th className="r small">{[...rows.reduce((m, r) => r.currency && r.currency !== 'PLN' && r.incomeCcy !== null ? m.set(r.currency, (m.get(r.currency) ?? 0) + r.incomeCcy) : m, new Map<string, number>())].map(([c, v]) => <div key={c}>{n2(v)} {c}</div>)}</th>
             <th className={'r ' + sign(sum('income'))}>{zl(sum('income'))}</th><th className="r">{zl(sum('dividends'))}</th></tr></tfoot>
         </table></div>
         {rows.length > 15 && <button onClick={() => setAll(!all)}>{all ? 'Pokaż mniej' : `Pokaż wszystkie (${rows.length})`}</button>}
       </>}
-      <p className="small muted">Zysk zrealizowany = przychód ze sprzedaży − koszt FIFO z prowizjami, w zł po kursach NBP z dnia przed transakcją – tak jak w PIT-38. Dywidendy netto (po podatku u źródła) pokazane osobno.{year !== 'all' && ` Rok ${year}: tylko sprzedaże i dywidendy z tego roku; koszt to koszt sprzedanych jednostek, także kupionych wcześniej.`}</p>
+      <p className="small muted">Zysk w walucie = przychód − koszt FIFO z prowizjami w walucie transakcji; „× kurs NBP” przelicza go po średnim kursie NBP z dnia przed każdą sprzedażą. Zysk zrealizowany (zł) = jak w PIT-38: przychód po kursie z dnia przed sprzedażą, koszt po kursie z dnia przed zakupem – różnica między nimi to wpływ zmiany kursu waluty. Dywidendy netto (po podatku u źródła) pokazane osobno.{year !== 'all' && ` Rok ${year}: tylko sprzedaże i dywidendy z tego roku; koszt to koszt sprzedanych jednostek, także kupionych wcześniej.`}</p>
     </div>)
 }
 
