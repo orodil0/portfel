@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
+import { fromLocalInput, toLocalInput, txProblems } from './core/validate'
 import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
@@ -919,17 +920,24 @@ function OkiCard({ m }: { m: Model }) {
 }
 
 /* ------------------------------------------------------------------ transakcje */
-const blank = (account: string): Tx => ({ account, date: new Date().toISOString().slice(0, 16), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
-  const [t, setT] = useState<Tx>(() => ({ ...init, date: init.date.slice(0, 16), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
+  const [t, setT] = useState<Tx>(() => ({ ...init, date: toLocalInput(init.date), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
   const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
   const cashType = !['BUY', 'SELL'].includes(t.type)
+  const [err, setErr] = useState<string | null>(null)
   const save = async () => {
-    const row = { ...t, date: new Date(t.date).toISOString(), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
-    const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
-    onSaved?.(id)
-    onDone()
+    try {
+      // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
+      const row = { ...t, date: fromLocalInput(t.date, init.date), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim() }
+      const probs = txProblems(row as unknown as Record<string, unknown>)
+      if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
+      if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
+      const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
+      onSaved?.(id)
+      onDone()
+    } catch (e: any) { setErr(e.message) }
   }
   return (
     <div className="card form">
@@ -951,6 +959,7 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
         <label>Prowizja<input type="number" inputMode="decimal" value={t.fee} onChange={e => set('fee', +e.target.value)} /></label>
       </div> : <label>Kwota (podatek i opłata ze znakiem minus)<input type="number" inputMode="decimal" value={t.amount} onChange={e => set('amount', +e.target.value)} /></label>}
       <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
+      {err && <p className="small warn">⚠ {err}</p>}
       <div className="row"><button onClick={onDone}>Anuluj</button>
         {t.id && t.source !== 'xtb' && <button className="danger" onClick={async () => { await db.tx.delete(t.id!); onDone() }}>Usuń</button>}
         <button className="primary" onClick={save}>Zapisz</button></div>

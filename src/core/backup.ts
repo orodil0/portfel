@@ -3,7 +3,7 @@
  * Czysta logika bez bazy: co wchodzi do kopii, jak sprawdzić plik przed zapisem.
  */
 
-import { TX_TYPES } from './types'
+import { txProblems } from './validate'
 
 export const BACKUP_VERSION = 2
 
@@ -123,14 +123,7 @@ export function checkRows(d: Record<string, unknown>): string[] {
   rows('tx').forEach((x, i) => {
     const n = `transakcja nr ${i + 1}`
     if (typeof x.account !== 'string' || !accounts.has(x.account)) out.push(`${n}: rachunek ${String(x.account)} nie istnieje w kopii`)
-    if (!okDate(x.date)) out.push(`${n}: błędna data`)
-    if (!TX_TYPES.includes(x.type as any)) out.push(`${n}: nieznany typ ${String(x.type)}`)
-    else if (x.type === 'BUY' || x.type === 'SELL') {
-      if (typeof x.symbol !== 'string' || !x.symbol) out.push(`${n}: kupno/sprzedaż bez papieru`)
-      if (!fin(x.quantity) || (x.quantity as number) <= 0) out.push(`${n}: kupno/sprzedaż bez ilości`)
-      if (!fin(x.price) || (x.price as number) < 0) out.push(`${n}: kupno/sprzedaż bez ceny`)
-    } else if (!fin(x.amount)) out.push(`${n}: brak kwoty`)
-    if (typeof x.currency !== 'string' || !x.currency) out.push(`${n}: brak waluty`)
+    for (const pr of txProblems(x)) out.push(`${n}: ${pr}`)
     if (typeof x.extId === 'string' && x.extId) {
       if (ext.has(x.extId)) out.push(`transakcje nr ${ext.get(x.extId)! + 1} i ${i + 1}: ten sam identyfikator importu`)
       else ext.set(x.extId, i)
