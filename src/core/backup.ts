@@ -29,6 +29,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
   /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
   reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
+  /** #68: cena przypisana do rachunku dla symbolu o sprzecznej tożsamości (rachunek§symbol → cena, waluta, data). */
+  accountPrices: mapOf(x => isObj(x) && typeof (x as any).price === 'number' && (x as any).price > 0 && typeof (x as any).currency === 'string' && typeof (x as any).asOf === 'string'),
   /** #71: rachunek z pliku importu dopisywany do istniejącego rachunku (rachunek z pliku → rachunek docelowy). */
   accountAliases: mapOf(x => typeof x === 'string'),
   /** Data zakupu wpisana dla pozycji z raportu (rachunek§symbol → RRRR-MM-DD). */
@@ -52,7 +54,7 @@ export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
-  txEdits: 'korekty wpisów z importu', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
+  txEdits: 'korekty wpisów z importu', accountPrices: 'ceny przypisane do rachunku', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
 export interface BackupCheck {

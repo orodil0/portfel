@@ -111,7 +111,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const priceAt = (s: string, d: string) => {
       const c = cur.get(s)
       if (c && d === today) return c
-      const x = data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(x.points, d) : null // #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
+      const x = m.conflicts.has(s) ? undefined : data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(x.points, d) : null // #68: bez wspólnych notowań dla symbolu w konflikcie; #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
       return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
     }
     try {
@@ -166,7 +166,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const bySym = new Map<string, { symbol: string; name: string; value: number; first: string }>()
   for (const h of holdings) if (h.value !== null) { const g = bySym.get(h.symbol) ?? { symbol: h.symbol, name: h.name ?? h.symbol, value: 0, first: h.firstLot }; g.value += h.value; if (h.firstLot < g.first) g.first = h.firstLot; bySym.set(h.symbol, g) }
   const pos = [...bySym.values()].map(g => {
-    const s = data?.prices.get(g.symbol)
+    const s = m.conflicts.has(g.symbol) ? undefined : data?.prices.get(g.symbol)
     let ret: number | null = null, line: Point[] = [], since: string | null = null
     if (s && data) try {
       const fx = (d: string) => (s.currency && s.currency !== 'PLN' ? m.fx.rate(s.currency, d, false) : 1)

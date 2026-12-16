@@ -38,7 +38,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
-      const pr = prices?.get(h.symbol)
+      const pr = prices?.get(costKey(h.account, h.symbol)) ?? prices?.get(h.symbol)
       if (!pr) { h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
       h.price = pr.price; h.priceCurrency = pr.currency; h.priceAsOf = pr.asOf
       h.value = h.quantity * pr.price * (pr.currency === 'PLN' ? 1 : fx.rate(pr.currency, today, false))
@@ -47,7 +47,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     }
     // #9: notowanie nowsze niż raport daje wycenę bieżącą (stan z raportu pokazuje osobno `reportState`).
     // Aktywa wyceniane kwotą (lokata, nieruchomość) nie mają notowań – zostają przy kwocie z raportu.
-    const cur = h.category === AMOUNT_ASSET ? undefined : prices?.get(h.symbol)
+    const cur = h.category === AMOUNT_ASSET ? undefined : prices?.get(costKey(h.account, h.symbol)) ?? prices?.get(h.symbol)
     if (cur && cur.asOf.slice(0, 10) > s.asOf.slice(0, 10)) {
       h.price = cur.price; h.priceCurrency = cur.currency; h.priceAsOf = cur.asOf
       h.value = h.quantity * cur.price * (cur.currency === 'PLN' ? 1 : fx.rate(cur.currency, today, false))

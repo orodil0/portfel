@@ -26,7 +26,9 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   /** Koszt policzony z ceny emisyjnej obligacji (liczba × 100 zł), bo raport go nie podaje. */
   costNominal?: boolean
   /** Koszt wpisany ręcznie przez użytkownika (pozycja tylko z raportu). */
-  costManual?: boolean }
+  costManual?: boolean
+  /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana. 'lots' = dwa ISIN na tym samym rachunku (niepewne też partie). */
+  ambiguous?: 'price' | 'lots' }
 export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number
   /** Wypłaty, których nie da się rozliczyć bez decyzji użytkownika (źródło nieznane, podatek bez dywidendy) – szacunek jest niepełny (#61). */
   dividendsToVerify: number }
@@ -94,7 +96,7 @@ export class TaxEngine {
       if (qty <= EPS) continue
       const [account, symbol] = key.split('§')
       const cost = q.reduce((s, l) => s + l.qty * l.unitPln, 0)
-      const p = this.prices.get(symbol)
+      const p = this.prices.get(key) ?? this.prices.get(symbol) // własna cena rachunku (#68) przed wspólną
       const value = p ? qty * p.price * this.fx.rate(p.currency, today, false) : null
       if (!p) this.warnings.push(`Brak ceny dla ${symbol} – ustaw ją w Ustawieniach.`)
       out.push({ account, broker: this.broker(account), label: this.label(account), wrapper: this.wrapper(account), symbol, name: this.names.get(symbol),

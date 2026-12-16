@@ -1,4 +1,5 @@
 import { liveQuery } from 'dexie'
+import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { FX, type FxCache } from './core/fx'
@@ -30,6 +31,9 @@ export interface Model {
   reports: Snapshot[]
   /** Rachunki wyłączone z przeliczenia na zł z powodu braku kursu waluty (#57): kwoty w walucie źródłowej, bez kursu 0 ani 1. */
   unpriced: Unpriced[]
+  /** #68: symbole, pod którymi kryją się różne instrumenty – wspólna cena wstrzymana. */
+  conflicts: Map<string, SymbolConflict>
+  accountPrices: AccountPrices
 }
 export interface Unpriced { account: string; label: string; reason: string
   /** Znane kwoty i ilości bez przeliczenia: wycena z raportu, wolne środki, liczba sztuk. */
@@ -74,7 +78,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
 /** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
 export async function modelInputs() {
   await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
@@ -99,7 +103,10 @@ export async function buildModel(): Promise<Model> {
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
   await setMeta('fx', fx.cache)
   const accounts = new Map(accs.map(a => [a.key, a]))
-  const priceMap = new Map(prices.map(p => [p.symbol, p]))
+  // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
+  const conflicts = symbolConflicts(tx, snapshots)
+  const accountPrices = await getMeta<AccountPrices>('accountPrices', {})
+  const priceMap = resolvePrices(prices, conflicts, accountPrices)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
   const skip = new Map<string, string>()
@@ -112,12 +119,13 @@ export async function buildModel(): Promise<Model> {
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
       const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
+        .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
         .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
       hypo.holdings()
       performance(engine, txIn, holdings, fx, () => true, today, reports) // próba: salda gotówki i raportów też wymagają kursów
       await setMeta('fx', fx.cache)
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, accountPrices, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       const hit = ccy ? [...accountsUsing(ccy, txIn, snapsIn, prices)] : []
