@@ -48,3 +48,15 @@ export function weekdays(from, to) {
   return out
 }
 export const slug = s => s.replace(/[^A-Za-z0-9.^_-]/g, '_')
+
+/** Dociąganie historii wstecz porcjami: zakres przed najstarszym zapisanym dniem, nie dalej niż `target`.
+ *  Zwraca null, gdy historia już sięga celu. */
+export function backfillRange(earliest, target, chunkDays) {
+  if (!earliest || earliest <= target) return null
+  const d = new Date(earliest + 'T12:00:00Z')
+  d.setUTCDate(d.getUTCDate() - 1)
+  const to = d.toISOString().slice(0, 10)
+  d.setUTCDate(d.getUTCDate() - chunkDays + 1)
+  const from = d.toISOString().slice(0, 10)
+  return { from: from < target ? target : from, to }
+}

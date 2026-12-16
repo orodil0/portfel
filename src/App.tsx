@@ -94,7 +94,7 @@ function Welcome() {
         <h1>Portfel</h1>
         <p>Łączy rachunki maklerskie (XTB, PKO BP, mBank i inne) w jeden widok i szacuje podatek Belki (PIT-38).</p>
         <ul>
-          <li><b>Twoje dane zostają na tym urządzeniu.</b> Nic nie jest wysyłane na serwer; jedyne połączenie to publiczne kursy walut NBP.</li>
+          <li><b>Twoje dane zostają na tym urządzeniu.</b> Nic nie jest wysyłane na serwer; jedyne połączenia to publiczne dane: kursy walut NBP i inflacja z Eurostatu.</li>
           <li>Wyniki to <b>szacunek</b>, nie doradztwo podatkowe ani inwestycyjne. Zawsze sprawdź PIT-8C od brokera.</li>
           <li>Zrób kopię zapasową (Więcej → Eksport), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
         </ul>

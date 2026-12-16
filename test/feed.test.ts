@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 // @ts-ignore – moduł JS uruchamiany w GitHub Actions
-import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, weekdays } from '../feed/parse.mjs'
+import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, weekdays, backfillRange } from '../feed/parse.mjs'
 
 // Fragment prawdziwej strony archiwum GPW z 11.12.2026.
 const gpwHtml = `<table><thead><tr><th>Nazwa</th><th>Waluta</th><th>Kurs otwarcia</th><th>Kurs maksymalny</th><th>Kurs minimalny</th><th>Kurs zamknięcia</th><th>Zmiana kursu %</th><th>Wartość obrotu (w tys.)</th></tr></thead><tbody>
@@ -33,5 +33,14 @@ describe('Yahoo: sesja w toku', () => {
       timestamp: [1797258600, 1797345000], indicators: { quote: [{ close: [10, 11] }] } }] } }
     expect(parseYahoo(j, 1797354000 * 1000).points).toEqual([{ date: '2026-12-14', value: 10 }])
     expect(parseYahoo(j, 1797372000 * 1000).points.length).toBe(2)
+  })
+})
+
+describe('dociąganie historii notowań wstecz', () => {
+  it('porcja przed najstarszym dniem, nie dalej niż cel', () => {
+    expect(backfillRange('2025-11-10', '2019-01-01', 365)).toEqual({ from: '2024-11-10', to: '2025-11-09' })
+    expect(backfillRange('2019-06-01', '2019-01-01', 365)).toEqual({ from: '2019-01-01', to: '2019-05-31' })
+    expect(backfillRange('2019-01-01', '2019-01-01', 365)).toBeNull()
+    expect(backfillRange(undefined, '2019-01-01', 365)).toBeNull()
   })
 })

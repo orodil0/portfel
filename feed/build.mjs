@@ -2,10 +2,12 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises'
-import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, weekdays, slug } from './parse.mjs'
+import { parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, weekdays, slug, backfillRange } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
+// Historia sięga stopniowo wstecz do BACK_TO: przy każdym uruchomieniu najwyżej BACK_CHUNK dni GPW (ok. 6 min).
+const BACK_TO = arg('--back-to', '2019-01-01'), BACK_CHUNK = Number(arg('--back-chunk', 365))
 const cfg = JSON.parse(await readFile(new URL('./symbols.json', import.meta.url)))
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 const UA = { 'User-Agent': 'Mozilla/5.0 (portfel-feed)' }
@@ -19,7 +21,10 @@ for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f
 
 // 1) GPW: akcje (type=10) i indeksy (type=1). Pełna historia tylko przy pierwszym uruchomieniu, potem ostatnie dni.
 const haveGpw = Object.values(existing).some(s => s.source === 'GPW')
-const gpwDays = weekdays(haveGpw ? iso(new Date(Date.now() - REFRESH * 864e5)) : start, today)
+const gpwEarliest = Object.values(existing).filter(s => s.source === 'GPW').map(s => s.points[0]?.date).filter(Boolean).sort()[0]
+const back = haveGpw ? backfillRange(gpwEarliest, BACK_TO, BACK_CHUNK) : null
+const gpwDays = [...(back ? weekdays(back.from, back.to) : []), ...weekdays(haveGpw ? iso(new Date(Date.now() - REFRESH * 864e5)) : start, today)]
+if (back) log(`GPW: dociągam historię ${back.from} – ${back.to}`)
 const gpw = {}
 let gpwErr = 0
 for (const day of gpwDays) {
@@ -57,7 +62,8 @@ async function fromSource(src, from) {
 const extra = {}
 for (const ins of cfg.extra) {
   const prev = existing[slug(ins.id)]
-  const from = prev?.points?.length ? iso(new Date(Date.now() - REFRESH * 864e5)) : start
+  // pierwsze pobranie: od `start`; potem ostatnie dni, a dopóki historia nie sięga BACK_TO – jednorazowo od BACK_TO
+  const from = !prev?.points?.length ? start : prev.points[0].date > BACK_TO ? BACK_TO : iso(new Date(Date.now() - REFRESH * 864e5))
   const got = [], used = []
   for (const src of ins.sources) {
     try { const r = await fromSource(src, from); got.push(r.points); used.push(r.name) } catch (e) { log(ins.id, String(e)) }
