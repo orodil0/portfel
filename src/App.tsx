@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
-import { buildModel, createOpening, reconcile, useLive, type Model } from './model'
+import { buildModel, createOpening, reconcile, syncOpenings, useLive, type Model } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
 import { zl, n2, qty, pct, date, sign } from './fmt'
@@ -45,6 +45,8 @@ export default function App() {
 
   // raz na sesję: bieżące ceny pozycji z dziennego pliku notowań
   useEffect(() => { if (model) syncPrices([...new Set(model.holdings.map(h => h.symbol))]).catch(() => {}) }, [model])
+  // bilans otwarcia uzgadniany z raportem na chwilę raportu po każdej zmianie danych (bez podwajania po imporcie historii)
+  useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
 
   if (accepted === undefined) return null
   if (!accepted) return <Welcome />
@@ -365,13 +367,32 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           {cash.map(c => (
             <tr key={c.account + c.currency}><td><b>Wolne środki {c.currency}</b>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td className="r">{zl(c.pln)}</td><td></td></tr>))}
+              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td className="r">{zl(c.pln)}</td>
+              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>))}
         </tbody>
         <tfoot><tr><th>Razem</th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
       <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie.</p>
     </div>)
+}
+
+/** Ręczna zmiana wolnych środków: zapisuje korektę jako wpłatę/wypłatę z dzisiejszą datą (widoczna i do usunięcia w Transakcjach). */
+function CashEdit({ account, currency, amount }: { account: string; currency: string; amount: number }) {
+  const [v, setV] = useState<string | null>(null)
+  if (v === null) return <button className="small" onClick={() => setV(amount.toFixed(2))} title="Ustaw rzeczywiste saldo wolnych środków">Zmień</button>
+  const save = async () => {
+    const target = Number(v.replace(',', '.'))
+    if (!isFinite(target)) return
+    const diff = Math.round((target - amount) * 100) / 100
+    if (Math.abs(diff) >= 0.005) await db.tx.add({ account, date: new Date().toISOString(), type: diff > 0 ? 'DEPOSIT' : 'WITHDRAWAL', quantity: 0, price: 0, currency, fee: 0,
+      amount: diff, source: 'manual', note: `korekta wolnych środków (ręcznie): było ${n2(amount)}, jest ${n2(target)} ${currency}` })
+    setV(null)
+  }
+  return (
+    <span className="cash-edit"><input inputMode="decimal" aria-label={`Wolne środki ${currency}`} value={v} onChange={e => setV(e.target.value)} onKeyDown={e => e.key === 'Enter' && save()} />
+      <button className="small primary" onClick={save}>Zapisz</button><button className="small" onClick={() => setV(null)}>Anuluj</button>
+      <div className="muted small">Różnica zapisze się jako wpłata lub wypłata z dzisiejszą datą – nie jako zysk.</div></span>)
 }
 
 function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boolean; hs: Model['holdings'] }) {
@@ -466,12 +487,13 @@ function OpeningBanner({ m }: { m: Model }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="card warn">
-      <b>{miss.length} pozycji z raportów nie ma w historii transakcji.</b>
-      <p className="small">Najlepiej zaimportuj historię transakcji (CSV). Możesz też utworzyć bilans otwarcia: koszt z raportu, a gdy go brak – bieżąca wycena.
+      <b>{miss.length} pozycji z raportów nie ma w historii transakcji (na dzień raportu).</b>
+      <p className="small">Najlepiej zaimportuj historię transakcji. Możesz też utworzyć bilans otwarcia: papiery i wolne środki z raportu na dzień raportu,
+        koszt z raportu, a gdy go brak – wycena. Bilans sam się zmniejszy, gdy później zaimportujesz historię, więc nic się nie podwoi.
         Na rachunku zwykłym popraw potem cenę i datę zakupu, inaczej podatek wyjdzie zaniżony.</p>
       <button onClick={() => setOpen(!open)}>{open ? 'Ukryj' : 'Pokaż różnice'}</button>{' '}
-      <button className="primary" onClick={() => createOpening(rows)}>Utwórz bilans otwarcia</button>
-      {open && <table className="t small"><thead><tr><th>Rachunek</th><th>Symbol</th><th>Raport</th><th>Rejestr</th></tr></thead>
+      <button className="primary" onClick={() => createOpening([...new Set(miss.map(r => r.account))])}>Utwórz bilans otwarcia</button>
+      {open && <table className="t small"><thead><tr><th>Rachunek</th><th>Symbol</th><th>Raport</th><th>Historia do dnia raportu</th></tr></thead>
         <tbody>{miss.map(r => <tr key={r.account + r.symbol}><td>{r.label}</td><td>{r.symbol}</td><td>{qty(r.report)}</td><td>{qty(r.ledger)}</td></tr>)}</tbody></table>}
     </div>
   )
