@@ -281,6 +281,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { text = new TextDecoder('windows-1250').decode(buf) }
     if (detectMbankCsv(text)) return importMbank(text, file.name)
     const rows = parseCsv(text)
+    const batch = hash(text)
     let n = 0, same = 0, warn = 0
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
     // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
@@ -302,11 +303,13 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         const have = known.get(p.extId)
         if (have) {
           same++
-          if (have.file && have.file !== file.name) {
+          // inny plik = inna nazwa albo inna treść (dwa różne eksporty mogą się tak samo nazywać); starsze wpisy bez skrótu treści porównujemy po nazwie
+          if ((!!have.file && have.file !== file.name) || (!!have.batch && have.batch !== batch)) {
             const r = p.r, list = probs.get(p.account) ?? []
             list.push({ where: `wiersz ${p.i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
-              raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' '),
-              reason: `taki sam wiersz był już w pliku ${have.file} – uznany za tę samą transakcję. Jeśli to osobne wykonanie, dodaj je z tej propozycji`,
+              // numer wystąpienia w treści: każde powtórzenie ma własny wpis w rejestrze i własną decyzję (#2)
+              raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}${p.k > 1 ? ` (wystąpienie ${p.k})` : ''}`.replace(/\s+/g, ' '),
+              reason: `taki sam wiersz był już w ${have.file && have.file !== file.name ? `pliku ${have.file}` : 'innym pliku o tej samej nazwie'} – uznany za tę samą transakcję. Jeśli to osobne wykonanie, dodaj je z tej propozycji`,
               proposal: { ...p.rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobne wykonanie z ${file.name}, wiersz ${p.i + 2}` } })
             probs.set(p.account, list)
           }
@@ -314,7 +317,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         }
         const old = p.k === 1 ? known.get(p.legacy) : undefined
         if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
-        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name } as Tx)
+        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch } as Tx)
         perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
       for (const [account, count] of perAccount) await assertNotArchived(account, count)

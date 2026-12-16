@@ -34,6 +34,23 @@ describe('#2 A: import CSV – identyczne wiersze', () => {
     expect(i.proposal?.quantity).toBe(10)
     expect(await qty()).toBe(10)
   })
+  it('weryfikacja #2: dwa powtórzone wiersze z innego pliku = dwie osobne decyzje, bez powielania przy kolejnym imporcie', async () => {
+    await importFile(csv(H + BUY + BUY, 'a.csv'))
+    expect(await importFile(csv(H + BUY + BUY + '2026-03-11;mBank;123;BUY;XYZ;1;5;PLN;0;;;;\n', 'b.csv'))).toMatch(/1 nowych.*2 już było.*2 do sprawdzenia/)
+    const issues = await db.issues.toArray()
+    expect(issues.length).toBe(2)
+    expect(issues.map(i => i.proposal?.quantity)).toEqual([10, 10])
+    await db.issues.update(issues[0].id!, { status: 'ignored' })
+    await importFile(csv(H + BUY + BUY + '2026-03-11;mBank;123;BUY;XYZ;1;5;PLN;0;;;;\n', 'b.csv'))
+    expect((await db.issues.toArray()).map(i => i.status).sort()).toEqual(['ignored', 'open'])
+    expect(await qty()).toBe(20)
+  })
+  it('weryfikacja #2: ta sama nazwa pliku, inna treść – wspólny wiersz dostaje ostrzeżenie; identyczny plik nie', async () => {
+    await importFile(csv(H + BUY, 'eksport.csv'))
+    expect(await importFile(csv(H + BUY, 'eksport.csv'))).not.toMatch(/do sprawdzenia/)
+    expect(await importFile(csv(H + BUY + '2026-03-11;mBank;123;BUY;XYZ;1;5;PLN;0;;;;\n', 'eksport.csv'))).toMatch(/1 nowych.*1 do sprawdzenia/)
+    expect((await db.issues.toArray())[0].reason).toMatch(/innym pliku o tej samej nazwie/)
+  })
   it('migracja: wpis ze starym identyfikatorem przejęty, ręczna poprawka zostaje', async () => {
     const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) }
     await db.accounts.put({ key: 'mBank|123', broker: 'mBank', number: '123', label: 'm', wrapper: 'Zwykły' })

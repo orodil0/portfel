@@ -35,7 +35,7 @@ export interface Tx {
   source: 'xtb' | 'mbank' | 'csv' | 'manual' | 'opening'
   extId?: string
   /** Plik, z którego pochodzi wpis (import CSV) – do wykrywania niejednoznacznych powtórzeń. */
-  file?: string
+  file?: string; /** Skrót treści pliku, z którego pochodzi wpis CSV – odróżnia dwa różne eksporty o tej samej nazwie (#2). */ batch?: string
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   edited?: boolean

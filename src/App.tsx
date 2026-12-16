@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { activeAccounts, leftovers, newAccountKey } from './core/accounts'
+import { activeAccounts, newAccountKey } from './core/accounts'
+import { accountState, type AccountState } from './core/accountState'
 import { fromLocalInput, toLocalInput, txProblems } from './core/validate'
 import { buildManualReport, foreignPrevious, rowsFrom, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
@@ -1094,7 +1095,7 @@ function More({ m }: { m: Model | null }) {
   return (
     <>
       <ImportBox />
-      <AccountsCard accounts={accounts} />
+      <AccountsCard accounts={accounts} m={m} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
         {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => db.losses.delete(l.year)}>Usuń</button></div>)}
         <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
@@ -1185,11 +1186,11 @@ function SettingsCheckBanner() {
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 
 /** Rachunki: ręczne dodanie, zmiana nazwy i opakowania, archiwum (plan B1). */
-function AccountsCard({ accounts }: { accounts: Account[] }) {
+function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null }) {
   const [adding, setAdding] = useState(false)
   const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
   const [err, setErr] = useState<string | null>(null)
-  const [asking, setAsking] = useState<{ a: Account; left: ReturnType<typeof leftovers> } | null>(null)
+  const [asking, setAsking] = useState<{ a: Account; left: AccountState } | null>(null)
   const [stateFor, setStateFor] = useState<string | null>(null)
   const active = accounts.filter(a => !a.archived), archived = accounts.filter(a => a.archived)
   const add = async () => {
@@ -1206,8 +1207,10 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
     setStateDirty(false); setStateFor(key)
   }
   const archive = async (a: Account) => {
-    const left = leftovers(await db.tx.where('account').equals(a.key).toArray(), a.key)
-    if (left.positions.length || left.cash.length) setAsking({ a, left })
+    if (!m) return // model jeszcze się liczy – bez stanu rachunku nie archiwizujemy na ślepo
+    // #27 B: ten sam stan rachunku co na pulpicie (także pozycje i saldo z raportu, bilans otwarcia w papierach)
+    const left = accountState(m, a.key)
+    if (!left.empty) setAsking({ a, left })
     else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
   }
   return (
@@ -1217,14 +1220,18 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
           <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
           <button onClick={() => openState(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
-          <button onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
+          <button disabled={!m} onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
         </div>))}
       {/* #49: osobna instancja formularza dla każdego rachunku (key) – stan pól nie przechodzi z rachunku na rachunek */}
       {stateFor && accounts.find(a => a.key === stateFor) && <ManualReportForm key={stateFor} a={accounts.find(a => a.key === stateFor)!} onDirty={setStateDirty} onDone={() => { setStateDirty(false); setStateFor(null) }} />}
       {!active.length && <p className="small muted">Brak rachunków. Zaimportuj plik od brokera albo dodaj rachunek ręcznie.</p>}
       {asking && <div className="held small">
-        <p>Na rachunku <b>{asking.a.label}</b> według historii coś jeszcze zostało:
-          {[...asking.left.positions.map(p => ` ${p.symbol} × ${p.quantity}`), ...asking.left.cash.map(c => ` ${zl(c.amount)} ${c.currency}`)].join(',')}.</p>
+        <p>Na rachunku <b>{asking.a.label}</b> coś jeszcze zostało{asking.left.report ? ` (stan z ${date(asking.left.report.asOf)}, ${asking.left.report.source})` : ' (według historii operacji)'}:</p>
+        <ul>
+          {asking.left.positions.map(p => <li key={p.symbol}>{p.name} × {p.quantity}{p.value === null ? ' – wartość nieznana (brak ceny)' : ` – ${zl(p.value)}`}</li>)}
+          {asking.left.cash.map(c => <li key={c.currency}>gotówka: {c.amount.toLocaleString('pl-PL', { minimumFractionDigits: 2 })} {c.currency}</li>)}
+          {asking.left.cashUnknown && <li>gotówka nieznana – raport nie podaje salda</li>}
+        </ul>
         <p className="muted">Po archiwizacji ta wartość dalej liczy się w sumie portfela, ale rachunek nie przyjmuje nowych operacji. Zwykle lepiej najpierw dopisać sprzedaż lub wypłatę.</p>
         <button onClick={() => setAsking(null)}>Anuluj</button>{' '}
         <button className="danger" onClick={async () => { await db.accounts.update(asking.a.key, { archived: new Date().toISOString().slice(0, 10) }); setAsking(null) }}>Archiwizuj mimo to</button>
