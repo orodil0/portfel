@@ -1044,14 +1044,14 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
 
 /** Ręczny stan rachunku na dzień (plan B2): papiery wg jednostek, aktywa wg kwoty, wolne środki. */
 function ManualReportForm({ a, onDone }: { a: Account; onDone: () => void }) {
-  const cur = useLive(() => db.snapshots.get(a.key))
+  const cur = useLive(async () => (await db.snapshots.get(a.key)) ?? null)
   const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10))
   const [rows, setRows] = useState<ManualRow[] | null>(null)
   const [cash, setCash] = useState('')
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
     if (cur === undefined || rows) return
-    setRows(rowsFrom(cur)); if (cur?.cash !== undefined) setCash(String(cur.cash))
+    setRows(rowsFrom(cur ?? undefined)); if (cur?.cash !== undefined) setCash(String(cur.cash))
   }, [cur])
   if (!rows) return null
   const ccy = a.currency ?? 'PLN'
