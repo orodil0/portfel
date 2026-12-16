@@ -7,7 +7,7 @@ import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
-import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
+import { gapsBefore, needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
   const [v, setV] = useState<T>()
@@ -56,23 +56,38 @@ export async function buildModel(): Promise<Model> {
 }
 
 /** Uzgodnienie z raportem NA CHWILĘ RAPORTU (#3): ilość w raporcie vs historia z bilansem do daty raportu. */
-export function reconcile(m: Model) {
+export interface ReconRow { account: string; label: string; symbol: string | null; report: number; ledger: number; diff: number; asOf: string
+  /** Historia zaczyna się od sprzedaży bez zakupu – stan początkowy, data i koszt do potwierdzenia. */
+  gap?: boolean }
+export function reconcile(m: Model): ReconRow[] {
   const reportOnly = new Set(m.reports.map(s => s.account))
-  const rows: { account: string; label: string; symbol: string; report: number; ledger: number; diff: number; asOf: string }[] = []
+  const rows: ReconRow[] = []
   for (const s of m.snapshots) {
     if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
+    const label = m.engine.label(s.account)
     const qty = new Map<string, number>()
-    for (const t of m.tx) if (t.account === s.account && t.date <= s.asOf && (t.type === 'BUY' || t.type === 'SELL'))
-      qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
+    let cash = 0
+    for (const t of m.tx) {
+      if (t.account !== s.account || t.date > s.asOf) continue
+      if (t.type === 'BUY' || t.type === 'SELL') {
+        qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
+        if (t.currency === 'PLN' && t.source !== 'opening') cash += t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee
+      } else if (t.currency === 'PLN') cash += t.amount
+    }
+    const gaps = gapsBefore(m.tx, s.account, s.asOf)
     const rep = new Map<string, number>()
     for (const p of s.positions) rep.set(p.symbol, (rep.get(p.symbol) ?? 0) + p.quantity)
+    for (const [symbol, q] of qty) if (q < -1e-9 && !rep.has(symbol)) rep.set(symbol, 0)
     for (const [symbol, q] of rep) {
       const ledger = qty.get(symbol) ?? 0
-      rows.push({ account: s.account, label: m.engine.label(s.account), symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf })
+      rows.push({ account: s.account, label, symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf, ...(gaps.has(symbol) && !m.tx.some(t => t.source === 'opening' && t.account === s.account && t.symbol === symbol) ? { gap: true } : {}) })
     }
+    if (s.cash !== undefined) rows.push({ account: s.account, label, symbol: null, report: s.cash, ledger: Math.round(cash * 100) / 100, diff: Math.round((s.cash - cash) * 100) / 100, asOf: s.asOf })
   }
   return rows
 }
+/** Różnice wymagające uwagi: brak papierów w historii, rozbieżność gotówki, sprzedaż bez zakupu. */
+export const reconIssues = (rows: ReconRow[]) => rows.filter(r => r.symbol === null ? Math.abs(r.diff) >= 0.01 : r.diff > 1e-9 || r.gap || r.diff < -1e-9)
 
 /** Zapisuje zmiany bilansu otwarcia. Zwraca liczbę zmienionych wpisów. */
 async function applyOpening(c: OpeningChanges) {
