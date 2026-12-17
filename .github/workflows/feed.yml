@@ -2,7 +2,11 @@ name: Notowania
 # Dzienny plik notowań na gałęzi "data". Osobno od publikacji aplikacji, żeby długie pobieranie historii
 # nie wstrzymywało wdrożenia poprawek. Po udanym przebiegu Deploy publikuje stronę ze świeżymi danymi.
 on:
-  schedule: [{ cron: "30 17 * * 1-5" }]   # dni robocze, 18:30 czasu polskiego zimą (po sesji GPW)
+  # Po zamknięciu każdego z obserwowanych rynków (czas UTC; GitHub potrafi opóźnić start o kilka godzin, stąd przebieg poranny):
+  schedule:
+    - cron: "30 17 * * 1-5"   # po sesjach europejskich: GPW, Xetra, Euronext, LSE (18:30 czasu polskiego zimą)
+    - cron: "30 21 * * 1-5"   # po sesji w USA (22:30 czasu polskiego zimą)
+    - cron: "30 5 * * 2-6"    # rano następnego dnia – kursy zamknięcia wszystkich rynków, także gdy wieczorny przebieg się spóźnił
   workflow_dispatch:
     inputs:
       back_chunk:
