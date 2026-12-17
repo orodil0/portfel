@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { getMeta } from '../db'
 import { useLive } from '../model'
-import { QUOTES_KEY, QUOTES_RECHECK_MS, quotesDue, refreshQuotes, syncPrices, type QuotesRefresh } from '../feedData'
+import { QUOTES_KEY, QUOTES_PENDING, QUOTES_RECHECK_MS, checkNewQuotes, quotesDue, refreshQuotes, syncPrices, type QuotesRefresh } from '../feedData'
+import type { FeedIndex } from '../core/sources/feed'
 
 /** Automatyczne momenty odświeżenia: start aplikacji, nowe symbole po zmianie danych, powrót do karty i co 30 minut w otwartej aplikacji (plik notowań powstaje po zamknięciu każdego rynku). */
 export function useQuotes(symbols: string[] | null) {
   const started = useRef(false)
   const latest = useRef<string[]>([])
+  const checked = useRef<string | null>(null)
   const key = symbols ? [...symbols].sort().join('|') : null
   useEffect(() => {
     if (!symbols) return
@@ -18,7 +20,10 @@ export function useQuotes(symbols: string[] | null) {
   useEffect(() => {
     const back = async () => {
       if (document.visibilityState !== 'visible' || !started.current) return
-      if (quotesDue(await getMeta<string | null>(QUOTES_KEY, null))) refreshQuotes(latest.current).catch(() => {})
+      // w otwartej aplikacji tylko sprawdzamy, czy jest nowszy zestaw – wczytuje go użytkownik przyciskiem (liczby nie zmieniają się same)
+      const last = await getMeta<string | null>(QUOTES_KEY, null)
+      if (!last) { refreshQuotes(latest.current).catch(() => {}); return }
+      if (quotesDue(checked.current ?? last)) { checked.current = new Date().toISOString(); checkNewQuotes().catch(() => {}) }
     }
     document.addEventListener('visibilitychange', back)
     const timer = setInterval(back, QUOTES_RECHECK_MS)
@@ -32,10 +37,13 @@ export function QuotesStatus({ symbols }: { symbols: string[] }) {
   const [res, setRes] = useState<QuotesRefresh | null>(null)
   const when = (iso: string) => new Date(iso).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   const run = async () => { setBusy(true); try { setRes(await refreshQuotes(symbols, true)) } finally { setBusy(false) } }
+  const data = useLive(() => getMeta<FeedIndex | null>('feedIndex', null).then(i => i?.updated ?? null))
+  const pending = useLive(() => getMeta<string | null>(QUOTES_PENDING, null))
   return (
-    <p className="small muted quotes-status">
-      Notowania: {last ? <>ostatnie udane odświeżenie {when(last)}</> : 'jeszcze nie odświeżone'}{' '}
-      <button onClick={run} disabled={busy}>{busy ? 'Odświeżam…' : 'Odśwież notowania'}</button>
+    <p className={'small quotes-status ' + (pending ? 'pending' : 'muted')}>
+      {pending ? <><b>Są nowsze dane rynkowe</b> (z {when(pending)}; wczytane: z {data ? when(data) : '—'}).{' '}</>
+        : <>Dane rynkowe z {data ? when(data) : '—'}{last && <> · sprawdzone {when(last)}</>}.{' '}</>}
+      <button className={pending ? 'primary' : ''} onClick={run} disabled={busy}>{busy ? 'Odświeżam…' : 'Odśwież dane rynkowe'}</button>
       {res && !busy && (res.ok
         ? <span> {res.updated ? `Zaktualizowano ceny: ${res.updated}.` : 'Ceny są aktualne.'}</span>
         : <span className="warn"> ⚠ Nie udało się pobrać notowań{res.failed ? ` (${res.failed} instr.)` : ''} – widzisz ostatnie zapisane ceny. Spróbuj ponownie później.</span>)}

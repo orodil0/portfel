@@ -132,3 +132,25 @@ describe('#32 B: jawne odświeżanie notowań', () => {
     expect(await missing()).toBe(0)
   })
 })
+
+describe('nowszy zestaw danych rynkowych czeka na przycisk', () => {
+  const start = async () => { vi.resetModules(); await db.prices.clear(); await db.meta.clear(); return import('../src/feedData') }
+  const pending = async () => (await db.meta.get('quotesPending'))?.value ?? null
+  it('sprawdzenie nie zmienia cen, tylko zapisuje znacznik; odświeżenie go zdejmuje', async () => {
+    const mod = await start()
+    await mod.refreshQuotes(['AAA.PL'])
+    expect(await mod.checkNewQuotes()).toBeNull() // ten sam plik
+    const before = idx
+    idx = { ...idx, updated: '2026-12-17T21:40:00Z' }
+    expect(await mod.checkNewQuotes()).toBe('2026-12-17T21:40:00Z')
+    expect(await pending()).toBe('2026-12-17T21:40:00Z')
+    expect((await db.prices.get('AAA.PL'))).toMatchObject({ price: 10, asOf: '2026-12-15' })
+    down = true
+    expect(await mod.checkNewQuotes()).toBeNull() // błąd sieci nie kasuje znacznika
+    expect(await pending()).toBe('2026-12-17T21:40:00Z')
+    down = false
+    expect((await mod.refreshQuotes(['AAA.PL'], true)).ok).toBe(true)
+    expect(await pending()).toBeNull()
+    idx = before
+  })
+})

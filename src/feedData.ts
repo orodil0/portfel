@@ -105,6 +105,20 @@ export async function syncPrices(symbols: string[]) {
 export interface QuotesRefresh { ok: boolean; updated: number; at: string; failed: number }
 /** Ostatnie w pełni udane odświeżenie notowań (ISO) – stara kopia użyta podczas awarii go nie przesuwa. */
 export const QUOTES_KEY = 'quotesRefreshed'
+/** Znacznik nowszego zestawu danych rynkowych, który czeka na wczytanie (czas jego powstania, ISO) – albo null. */
+export const QUOTES_PENDING = 'quotesPending'
+/**
+ * Sprawdza, czy na serwerze jest nowszy plik notowań niż wczytany – bez zmiany cen. Otwarta aplikacja nie podmienia liczb
+ * pod ręką użytkownika: pokazuje przycisk „Odśwież dane rynkowe”. Błąd sieci niczego nie zmienia.
+ */
+export async function checkNewQuotes(): Promise<string | null> {
+  try {
+    const i = await feedIndex(fresh), cur = await getMeta<FeedIndex | null>('feedIndex', null)
+    const pending = cur && i.updated !== cur.updated ? i.updated : null
+    await setMeta(QUOTES_PENDING, pending)
+    return pending
+  } catch { return null }
+}
 let running: Promise<QuotesRefresh> | null = null
 /**
  * Jawne odświeżenie (#32 B): sprawdza nową wersję pliku notowań także dla znanych symboli.
@@ -117,7 +131,7 @@ export function refreshQuotes(symbols: string[], manual = false): Promise<Quotes
       indexP = null; mem.clear(); synced.clear(); stale.clear()
       const updated = await syncPrices(symbols)
       const at = new Date().toISOString(), ok = stale.size === 0
-      if (ok) await setMeta(QUOTES_KEY, at)
+      if (ok) { await setMeta(QUOTES_KEY, at); await setMeta(QUOTES_PENDING, null) }
       return { ok, updated, at, failed: [...stale].filter(x => x !== 'index').length }
     } finally { force = false; running = null }
   })())
