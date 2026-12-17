@@ -2,9 +2,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { getMeta } from '../db'
 import { useLive } from '../model'
-import { QUOTES_KEY, refreshQuotes, refreshedToday, syncPrices, type QuotesRefresh } from '../feedData'
+import { QUOTES_KEY, QUOTES_RECHECK_MS, quotesDue, refreshQuotes, syncPrices, type QuotesRefresh } from '../feedData'
 
-/** Automatyczne momenty odświeżenia: start aplikacji, nowe symbole po zmianie danych, powrót do karty (raz dziennie). */
+/** Automatyczne momenty odświeżenia: start aplikacji, nowe symbole po zmianie danych, powrót do karty i co 30 minut w otwartej aplikacji (plik notowań powstaje po zamknięciu każdego rynku). */
 export function useQuotes(symbols: string[] | null) {
   const started = useRef(false)
   const latest = useRef<string[]>([])
@@ -18,10 +18,11 @@ export function useQuotes(symbols: string[] | null) {
   useEffect(() => {
     const back = async () => {
       if (document.visibilityState !== 'visible' || !started.current) return
-      if (!refreshedToday(await getMeta<string | null>(QUOTES_KEY, null))) refreshQuotes(latest.current).catch(() => {})
+      if (quotesDue(await getMeta<string | null>(QUOTES_KEY, null))) refreshQuotes(latest.current).catch(() => {})
     }
     document.addEventListener('visibilitychange', back)
-    return () => document.removeEventListener('visibilitychange', back)
+    const timer = setInterval(back, QUOTES_RECHECK_MS)
+    return () => { document.removeEventListener('visibilitychange', back); clearInterval(timer) }
   }, [])
 }
 

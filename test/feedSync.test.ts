@@ -114,6 +114,10 @@ describe('#32 B: jawne odświeżanie notowań', () => {
     expect(mod.refreshedToday(new Date(2026, 11, 16, 0, 5).toISOString(), now)).toBe(true)
     expect(mod.refreshedToday(new Date(2026, 11, 15, 23, 55).toISOString(), now)).toBe(false)
     expect(mod.refreshedToday(null, now)).toBe(false)
+    // otwarta aplikacja sprawdza plik notowań ponownie po 30 minutach, nie raz na dobę
+    expect(mod.quotesDue(new Date(now.getTime() - 29 * 60_000).toISOString(), now)).toBe(false)
+    expect(mod.quotesDue(new Date(now.getTime() - 31 * 60_000).toISOString(), now)).toBe(true)
+    expect(mod.quotesDue(null, now)).toBe(true)
   })
   it('ostrzeżenie o niepełnej wycenie znika po pobraniu brakujących cen', async () => {
     const mod = await start()
