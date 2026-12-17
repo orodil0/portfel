@@ -57,6 +57,8 @@ export class TaxEngine {
     this.run()
   }
 
+  /** Zakupy, sprzedaże i podziały w kolejności księgowania – do odtworzenia liczby sztuk na dany dzień. */
+  trades(): Tx[] { return this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT').sort(txOrder) }
   wrapper = (acc: string) => this.accounts.get(acc)?.wrapper ?? 'Zwykły'
   label = (acc: string) => this.accounts.get(acc)?.label ?? acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]

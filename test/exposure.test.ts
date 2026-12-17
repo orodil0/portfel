@@ -25,7 +25,7 @@ describe('pozycje zamknięte i waluty', () => {
     expect(c.revenue).toBe(480)
     expect(c.cost).toBeCloseTo(4 * 100.5 + 5)
     expect(c.income).toBeCloseTo(480 - 407)
-    expect(c.dividends).toBeCloseTo(24.3)
+    expect(c.dividends).toBeCloseTo(0) // dywidenda wypłacona po sprzedaży 4 szt. należy do 6 szt., które zostały
     expect(c.partial).toBe(true)
   })
   it('ekspozycja i wpływ kursu od zakupu', () => {
@@ -61,5 +61,27 @@ describe('zysk zrealizowany w walucie i po kursie z dnia sprzedaży', () => {
     expect(c.income).toBeCloseTo(1200 * 3.6 - 1001 * 4 - 3.6)
     expect(c.income - c.incomeAtSaleRate!).toBeCloseTo(-1001 * 0.4)
     expect(c.detail).toEqual([{ date: '2025-09-10', quantity: 10, incomeCcy: 198, rate: 3.6, income: c.income }])
+  })
+})
+
+describe('dywidendy w pozycji zamkniętej tylko za sprzedane sztuki', () => {
+  const t3: Tx[] = [
+    { ...b, date: '2025-01-03', type: 'BUY', symbol: 'DDD', quantity: 10, price: 100 },
+    { ...b, date: '2025-02-03', type: 'DIVIDEND', symbol: 'DDD', amount: 30 },
+    { ...b, date: '2025-03-03', type: 'SELL', symbol: 'DDD', quantity: 4, price: 120 },
+    { ...b, date: '2025-04-03', type: 'DIVIDEND', symbol: 'DDD', amount: 18 },
+    { ...b, date: '2025-05-03', type: 'BUY', symbol: 'DDD', quantity: 6, price: 110 },
+    { ...b, date: '2025-06-03', type: 'DIVIDEND', symbol: 'DDD', amount: 24 },
+  ]
+  const closed = (extra: Tx[] = []) => closedPositions(new TaxEngine([...t3, ...extra], accounts, fx, new Map(), []), () => true, new Set(['B|1§DDD']))[0]
+  it('sprzedano 4 z 10: 40% wypłaty sprzed sprzedaży, nic z późniejszych', () => {
+    expect(closed().dividends).toBeCloseTo(12)
+  })
+  it('kolejna sprzedaż zabiera najstarsze sztuki (FIFO) razem z ich udziałem we wcześniejszych wypłatach', () => {
+    // sprzedaż 6 szt. z pierwszej partii: cała pierwsza wypłata (10/10), cała druga (6/6), połowa trzeciej (6/12)
+    expect(closed([{ ...b, date: '2025-07-03', type: 'SELL', symbol: 'DDD', quantity: 6, price: 130 }]).dividends).toBeCloseTo(30 + 18 + 12)
+  })
+  it('podział akcji po wypłacie nie zmienia udziału', () => {
+    expect(closed([{ ...b, date: '2025-06-10', type: 'SPLIT', symbol: 'DDD', quantity: 10 }]).dividends).toBeCloseTo(12)
   })
 })

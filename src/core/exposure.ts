@@ -1,10 +1,12 @@
 /** Zysk zrealizowany (pozycje zamknięte) i wpływ kursów walut na wartość portfela. */
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
+import { lotKey, qtyAfter } from './lots'
 
 export interface Closed {
   key: string; account: string; label: string; symbol: string; name: string
   quantity: number; revenue: number; cost: number; income: number; incomePct: number | null
+  /** Dywidendy netto przypadające na sprzedane sztuki (część trzymana nadal ma swoje dywidendy w pozycjach otwartych). */
   dividends: number; first: string; last: string; sales: number
   /** Część papierów nadal jest w portfelu. */
   partial: boolean
@@ -34,10 +36,22 @@ export function closedPositions(engine: TaxEngine, keep: (a: string) => boolean,
     if (s.date > c.last) c.last = s.date
     m.set(key, c)
   }
+  // dywidenda należy do sztuk trzymanych w dniu wypłaty: do pozycji zamkniętej trafia tylko część przypadająca na sztuki już sprzedane
+  // (FIFO: w portfelu zostają najmłodsze partie, więc z trzymanych wtedy sztuk nadal otwarte są partie kupione do dnia wypłaty)
+  const trades = new Map<string, ReturnType<TaxEngine['trades']>>()
+  for (const t of engine.trades()) { const k = lotKey(t.account, t.symbol); if (m.has(k)) (trades.get(k) ?? trades.set(k, []).get(k)!).push(t) }
+  const soldShare = (key: string, when: string) => {
+    const d = when.slice(0, 10)
+    let held = 0, later = 1
+    for (const t of trades.get(key) ?? []) { if (t.date.slice(0, 10) <= d) held = qtyAfter(held, t); else if (t.type === 'SPLIT' && t.quantity > 0) later *= t.quantity }
+    if (!(held > 1e-9)) return 1 // wypłata po sprzedaży całości (dzień ustalenia prawa był wcześniej)
+    const still = (engine.lots.get(key) ?? []).filter(l => l.date.slice(0, 10) <= d).reduce((q, l) => q + l.qty, 0) / later
+    return Math.min(1, Math.max(0, (held - still) / held))
+  }
   for (const e of engine.cash) {
     if (!keep(e.account) || !e.symbol || (e.type !== 'DIVIDEND' && e.type !== 'WHT') || (year !== undefined && e.year !== year)) continue
     const c = m.get(`${e.account}§${e.symbol}`)
-    if (c) c.dividends += e.pln
+    if (c) c.dividends += e.pln * soldShare(c.key, e.date)
   }
   return [...m.values()].map(c => ({ ...c, incomePct: c.cost > 0 ? (c.income / c.cost) * 100 : null })).sort((a, b) => b.last.localeCompare(a.last))
 }
