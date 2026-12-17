@@ -51,7 +51,7 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
 }
 export const SETTINGS_KEYS = Object.keys(SETTINGS)
 /** Pamięć podręczna – odtwarzalna z sieci, poza kopią. Klucze z prefiksem kończą się dwukropkiem. */
-export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed']
+export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed', 'quotesPending']
 /** Lokalne zgody i preferencje widoku tego urządzenia – poza kopią. */
 export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout']
 
