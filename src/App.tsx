@@ -43,20 +43,6 @@ function download(name: string, text: string, type = 'text/plain') {
   a.download = name; a.click(); URL.revokeObjectURL(a.href)
 }
 
-/** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
-async function deleteTx(id: number) {
-  const row = await db.tx.get(id)
-  if (!row) return
-  await db.tx.delete(id)
-  offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
-}
-async function deleteLoss(year: number) {
-  const row = await db.losses.get(year)
-  if (!row) return
-  await db.losses.delete(year)
-  offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
-}
-
 /** Rachunki bez kursu waluty (#57): pokazujemy to, co wiemy, w walucie źródłowej – bez przeliczenia na zł. */
 function UnpricedCard({ m }: { m: Model }) {
   if (!m.unpriced.length) return null
@@ -1061,6 +1047,20 @@ function OkiCard({ m }: { m: Model }) {
 
 /* ------------------------------------------------------------------ transakcje */
 const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+
+/** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
+async function deleteTx(id: number) {
+  const row = await db.tx.get(id)
+  if (!row) return
+  await db.tx.delete(id)
+  offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
+}
+async function deleteLoss(year: number) {
+  const row = await db.losses.get(year)
+  if (!row) return
+  await db.losses.delete(year)
+  offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
+}
 
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
   const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
