@@ -25,7 +25,7 @@ describe('#93: potwierdzone wpłaty na rachunku z raportów', () => {
     expect(p.endValue).toBe(2050); expect(p.untracked).toBe(1050); expect(p.capitalAccounts).toEqual([])
   })
   it('wpłaty 2 000, wypłaty 200, wycena 2 050 (gotówka 50): wkład netto 1 800, wynik 250 – suma zbiorcza', () => {
-    const p = run({ [acc.key]: [E('upto', '2026-11-30', 2000), E('day', '2026-12-05', -200)] })
+    const p = run({ [acc.key]: [E('upto', '2026-11-30', 2000), E('day', '2026-12-01', -200)] })
     expect(p.netInvested).toBe(1800); expect(p.result).toBe(250); expect(p.endValue).toBe(2050); expect(p.untracked).toBe(0)
     expect(p.openingInKind).toBe(0) // koszt obligacji nie jest doliczany drugi raz
     expect(p.xirr).toBeNull(); expect(p.xirrExcluded).toEqual([acc.key]) // bez dat nie ma XIRR
@@ -35,7 +35,7 @@ describe('#93: potwierdzone wpłaty na rachunku z raportów', () => {
     expect([p.netInvested, p.result, p.endValue]).toEqual([1800, 250, 2050])
   })
   it('+100 zł potwierdzonych wpłat zmniejsza wynik o 100 zł i nie zmienia wyceny', () => {
-    const p = run({ [acc.key]: [E('upto', '2026-11-30', 2100), E('day', '2026-12-05', -200)] })
+    const p = run({ [acc.key]: [E('upto', '2026-11-30', 2100), E('day', '2026-12-01', -200)] })
     expect([p.result, p.endValue]).toEqual([150, 2050])
   })
   it('operacje z datami: jest XIRR', () => {

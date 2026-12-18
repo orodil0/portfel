@@ -15,6 +15,9 @@ import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/t
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
+/** Wszystkie tabele, których dotyka import: jeden import = jedno zatwierdzenie (#8, #72). Błąd w dowolnym kroku niczego nie zostawia. */
+const atomic = <T>(fn: () => Promise<T>) => db.transaction('rw', [db.tx, db.raw, db.accounts, db.snapshots, db.prices, db.issues, db.valuations, db.meta], fn)
+
 const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) }
 
 export async function ensureAccount(broker: string, number: string, wrapper: Account['wrapper'] = 'Zwykły') {
@@ -149,7 +152,7 @@ export class ImportNeedsDecision extends Error {
    * @param layout układ pliku uzgodniony na ekranie mapowania – ponowienie importu używa tego samego układu, nie zgaduje od nowa.
    */
   constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
-    public consent: ReplaceConsent = { account, ids: [], raw: 0 }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
+    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
     super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
   }
 }
@@ -162,7 +165,9 @@ export class ImportNeedsMapping extends Error {
 }
 
 /** #71 (etap C): rachunek z pliku CSV, którego nie ma w aplikacji – do decyzji: nowy rachunek czy dopisanie do istniejącego ręcznego. */
-export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[] }
+export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[]
+  /** Ten rachunek z pliku był już dopisywany do innego rachunku, który zniknął albo trafił do archiwum: nowy rachunek policzyłby te same operacje drugi raz. */
+  lost?: { key: string; label: string; archived?: string; ops: number } }
 export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
 /** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
 export class ImportNeedsAccount extends Error {
@@ -174,8 +179,12 @@ export class ImportNeedsAccount extends Error {
 export type AccountAliases = Record<string, string>
 
 /** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
-export interface ReplaceConsent { account: string; ids: number[]; raw: number }
-const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** `sig` – skrót TREŚCI usuwanych wpisów i wierszy źródłowych: zmiana kwoty lub daty pod tym samym identyfikatorem też unieważnia zgodę (#50). */
+export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string }
+const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** Zapis wiersza niezależny od kolejności pól. */
+const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
+  ? `{${Object.keys(v).sort().map(k => `${k}:${stable((v as any)[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(stable).join(',')}]` : JSON.stringify(v) ?? 'undefined'
 /** `force`: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent). Samo `true` nie wystarcza do usunięcia danych. */
 export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean
   /** #71: decyzja z karty wyboru rachunku: rachunek z pliku → rachunek docelowy (ten sam klucz = nowy, osobny rachunek). */
@@ -197,11 +206,14 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     let added = 0, removed = 0, rawCount = 0, forced = false, regrouped = 0
     // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
     // Rachunek powstaje w tej samej transakcji – przerwany import nie zostawia pustego rachunku.
-    await db.transaction('rw', db.tx, db.raw, db.accounts, async () => {
-      const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix))
-      rawCount = await db.raw.where('account').equals(accountKey).count()
+    let n = 0, superseded: string | null = null
+    await atomic(async () => {
+      const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix)).sort((x, y) => x.id! - y.id!)
+      const rawRows = await db.raw.where('account').equals(accountKey).toArray()
+      rawCount = rawRows.length
       const risk = xtbReplaceRisk(old, rawCount, l, r)
-      const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!).sort((x, y) => x - y), raw: rawCount }
+      const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
+        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())) }
       if (risk.reasons.length) {
         if (!opt.force || !sameConsent(opt.force, consent)) {
           if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
@@ -224,8 +236,8 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       await assertNotArchived(account, fresh.length)
       await db.tx.bulkAdd(fresh)
       added = fresh.length
-    })
-    // Układ kolumn zapamiętujemy dopiero po udanym zapisie – wstrzymany lub anulowany import nie zmienia rozpoznawania plików (#50).
+    // Układ kolumn, raport, ceny i rejestr różnic zapisują się w tej samej transakcji co operacje (#8): wyjątek w którymkolwiek
+    // kroku wycofuje wszystko, także usunięcie starej historii. Wstrzymany import nadal nie zmienia rozpoznawania plików (#50).
     if (opt.layout && opt.remember !== false) {
       let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
       if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
@@ -241,7 +253,6 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null }),
       ...(l.reportedCash === null ? {} : { cash: l.reportedCash, cashCurrency: l.currency }) })
     else for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0 && !v.missing) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
-    const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const known = new Set(l.tx.map(t => t.symbol))
     const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)
       ? { where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii 0, w raporcie ${d.reported}`, level: 'mismatch' as const,
@@ -250,38 +261,50 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' as const })
     if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
-    const n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
+    // #53: rozbieżności otwiera i zamyka tylko raport, który po imporcie jest OSTATNIM znanym stanem rachunku.
+    // Starszy plik uzupełnia operacje i ceny, ale nie rozstrzyga o obecnej różnicy (ani jej nie nadpisuje).
+    const kept = await db.snapshots.get(account)
+    superseded = kept && kept.asOf > l.asOf ? kept.asOf : null
+    n = await recordIssues(file.name, 'XTB', account, superseded ? l.unknown : [...l.unknown, ...mism], superseded ? undefined : { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
+    })
+    const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
       : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
+    const older = superseded ? `; raport w pliku jest starszy niż zapisany stan z ${(superseded as string).slice(0, 10)} – otwarte różnice bez zmian` : ''
     const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${forced ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}${regrouped ? `, w tym ${regrouped} dopasowanych po sumie dnia (inaczej pogrupowane częściowe transakcje)` : ''}` : ''
-    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
+    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${older}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)
     if (detectPkoWycena(t)) {
       const w = parsePkoWycena(t), s = w.snapshot
-      const account = await ensureAccount('PKO', s.number)
-      await saveSnapshot(s)
-      const n = await recordIssues(file.name, 'PKO', account, w.problems)
+      const n = await atomic(async () => {
+        const account = await ensureAccount('PKO', s.number)
+        await saveSnapshot(s)
+        return recordIssues(file.name, 'PKO', account, w.problems)
+      })
       return `PKO: wycena na ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${s.cash !== undefined ? `, środki ${s.cash.toFixed(2)} PLN` : ''}${issuesNote(n)}`
     }
     if (detectPkoRaport(t)) {
       const r = parsePkoRaport(t)
-      const account = await ensureAccount('PKO', r.number)
-      if (r.days.length) await db.valuations.bulkPut(r.days.map(d => ({ ...d, account })))
-      const n = await recordIssues(file.name, 'PKO', account, r.problems)
+      const n = await atomic(async () => {
+        const account = await ensureAccount('PKO', r.number)
+        if (r.days.length) await db.valuations.bulkPut(r.days.map(d => ({ ...d, account })))
+        return recordIssues(file.name, 'PKO', account, r.problems)
+      })
       return r.days.length
         ? `PKO: dzienna wycena ${r.from}–${r.to}, ${r.days.length} dni (bez operacji – wpłaty i zakupy są w historii operacji)${issuesNote(n)}`
         : `PKO: raport wyceny ${r.from}–${r.to} jest pusty (brak danych w tym okresie – rachunek mógł jeszcze nie istnieć)`
     }
     const s = detectPko(t) ? parsePko(t) : detectMbank(t) ? parseMbank(t) : null
     if (!s) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
+    let note = ''
+    await atomic(async () => {
     await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
     await saveSnapshot(s)
     // #10: zapis raportu uruchamia tę samą kontrolę co import historii – gdy historia transakcji sięga daty raportu
-    let note = ''
     if (s.broker === 'mBank') {
       const cur = await db.snapshots.get(s.account)
       const txs = await db.tx.where('account').equals(s.account).toArray()
@@ -291,6 +314,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         note = (mism.length ? `; ${mism.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(n)
       }
     }
+    })
     return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${note}`
   }
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
@@ -306,7 +330,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
     // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
     // klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
-    await db.transaction('rw', db.tx, db.accounts, db.issues, async () => {
+    await atomic(async () => {
       const seen = new Map<string, number>()
       const plan = rows.map((r, i) => {
         const account = route.target(`${r.broker}|${r.number}`)
@@ -346,8 +370,9 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       await db.tx.bulkAdd(fresh)
       n = fresh.length
       for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
+      // wybór rachunku docelowego zapisuje się razem z operacjami: błąd zapisu powiązania nie zostawia operacji (#72)
+      await route.remember()
     })
-    await route.remember()
     return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
@@ -371,11 +396,17 @@ async function routeAccounts(file: File, rows: { broker: string; number: string;
   for (const [key, e] of inFile) {
     if (have.has(key)) { map.set(key, key); continue }
     const d = decided[key] ?? saved[key]
-    if (d === key || valid(d)) map.set(key, d!)
-    else unknown.push(e)
+    if (d === key || valid(d)) { map.set(key, d!); continue }
+    // utrata wcześniej przypisanego celu to nie pierwszy import: wymagamy decyzji także wtedy, gdy nie ma innych rachunków ręcznych
+    const was = saved[key]
+    if (was && was !== key && decided[key] === undefined) {
+      const a = have.get(was)
+      e.lost = { key: was, label: a?.label ?? was, archived: a?.archived, ops: await db.tx.where('account').equals(was).count() }
+    }
+    unknown.push(e)
   }
   const manual = accounts.filter(a => a.manual && !a.archived)
-  if (unknown.length && manual.length) {
+  if (unknown.length && (manual.length || unknown.some(u => u.lost))) {
     const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
     const targets: ManualTarget[] = []
     for (const a of manual) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
@@ -386,15 +417,20 @@ async function routeAccounts(file: File, rows: { broker: string; number: string;
   return {
     target: (key: string) => map.get(key) ?? key,
     note: moved.length ? ` – dopisano do: ${moved.map(([, to]) => have.get(to)!.label).join(', ')}` : '',
-    remember: async () => { if (moved.some(([from, to]) => saved[from] !== to)) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(moved) }) },
+    // jawny wybór „osobny rachunek” po utracie celu też zapamiętujemy – zastępuje stare przekierowanie
+    remember: async () => {
+      const ch = [...map].filter(([from, to]) => from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to)
+      if (ch.length) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(ch) })
+    },
   }
 }
 
 async function importMbank(text: string, fileName: string): Promise<string> {
   const f = parseMbankCsv(text)
   const account = `mBank|${f.number}`
-  let added = 0
-  await db.transaction('rw', db.tx, db.accounts, async () => {
+  let added = 0, n = 0, mism: ImportProblem[] = [], ran = false
+  let snap: Snapshot | undefined
+  await atomic(async () => {
     const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
     const fresh = f.tx.filter(t => !have.has(t.extId))
     await assertNotArchived(account, fresh.length)
@@ -405,13 +441,13 @@ async function importMbank(text: string, fileName: string): Promise<string> {
     const all = await db.tx.where('account').equals(account).toArray()
     const before = new Map(all.map(t => [t.id, t.symbol]))
     for (const t of fillDividendNames(all)) if (before.get(t.id) !== t.symbol) await db.tx.update(t.id!, { symbol: t.symbol })
+  snap = await db.snapshots.get(account)
+  // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
+  ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
+  mism = ran ? await mbankMismatches(account) : []
+  n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined)
   })
   const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
-  const snap = await db.snapshots.get(account)
-  // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
-  const ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
-  const mism = ran ? await mbankMismatches(account) : []
-  const n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined)
   const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
     : f.kind === 'transakcje' ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
   return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(n)}`

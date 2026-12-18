@@ -1,10 +1,11 @@
 import { qtyAfter, txOrder } from './core/lots'
 import type { CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
-import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
+import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { bookTx } from './core/bookDay'
+import { safeEdit } from './core/validate'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
@@ -36,6 +37,8 @@ export interface Model {
   unpriced: Unpriced[]
   /** #68: symbole, pod którymi kryją się różne instrumenty – wspólna cena wstrzymana. */
   conflicts: Map<string, SymbolConflict>
+  /** #106: ceny, które wyglądają na kwotę aktywa z innego rachunku – do potwierdzenia przez użytkownika. */
+  suspectPrices: SuspectPrice[]
   accountPrices: AccountPrices
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach znanych tylko z raportów. */
   capital: CapitalFlows
@@ -81,7 +84,7 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
 /** Korekta wpisu z importu, który przy ponownym imporcie jest odtwarzany (XTB) – trzymana po extId poza tabelą transakcji. */
 export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'amount' | 'note'>>
 export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
-  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
+  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
 export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
@@ -106,6 +109,8 @@ export async function buildModel(): Promise<Model> {
   const add = (c: string, d: string) => { const r = ranges.get(c); ranges.set(c, r ? [d < r[0] ? d : r[0], d > r[1] ? d : r[1]] : [d, d]) }
   for (const t of tx) add(t.currency, t.date)
   for (const p of prices) add(p.currency, today)
+  // #57: cena przypisana do rachunku może mieć walutę, której nie ma w operacjach ani we wspólnej tabeli cen
+  for (const p of Object.values(await getMeta<AccountPrices>('accountPrices', {}))) if (p?.currency) add(p.currency, today)
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
   await setMeta('fx', fx.cache)
   const accounts = new Map(accs.map(a => [a.key, a]))
@@ -132,12 +137,29 @@ export async function buildModel(): Promise<Model> {
       performance(engine, txIn, holdings, fx, () => true, today, reports, capital) // próba: salda gotówki i raportów też wymagają kursów
       await setMeta('fx', fx.cache)
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
-      const hit = ccy ? [...accountsUsing(ccy, txIn, snapsIn, prices)] : []
+      if (!ccy) throw e
+      // #57 (weryfikacja 18.12): wyłączamy tylko rachunki, które SAME nie dają się przeliczyć – sprawdzamy każdy osobno,
+      // zamiast wnioskować z waluty. Rachunek z dostępnym kursem (inna data tej samej waluty) zostaje; cena przypisana
+      // do rachunku w walucie bez kursu wyłącza tylko ten rachunek. Powód niesie walutę i dzień brakującego kursu.
+      const alone = (account: string): string | null => {
+        try {
+          const t = txIn.filter(x => x.account === account)
+          const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource)
+          const reps = t.length ? [] : snapsIn.filter(x => x.account === account && accounts.has(account))
+          const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates))]
+          performance(eng, t, hs, fx, () => true, today, reps, capital)
+          return null
+        } catch (ex: any) { const msg = String(ex?.message ?? ex); if (MISSING_RATE.test(msg)) return msg; throw ex }
+      }
+      const candidates = [...new Set([...txIn.map(t => t.account), ...snapsIn.map(x => x.account)])]
+      let hit = candidates.map(a => [a, alone(a)] as const).filter((x): x is readonly [string, string] => x[1] !== null)
+      // błąd widoczny tylko w zestawieniu rachunków: jak dotąd – wszystkie rachunki korzystające z tej waluty
+      if (!hit.length) hit = [...accountsUsing(ccy, txIn, snapsIn, prices)].map(a => [a, String(e.message)] as const)
       if (!hit.length) throw e
-      for (const a of hit) skip.set(a, String(e.message))
+      for (const [a, why] of hit) skip.set(a, why)
     }
   }
 }

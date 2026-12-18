@@ -19,7 +19,7 @@ import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
 import { CapitalCard } from './ui/Capital'
-import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost } from './ui/Prices'
+import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost, SuspectPrices } from './ui/Prices'
 import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
@@ -245,6 +245,7 @@ function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount
               <option value={u.key}>Nowy, osobny rachunek ({u.broker} {u.number})</option>
               {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (stan ręczny z ${date(m.stateAsOf)})` : ''}</option>)}
             </select></label>
+          {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
         </div>) })}
       <p className="muted">Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.</p>
@@ -463,6 +464,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
       <MissingPrices holdings={hs} />
       <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
+      <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
@@ -1211,6 +1213,7 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
         {m && <AmbiguousPrices holdings={m.holdings} conflicts={m.conflicts} pinned={m.accountPrices} />}
+        {m && <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />}
         {m && <MissingCosts holdings={m.holdings} />}
         <PriceList prices={prices} />
       </div>

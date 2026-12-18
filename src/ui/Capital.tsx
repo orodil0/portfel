@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getMeta, setMeta } from '../db'
-import { zl } from '../fmt'
+import { date, zl } from '../fmt'
 import type { Model } from '../model'
 import { capitalConflicts, capitalOf, entryLabel, type CapitalEntry, type CapitalFlows } from '../core/capital'
 import { limitFor, WRAPPED, type ManualPaid } from '../core/wrappers'
@@ -64,6 +64,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
               {!c.dated && <span className="muted"> · bez dat operacji: wynik w złotych tak, stopa zwrotu w czasie i XIRR nie</span>}
               {c.through < r.asOf.slice(0, 10) && c.dated === false && <span className="muted"> · wpisy sięgają {c.through.split('-').reverse().join('.')} – późniejsze wpłaty dopisz osobno</span>}</p>
               : <p className="small warn">Brak wpisów – rachunek jest poza wynikiem.</p>}
+            {p.pendingCapital.length > 0 && <p className="small warn">Ostatnia wycena tego rachunku jest z {date(r.asOf)}, a {p.pendingCapital.length === 1 ? 'wpis' : 'wpisy'} z {p.pendingCapital.map(f => `${date(f.date)} (${f.amount > 0 ? 'wpłata' : 'wypłata'} ${zl(Math.abs(f.amount))})`).join(', ')} {p.pendingCapital.length === 1 ? 'jest późniejszy' : 'są późniejsze'}. Wycena jeszcze {p.pendingCapital.length === 1 ? 'go' : 'ich'} nie obejmuje, więc do czasu nowszego stanu rachunku nie {p.pendingCapital.length === 1 ? 'wchodzi' : 'wchodzą'} do wyniku ani stopy zwrotu.</p>}
             <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
               <select aria-label="Rodzaj wpisu" value={f.mode} style={{ width: 'auto' }} onChange={e => { const mode = e.target.value as CapitalEntry['mode']; set({ mode, when: mode === 'year' ? String(new Date().getFullYear()) : today }) }}>
                 <option value="year">kwota za rok</option><option value="day">operacja z datą</option><option value="upto">suma do dnia</option></select>
