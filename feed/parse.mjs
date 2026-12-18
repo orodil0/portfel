@@ -37,7 +37,7 @@ export function seriesProblem(doc, item) {
 
 /** FRED fredgraph.csv: observation_date,SP500 ; brak danych = "" lub "." */
 export function parseFredCsv(csv) {
-  return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',')).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) })).filter(validPoint)
+  return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',').map(x => x.trim())).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) })).filter(validPoint)
 }
 
 /**

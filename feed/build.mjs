@@ -102,7 +102,7 @@ const index = []
 const kept = prev => ({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency,
   ...(prev.kind === 'akcja' && String(prev.id).endsWith('.WA') && aliasOf[prev.label] ? { ticker: aliasOf[prev.label] } : {}), last: prev.points.at(-1) })
 // seria z kopii, w której odrzucono niepoprawne punkty: plik zapisujemy oczyszczony, bez zmiany źródła i daty aktualizacji
-const repair = async prev => { if (!prev.dirty || !prev.points.length) return; const { points, dirty, splits, ...doc } = prev; await writeFile(`${OUT}/${slug(prev.id)}.json`, JSON.stringify({ ...doc, p: points.map(x => [x.date, x.value]) })); log(`${prev.id}: usunięto niepoprawne punkty z zapisanej serii`) }
+const repair = async prev => { if (!prev.dirty || !prev.points.length) return; const { points, dirty, splits, ...doc } = prev; await writeFile(`${OUT}/${slug(prev.id)}.json`, JSON.stringify({ ...doc, ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), p: points.map(x => [x.date, x.value]) })); log(`${prev.id}: usunięto niepoprawne punkty z zapisanej serii`) }
 for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const prev = existing[slug(s.id)]
   // Historia rośnie: starych punktów nie obcinamy (potrzebne do wyceny portfela i benchmarku za dłuższe okresy).

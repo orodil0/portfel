@@ -20,6 +20,14 @@ const cfg = { extra: [
 const series = (id: string, label: string, source: string, kind = 'akcja', currency = 'PLN') =>
   ({ id, label, kind, currency, source, updated: '2026-12-16', method: 2, p: [['2019-01-02', 100], ['2026-12-16', 150]] })
 
+function rerun(out: string, mock: object) {
+  const dir = resolve(out, '..'), ghOut = join(dir, 'gh.txt'), conf = join(dir, 'symbols.json')
+  writeFileSync(ghOut, '')
+  const r = spawnSync(proc.execPath, ['--import', join(root, 'test/fixtures/feedMock.mjs'), join(root, 'feed/build.mjs'), '--out', out, '--config', conf],
+    { env: { ...proc.env, FEED_FAST: '1', FEED_MOCK: JSON.stringify(mock), GITHUB_OUTPUT: ghOut }, encoding: 'utf8' })
+  const read = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'))
+  return { code: r.status as number, log: r.stdout + r.stderr, gh: readFileSync(ghOut, 'utf8') as string, read, out }
+}
 function run(mock: object, prepare?: (out: string) => void) {
   const dir = mkdtempSync(join(tmpdir(), 'feed-')), out = join(dir, 'q'), ghOut = join(dir, 'gh.txt'), conf = join(dir, 'symbols.json')
   mkdirSync(out)
@@ -28,10 +36,7 @@ function run(mock: object, prepare?: (out: string) => void) {
   writeFileSync(join(out, 'SP500.json'), JSON.stringify(series('SP500', 'S&P 500', 'FRED', 'inne', 'USD')))
   writeFileSync(join(out, 'MSFT.json'), JSON.stringify(series('MSFT', 'Microsoft', 'Yahoo', 'akcja', 'USD')))
   prepare?.(out)
-  const r = spawnSync(proc.execPath, ['--import', join(root, 'test/fixtures/feedMock.mjs'), join(root, 'feed/build.mjs'), '--out', out, '--config', conf],
-    { env: { ...proc.env, FEED_FAST: '1', FEED_MOCK: JSON.stringify(mock), GITHUB_OUTPUT: ghOut }, encoding: 'utf8' })
-  const read = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'))
-  return { code: r.status as number, log: r.stdout + r.stderr, gh: readFileSync(ghOut, 'utf8') as string, read, out }
+  return rerun(out, mock)
 }
 
 describe('generator notowań: archiwum GPW niedostępne', () => {
@@ -78,16 +83,27 @@ describe('generator notowań: archiwum GPW niedostępne', () => {
     expect(r.read('index.json').items.find((i: any) => i.id === 'SP500').last).toEqual({ date: '2026-12-16', value: 150 })
     expect(JSON.stringify(r.read('SP500.json'))).not.toContain('null')
   })
+  it('puste pole złożone ze spacji to brak danych, nie zero: dobra cena z kopii zostaje', () => {
+    const r = run({ fredBody: 'observation_date,SP500\n2026-12-16,  \n2026-12-17,6060\n', yahooDown: true })
+    expect(r.code).toBe(0)
+    expect(r.read('SP500.json').p.slice(-2)).toEqual([['2026-12-16', 150], ['2026-12-17', 6060]])
+  })
   it('poprawny punkt i błędny wiersz: błędny nie wypiera dobrej ceny tego samego dnia z kopii', () => {
     const r = run({ fredBody: 'observation_date,SP500\n2026-12-16,N/A\n2026-12-17,6060\n', yahooDown: true })
     expect(r.code).toBe(0)
     expect(r.read('SP500.json').p.slice(-2)).toEqual([['2026-12-16', 150], ['2026-12-17', 6060]])
   })
   it('stara seria z null na końcu: punkt odpada, plik jest zapisany oczyszczony, a kontrola nie przepuszcza null', () => {
-    const r = run({ yahooDown: true }, out => writeFileSync(join(out, 'MSFT.json'), JSON.stringify({ ...series('MSFT', 'Microsoft', 'Yahoo', 'akcja', 'USD'), p: [['2019-01-02', 100], ['2026-12-16', null]] })))
+    const before = { ...series('MSFT', 'Microsoft', 'Yahoo', 'akcja', 'USD'), splits: [['2026-01-03', 2]], p: [['2026-01-02', 200], ['2026-01-03', 100], ['2026-01-04', null]] }
+    const r = run({ yahooDown: true }, out => writeFileSync(join(out, 'MSFT.json'), JSON.stringify(before)))
     expect(r.code).toBe(0)
-    expect(r.read('MSFT.json')).toMatchObject({ source: 'Yahoo', updated: '2026-12-16', p: [['2019-01-02', 100]] })
-    expect(r.read('index.json').items.find((i: any) => i.id === 'MSFT').last).toEqual({ date: '2019-01-02', value: 100 })
+    // po naprawie: te same metadane i podział akcji, tylko bez niepoprawnego punktu
+    expect(r.read('MSFT.json')).toEqual({ ...before, p: [['2026-01-02', 200], ['2026-01-03', 100]] })
+    expect(r.read('index.json').items.find((i: any) => i.id === 'MSFT').last).toEqual({ date: '2026-01-03', value: 100 })
+    // ponowny odczyt przez generator (drugi przebieg na tym samym katalogu) niczego już nie zmienia
+    const again = rerun(r.out, { yahooDown: true })
+    expect(again.code).toBe(0)
+    expect(again.read('MSFT.json')).toEqual({ ...before, p: [['2026-01-02', 200], ['2026-01-03', 100]] })
     // sama kontrola gotowości: null zgodny z null w indeksie to nadal błąd
     expect(seriesProblem({ p: [['2019-01-02', 100], ['2026-12-16', null]] }, { last: { date: '2026-12-16', value: null } })).toBeTruthy()
     expect(seriesProblem({ p: [['2019-01-02', 100], ['2026-13-40', 5]] }, { last: { date: '2026-13-40', value: 5 } })).toBeTruthy()
