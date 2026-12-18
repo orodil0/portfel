@@ -27,6 +27,8 @@ jobs:
       - name: Odśwież notowania
         run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "${{ inputs.back_chunk || '365' }}"
       - name: Zapisz notowania
+        # także gdy archiwum GPW było chwilowo niedostępne (krok wyżej kończy się błędem): pozostałe źródła są już pobrane, przebieg zostaje oznaczony jako nieudany
+        if: ${{ !cancelled() }}
         working-directory: public/data
         run: |
           git config user.name "github-actions[bot]"
