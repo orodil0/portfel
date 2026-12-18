@@ -31,3 +31,18 @@ export function leftovers(tx: Tx[], account: string) {
     cash: [...cash].filter(([, v]) => Math.abs(v) >= 0.01).map(([currency, amount]) => ({ currency, amount: +amount.toFixed(2) })),
   }
 }
+
+/** Waluta rachunku: wpisana przy rachunku ręcznym albo jedyna waluta wpłat, wypłat i przelewów w historii (np. rachunek XTB USD). null = nie da się ustalić. */
+export function accountCurrency(a: Account | undefined, tx: Tx[]): string | null {
+  if (a?.currency) return a.currency
+  const key = a?.key, cs = new Set<string>()
+  for (const t of tx) if (t.account === key && (t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER')) cs.add(t.currency)
+  return cs.size === 1 ? [...cs][0] : null
+}
+/** Wspólna waluta obca widoku: wszystkie rachunki z ustaloną walutą mają tę samą, inną niż złoty. null = widok mieszany albo złotowy. */
+export function viewCurrency(accounts: Iterable<Account>, tx: Tx[], keep: (account: string) => boolean): string | null {
+  const cs = new Set<string | null>()
+  for (const a of accounts) if (keep(a.key)) cs.add(accountCurrency(a, tx))
+  const c = cs.size === 1 ? [...cs][0] : null
+  return c && c !== 'PLN' ? c : null
+}

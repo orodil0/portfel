@@ -26,3 +26,23 @@ describe('ręczne rachunki i archiwum (plan B1)', () => {
     expect(scopeOptions(list).map(o => o.label)).toEqual(['Wszystkie portfele (suma)', 'A – 2 rachunki razem', '  A|2', '  A|1 · archiwum'])
   })
 })
+
+import { accountCurrency, viewCurrency } from '../src/core/accounts'
+describe('waluta rachunku i widoku', () => {
+  const acc = (key: string, currency?: string) => ({ key, broker: 'X', number: key, label: key, wrapper: 'Zwykły', currency }) as any
+  const t = (account: string, type: string, currency: string) => ({ account, date: '2026-01-02T10:00:00.000Z', type, quantity: 0, price: 0, currency, fee: 0, amount: 1, source: 'xtb' }) as any
+  const tx = [t('U', 'DEPOSIT', 'USD'), t('U', 'BUY', 'EUR'), t('E', 'DEPOSIT', 'EUR'), t('E', 'WITHDRAWAL', 'EUR'), t('M', 'DEPOSIT', 'EUR'), t('M', 'DEPOSIT', 'PLN'), t('P', 'DEPOSIT', 'PLN')]
+  it('waluta z wpłat i wypłat; zakupy w innej walucie jej nie zmieniają; ręczny rachunek ma walutę wpisaną', () => {
+    expect(accountCurrency(acc('U'), tx)).toBe('USD')
+    expect(accountCurrency(acc('M'), tx)).toBeNull()
+    expect(accountCurrency(acc('R', 'CHF'), tx)).toBe('CHF')
+    expect(accountCurrency(acc('brak'), tx)).toBeNull()
+  })
+  it('widok ma walutę obcą tylko wtedy, gdy wszystkie jego rachunki mają tę samą', () => {
+    const all = [acc('U'), acc('E'), acc('P')]
+    expect(viewCurrency(all, tx, a => a === 'U')).toBe('USD')
+    expect(viewCurrency(all, tx, a => a === 'P')).toBeNull()
+    expect(viewCurrency(all, tx, () => true)).toBeNull()
+    expect(viewCurrency([acc('E'), acc('E2', 'EUR')], tx, () => true)).toBe('EUR')
+  })
+})

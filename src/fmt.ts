@@ -8,3 +8,6 @@ export const qty = (v: number) => new Intl.NumberFormat('pl-PL', { maximumFracti
 export const pct = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : `${v >= 0 ? '+' : ''}${v.toFixed(2).replace('.', ',')}%`)
 export const date = (s?: string | null) => (s ? s.slice(0, 10) : '—')
 export const sign = (v: number | null | undefined) => (v === null || v === undefined ? '' : v < 0 ? 'neg' : v > 0 ? 'pos' : '')
+
+/** Kwota w walucie obcej, np. „12 345,67 USD”. */
+export const inCcy = (v: number | null | undefined, ccy: string) => (v === null || v === undefined || isNaN(v) ? '—' : `${nf2.format(v)} ${ccy}`)
