@@ -5,6 +5,12 @@ const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinit
 
 /** Zwraca listę braków; pusta = operację wolno zapisać. Cena 0 jest dozwolona (przydział, wydzielenie). */
 /** Podział akcji zmienia tylko liczbę sztuk. Kwota, cena albo prowizja w tym samym wierszu to sprzeczne dane (#107). */
+/** Pola podziału, które nie powinny mieć wartości (#107): do pełnej listy przy wartości portfela i podglądu w formularzu. */
+export const SPLIT_CASH_LABEL = { amount: 'kwota', price: 'cena', fee: 'prowizja' } as const
+export function splitCashFields(x: Record<string, unknown>): { field: keyof typeof SPLIT_CASH_LABEL; label: string; value: number }[] {
+  if (x.type !== 'SPLIT') return []
+  return (['amount', 'price', 'fee'] as const).filter(k => fin(x[k]) && x[k] !== 0).map(k => ({ field: k, label: SPLIT_CASH_LABEL[k], value: x[k] as number }))
+}
 export const splitCash = (x: Record<string, unknown>) => x.type === 'SPLIT' && (['amount', 'price', 'fee'] as const).some(k => fin(x[k]) && x[k] !== 0)
 
 /**
