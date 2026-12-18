@@ -4,7 +4,7 @@
  */
 
 import { validEntry } from './capital'
-import { editProblems, txProblems } from './validate'
+import { editProblems, splitCash, txProblems } from './validate'
 
 export const BACKUP_VERSION = 2
 
@@ -116,7 +116,13 @@ export function checkEdits(edits: unknown, tx: Record<string, unknown>[]): strin
     const pr = editProblems(e)
     for (const x of pr) out.push(`korekta wpisu ${id}: ${x}`)
     const t = byExt.get(id)
-    if (!pr.length && t) for (const x of txProblems({ ...t, ...(e as object) })) out.push(`korekta wpisu ${id}: po nałożeniu – ${x}`)
+    if (!pr.length && t) {
+      // #107: sprzeczność odziedziczona (stary podział z kwotą w samym wpisie) nie może blokować kopii przez korektę, która jej nie dotyczy,
+      // np. samą notatkę. Korekta, która wpisuje podziałowi nową niezerową kwotę, cenę albo prowizję, to nowy błąd – odrzucamy.
+      const ed = e as Record<string, unknown>
+      const inherited = splitCash(t) && !(['amount', 'price', 'fee'] as const).some(k => k in ed && ed[k] !== 0 && ed[k] !== t[k])
+      for (const x of txProblems({ ...t, ...ed }, !inherited)) out.push(`korekta wpisu ${id}: po nałożeniu – ${x}`)
+    }
   }
   return out
 }

@@ -122,10 +122,10 @@ export function SuspectPrices({ rows, label }: { rows: SuspectPrice[]; label: (a
   const save = async (r: SuspectPrice, v: number | null) => { if (v !== null && v > 0) { await saveManualPrice(r.symbol, v, r.currency); setVal({ ...val, [r.symbol]: '' }) } }
   return (
     <div className="card warn" id="ceny-do-sprawdzenia"><h3>Cena do sprawdzenia ({rows.length})</h3>
-      <p className="small">Ta cena została zapisana razem z aktywem wycenianym kwotą (lokata, nieruchomość) na innym rachunku, a dziś wycenia papier liczony w sztukach. Jeśli to kwota całego aktywa, a nie cena jednej sztuki, wartość portfela jest zawyżona. Wpisz właściwą cenę jednej sztuki albo potwierdź obecną.</p>
-      <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Kwota pochodzi z</th><th className="l">Wycenia papier na</th><th>Obecna cena</th><th>Właściwa cena</th><th></th></tr></thead><tbody>
+      <p className="small">Ta cena ma ten sam symbol, dzień, kwotę i walutę co aktywo wyceniane kwotą (lokata, nieruchomość) na innym rachunku, a dziś wycenia papier liczony w sztukach. To możliwe źródło, nie pewność: starsza wersja aplikacji zapisywała kwotę aktywa jako cenę. Jeśli to kwota całego aktywa, a nie cena jednej sztuki, wartość portfela jest zawyżona. Wpisz właściwą cenę jednej sztuki albo potwierdź obecną.</p>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Możliwe źródło</th><th className="l">Wycenia papier na</th><th>Obecna cena</th><th>Właściwa cena</th><th></th></tr></thead><tbody>
         {rows.map(r => <tr key={r.symbol}>
-          <td className="l"><b>{r.symbol}</b></td><td className="l">{label(r.from)}<div className="muted">{date(r.asOf)}</div></td><td className="l">{r.used.map(label).join(', ')}</td>
+          <td className="l"><b>{r.symbol}</b></td><td className="l">{label(r.from)}<div className="muted">{date(r.asOf)} · {n2(r.price)} {r.currency}</div></td><td className="l">{r.used.map(label).join(', ')}</td>
           <td className="r">{n2(r.price)} {r.currency}</td>
           <td><input type="text" inputMode="decimal" aria-label={`Właściwa cena ${r.symbol}`} placeholder="cena 1 szt." value={val[r.symbol] ?? ''} onChange={e => setVal({ ...val, [r.symbol]: e.target.value })} style={{ width: 100 }} /></td>
           <td><button onClick={() => save(r, num(val[r.symbol] ?? ''))}>Zapisz</button> <button onClick={() => save(r, r.price)}>Cena jest poprawna</button></td>
