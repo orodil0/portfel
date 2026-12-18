@@ -38,11 +38,13 @@ export function QuotesStatus({ symbols }: { symbols: string[] }) {
   const when = (iso: string) => new Date(iso).toLocaleString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
   const run = async () => { setBusy(true); try { setRes(await refreshQuotes(symbols, true)) } finally { setBusy(false) } }
   const data = useLive(() => getMeta<FeedIndex | null>('feedIndex', null).then(i => i?.updated ?? null))
+  const gpw = useLive(() => getMeta<FeedIndex | null>('feedIndex', null).then(i => i?.quality?.gpw ?? 'ok'))
   const pending = useLive(() => getMeta<string | null>(QUOTES_PENDING, null))
   return (
     <p className={'small quotes-status ' + (pending ? 'pending' : 'muted')}>
       {pending ? <><b>Są nowsze dane rynkowe</b> (z {when(pending)}; wczytane: z {data ? when(data) : '—'}).{' '}</>
         : <>Dane rynkowe z {data ? when(data) : '—'}{last && <> · sprawdzone {when(last)}</>}.{' '}</>}
+      {gpw && gpw !== 'ok' && <span className="warn" title="Archiwum GPW nie odpowiadało, gdy powstawał ten zestaw – kursy akcji z GPW mogą być z poprzedniej sesji; pozostałe źródła są świeże">⚠ bez nowych kursów GPW.{' '}</span>}
       <button className={pending ? 'primary' : ''} onClick={run} disabled={busy}>{busy ? 'Odświeżam…' : 'Odśwież dane rynkowe'}</button>
       {res && !busy && (res.ok
         ? <span> {res.updated ? `Zaktualizowano ceny: ${res.updated}.` : 'Ceny są aktualne.'}</span>

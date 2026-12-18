@@ -1,0 +1,65 @@
+// Generator notowań przy awariach źródeł: co trafia do zestawu i czy zestaw wolno zapisać (ready). Dane zmyślone, sieć podstawiona.
+import { describe, expect, it } from 'vitest'
+// @ts-ignore – moduły Node (repo nie ma @types/node)
+import { spawnSync } from 'node:child_process'
+// @ts-ignore
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+// @ts-ignore
+import { tmpdir } from 'node:os'
+// @ts-ignore
+import { join, resolve } from 'node:path'
+
+const proc = (globalThis as any).process
+const root = resolve('.')
+const cfg = { extra: [
+  { id: 'SP500', label: 'S&P 500', currency: 'USD', sources: [{ fred: 'SP500' }] },
+  { id: 'MSFT', label: 'Microsoft', kind: 'akcja', currency: 'USD', sources: [{ yahoo: 'MSFT' }] }],
+  lists: [], gpwTickers: {}, gpwAliases: { '11B': '11BIT' } }
+const series = (id: string, label: string, source: string, kind = 'akcja', currency = 'PLN') =>
+  ({ id, label, kind, currency, source, updated: '2026-12-16', method: 2, p: [['2019-01-02', 100], ['2026-12-16', 150]] })
+
+function run(mock: object, prepare?: (out: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), 'feed-')), out = join(dir, 'q'), ghOut = join(dir, 'gh.txt'), conf = join(dir, 'symbols.json')
+  mkdirSync(out)
+  writeFileSync(conf, JSON.stringify(cfg)); writeFileSync(ghOut, '')
+  writeFileSync(join(out, '11BIT.WA.json'), JSON.stringify(series('11BIT.WA', '11BIT', 'GPW')))
+  writeFileSync(join(out, 'SP500.json'), JSON.stringify(series('SP500', 'S&P 500', 'FRED', 'inne', 'USD')))
+  writeFileSync(join(out, 'MSFT.json'), JSON.stringify(series('MSFT', 'Microsoft', 'Yahoo', 'akcja', 'USD')))
+  prepare?.(out)
+  const r = spawnSync(proc.execPath, ['--import', join(root, 'test/fixtures/feedMock.mjs'), join(root, 'feed/build.mjs'), '--out', out, '--config', conf],
+    { env: { ...proc.env, FEED_FAST: '1', FEED_MOCK: JSON.stringify(mock), GITHUB_OUTPUT: ghOut }, encoding: 'utf8' })
+  const read = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'))
+  return { code: r.status as number, log: r.stdout + r.stderr, gh: readFileSync(ghOut, 'utf8') as string, read, out }
+}
+
+describe('generator notowań: archiwum GPW niedostępne', () => {
+  it('działające źródło daje zestaw częściowy: gotowy do zapisu, kod 0, alias tickera i dane nieodświeżonej serii zachowane', () => {
+    const r = run({ yahooDown: ['MSFT'] })
+    expect(r.code).toBe(0)
+    expect(r.gh).toContain('ready=true'); expect(r.gh).toContain('quality=częściowe')
+    expect(r.log).toContain('::warning title=Notowania częściowe')
+    const idx = r.read('index.json')
+    expect(idx.quality).toMatchObject({ gpw: 'niedostępne', extraFresh: 1, extraFailed: 1 })
+    const item = (id: string) => idx.items.find((i: any) => i.id === id)
+    // świeże źródło
+    expect(item('SP500').last).toEqual({ date: '2026-12-17', value: 6060 })
+    expect(r.read('SP500.json')).toMatchObject({ source: 'FRED', method: 2 })
+    // GPW z kopii: kurs zachowany, alias brokera odtworzony z konfiguracji
+    expect(item('11BIT.WA')).toMatchObject({ ticker: '11B', last: { date: '2026-12-16', value: 150 } })
+    // źródło zagraniczne bez odpowiedzi: plik nietknięty – własne źródło i data ostatniej udanej aktualizacji
+    expect(item('MSFT').last).toEqual({ date: '2026-12-16', value: 150 })
+    expect(r.read('MSFT.json')).toMatchObject({ source: 'Yahoo', updated: '2026-12-16' })
+  })
+  it('żadne źródło nie odpowiada: zestaw nie jest gotowy, kod 1', () => {
+    const r = run({ fredDown: true, yahooDown: true })
+    expect(r.code).toBe(1)
+    expect(r.gh).toContain('ready=false')
+  })
+  it('zapis przerwany przed indeksem: brak sygnału gotowości, więc mieszany zestaw nie zostanie zapisany', () => {
+    // indeks jako katalog – serie zapisują się, zapis index.json kończy się wyjątkiem
+    const r = run({}, out => mkdirSync(join(out, 'index.json')))
+    expect(r.code).not.toBe(0)
+    expect(r.gh).not.toContain('ready=true')
+    expect(existsSync(join(r.out, 'SP500.json'))).toBe(true)
+  })
+})
