@@ -76,7 +76,11 @@ describe('#69: indeks dat kursów daje te same wyniki co pełny skan', () => {
     let best: string | null = null
     for (const k in series) if ((dayBefore ? k < key : k <= key) && (!best || k > best)) best = k
     if (best && (Date.parse(key) - Date.parse(best)) / 864e5 <= 10) return series[best]
-    return fallback ?? `Brak kursu EUR na ${key}`
+    if (fallback) return fallback
+    // kurs zastępczy (zlecenie właściciela 18.12): ostatni wcześniejszy, inaczej pierwszy późniejszy; bez żadnego kursu – błąd
+    const later = Object.keys(series).filter(k => !(dayBefore ? k < key : k <= key)).sort()[0]
+    const sub = best ?? later
+    return sub ? series[sub] : `Brak kursu EUR na ${key}`
   }
   const get = (fx: FX, when: string, dayBefore: boolean): number | string => { try { return fx.rate('EUR', when, dayBefore) } catch (e: any) { return e.message } }
   // dni robocze stycznia–marca 2026 bez dat w kolejności, z luką 12–27 lutego
@@ -92,7 +96,9 @@ describe('#69: indeks dat kursów daje te same wyniki co pełny skan', () => {
     const fx = new FX({ EUR: series }, {}, null)
     expect(fx.rate('PLN', '2026-01-05')).toBe(1)
     expect(get(fx, '2026-02-21', false)).toBe(series['2026-02-11']) // 10 dni po ostatniej tabeli: jeszcze ważna
-    expect(get(fx, '2026-02-22', false)).toBe('Brak kursu EUR na 2026-02-22') // 11 dni: brak
+    expect(get(fx, '2026-02-22', false)).toBe(series['2026-02-11']) // 11 dni: kurs zastępczy z 11.02 z adnotacją
+    expect(fx.stale.find(x => x.day === '2026-02-22')).toEqual({ ccy: 'EUR', day: '2026-02-22', from: '2026-02-11' })
+    expect(get(new FX({}, {}, null), '2026-02-22', false)).toBe('Brak kursu EUR na 2026-02-22') // żadnego kursu tej waluty: nadal brak
     expect(get(fx, '2026-01-03', true)).toBe(series['2026-01-02']) // sobota → piątek
     expect(get(fx, '2026-01-05', true)).toBe(series['2026-01-02']) // poniedziałek, D−1 → piątek
     expect(get(fx, '2026-01-05', false)).toBe(series['2026-01-05'])
@@ -125,5 +131,23 @@ describe('#69: indeks dat kursów daje te same wyniki co pełny skan', () => {
     expect(a).toBe(b)
     expect(t1 - t0).toBeLessThan(t2 - t1)
     console.log(`#69 pomiar: indeks ${(t1 - t0).toFixed(1)} ms, skan ${(t2 - t1).toFixed(1)} ms`)
+  })
+})
+
+describe('kurs zastępczy z adnotacją (zlecenie właściciela 18.12)', () => {
+  const fx = () => new FX({ EUR: { '2026-12-16': 4.2, '2026-12-17': 4.3 }, USD: { '2026-12-17': 4 } }, {}, null)
+  it('brak kursu z dnia: ostatni wcześniejszy kurs, a gdy go nie ma – pierwszy późniejszy; zapis do adnotacji', () => {
+    const f = fx()
+    expect(f.rate('EUR', '2027-03-01', false)).toBe(4.3) // najbardziej aktualny znany
+    expect(f.rate('EUR', '2025-01-03')).toBe(4.2) // nic wcześniejszego: najbliższy późniejszy
+    expect(f.rate('EUR', '2025-01-03')).toBe(4.2) // ten sam dzień nie dubluje adnotacji
+    expect(f.rate('EUR', '2026-12-18')).toBe(4.3) // w oknie 10 dni: zwykły kurs, bez adnotacji
+    expect(f.stale).toEqual([{ ccy: 'EUR', day: '2027-03-01', from: '2026-12-17' }, { ccy: 'EUR', day: '2025-01-03', from: '2026-12-16' }])
+    expect(f.staleSummary()).toEqual([{ ccy: 'EUR', days: 2, first: '2025-01-03', last: '2027-03-01', from: ['2026-12-16', '2026-12-17'] }])
+  })
+  it('kurs zapasowy wpisany przez użytkownika ma pierwszeństwo; waluta bez żadnego kursu nadal zgłasza brak', () => {
+    const f = new FX({ EUR: { '2026-12-17': 4.3 } }, { EUR: 4.5 }, null)
+    expect(f.rate('EUR', '2025-01-03')).toBe(4.5); expect(f.stale).toEqual([])
+    expect(() => fx().rate('CHF', '2026-12-18')).toThrow(/Brak kursu CHF na 2026-12-18/)
   })
 })

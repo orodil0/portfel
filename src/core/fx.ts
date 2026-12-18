@@ -19,8 +19,24 @@ const str = (n: number) => { const t = String(n); return `${t.slice(0, 4)}-${t.s
 /** Zakres dni faktycznie sprawdzony w NBP dla waluty (klucz „@EUR” w pamięci kursów): od–do jako RRRRMMDD. */
 const covKey = (ccy: string) => '@' + ccy
 
+export interface StaleRate { ccy: string; /** Liczba dni przeliczonych kursem z innego dnia. */ days: number; first: string; last: string; /** Dni, z których pochodzą użyte kursy. */ from: string[] }
+
 export class FX {
   errors: string[] = []
+  /** Dni, dla których zabrakło kursu i użyto kursu z innego dnia (tymczasowo, do czasu pobrania właściwego). */
+  stale: { ccy: string; day: string; from: string }[] = []
+  private staleSeen = new Set<string>()
+  /** Adnotacja do widoku: na walutę – ile dni przeliczono kursem zastępczym, zakres tych dni i z jakich dni pochodzą kursy. */
+  staleSummary(): StaleRate[] {
+    const by = new Map<string, StaleRate>()
+    for (const x of this.stale) {
+      const e = by.get(x.ccy) ?? { ccy: x.ccy, days: 0, first: x.day, last: x.day, from: [] }
+      e.days++; if (x.day < e.first) e.first = x.day; if (x.day > e.last) e.last = x.day
+      if (!e.from.includes(x.from)) e.from.push(x.from)
+      by.set(x.ccy, e)
+    }
+    return [...by.values()].map(e => ({ ...e, from: e.from.sort() })).sort((a, b) => a.ccy.localeCompare(b.ccy))
+  }
   private noted = new Set<string>()
   /** Posortowane daty kursów na walutę – jedno sortowanie zamiast skanu wszystkich dat przy każdym odczycie (#69). */
   private index = new Map<string, { series: Record<string, number>; keys: string[] }>()
@@ -118,6 +134,14 @@ export class FX {
     if (this.fallback[ccy]) {
       this.errors.push(`Brak kursu NBP ${ccy} na ${key}, użyto zapasowego ${this.fallback[ccy]}`)
       return this.fallback[ccy]
+    }
+    // Zlecenie właściciela (18.12): brak kursu z danego dnia nie wyłącza wyceny – tymczasowo bierzemy najbliższy znany kurs
+    // (najpierw ostatni wcześniejszy, inaczej pierwszy późniejszy) i zapisujemy to do adnotacji w widoku.
+    const sub = best ?? keys[lo] ?? null
+    if (sub) {
+      const k = `${ccy} ${key}`
+      if (!this.staleSeen.has(k)) { this.staleSeen.add(k); this.stale.push({ ccy, day: key, from: sub }) }
+      return series[sub]
     }
     throw new Error(`Brak kursu ${ccy} na ${key}`)
   }

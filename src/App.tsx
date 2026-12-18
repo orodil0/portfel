@@ -19,7 +19,7 @@ import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
 import { CapitalCard } from './ui/Capital'
-import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost, SuspectPrices } from './ui/Prices'
+import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost, StaleRates, SuspectPrices } from './ui/Prices'
 import { costKey } from './core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
 import { closedPositions, currencyExposure } from './core/exposure'
@@ -467,6 +467,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
+      <StaleRates rows={m.fx.staleSummary()} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
@@ -786,6 +787,7 @@ function TaxView({ m }: { m: Model }) {
     <>
       <div className="card row"><span>Rok podatkowy</span>
         <select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
+      <StaleRates rows={m.fx.staleSummary()} />
       <div className="kpis">
         <div className="kpi"><span>Przychód</span><b>{zl(p.revenue)}</b></div>
         <div className="kpi"><span>Koszty</span><b>{zl(p.cost)}</b></div>
