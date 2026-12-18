@@ -7,7 +7,7 @@ import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, confirmedSeries, flowDays, inferredFlows, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -103,6 +103,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // --- wynik okresu (TWR) i benchmark
   let vsPts: ValuePoint[] = [], trackedPts: ValuePoint[] = [], repPts: ValuePoint[] | null = null
   const reportedNames: string[] = []
+  /** Rachunki z raportów, których wpłaty odtworzono z serii obligacji (brak wpisów użytkownika). */
+  const inferredNames: string[] = []
   let hasResult = false
   /** Błąd obliczeń okresu (np. brak kursu waluty) – pokazujemy przyczynę zamiast pustego wykresu. */
   let failed = ''
@@ -128,7 +130,15 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       : `Wybrany początek ${dayPl(want)}, ale najstarsze dane (operacja albo wycena z raportu) są z ${dayPl(from)} – wykres zaczyna się od tej daty.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
-    const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? settled(c, r.asOf).flows.map(f => f.date) : [] })
+    // brak wpisanych wpłat: daty zakupu obligacji z nazwy serii (np. EDO0434 → 04.2024), gotówka z pierwszej wyceny jak wpłata
+    const guessed = new Map(repAcc.flatMap(r => {
+      if (capitalOf(m.capital[r.account])) return []
+      const first = (valuations ?? []).filter(v => v.account === r.account && v.date < today).sort((x, y) => x.date.localeCompare(y.date))[0]
+      const cash = first ? { date: first.date.slice(0, 10), amount: first.cash } : { date: r.asOf.slice(0, 10), amount: reportState(r, m.engine, m.fx).cash ?? 0 }
+      const f = inferredFlows(m.holdings, r.account, cash)
+      return f ? [[r.account, f] as const] : []
+    }))
+    const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? settled(c, r.asOf).flows.map(f => f.date) : guessed.get(r.account)?.map(f => f.date) ?? [] })
     const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(m.tx, keep), ...capDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
@@ -158,8 +168,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
         const c = capitalOf(m.capital[r.account])
         // #93: wpłata późniejsza niż ostatnia wycena czeka na nowszy stan – nie wchodzi do serii ani do wyniku
-        return { points: [...pts, { date: today, value: now }], name: m.engine.label(r.account), flows: c?.dated ? settled(c, r.asOf).flows : null }
+        return { points: [...pts, { date: today, value: now }], name: m.engine.label(r.account), flows: c?.dated ? settled(c, r.asOf).flows : guessed.get(r.account) ?? null }
       })
+      inferredNames.push(...repAcc.filter(r => guessed.has(r.account)).map(r => m.engine.label(r.account)))
       // #93: rachunki z raportów z potwierdzonymi wpłatami z datami mają pełny wynik; pozostałe – tylko wycenę
       const sure = reported.filter(r => r.flows), loose = reported.filter(r => !r.flows)
       reportedNames.push(...loose.map(r => r.name)); hasResult = hasTx || sure.length > 0
@@ -233,9 +244,6 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const sumCost = (xs: typeof list) => xs.reduce((s, a) => s + a.cost, 0)
   const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', '), annual: a.parts.every(isBond) ? a.annualPct : null })),
     ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '', annual: null as number | null } })()] : [])]
-  // gotówka jako neutralny kafel (bez stopy zwrotu), żeby pole mapy odpowiadało całej wartości portfela
-  const cashTile = perf.cash.reduce((t, c) => t + c.pln, 0)
-  if (cashTile > 0.005) { tiles.push({ name: 'Gotówka', value: cashTile, gain: null, ret: null, sub: [...new Set(perf.cash.map(c => c.currency))].join(', '), annual: null, cash: true } as any); tiles.sort((x, y) => (x.name.startsWith('Pozostałe') ? 1 : 0) - (y.name.startsWith('Pozostałe') ? 1 : 0) || y.value - x.value) }
   const rects = squarify(tiles.map(t => t.value))
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
@@ -274,7 +282,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
         {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
-        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {reportedNames.length > 0 && hasResult && `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `}{note}
+        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {reportedNames.length > 0 && hasResult && `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `}{inferredNames.length > 0 && `Wpłaty na ${inferredNames.join(', ')} odtwarzam z nazw obligacji: seria podaje miesiąc wykupu, więc zakup to wykup minus okres (np. EDO0434 → kwiecień 2024), po 100 zł za sztukę; gotówkę z pierwszej wyceny liczę jak wpłatę. Przed pierwszą wyceną z raportu obligacje są po koszcie. Wpłaty wpisane w karcie „Wpłaty na rachunki bez historii” mają pierwszeństwo. `}{note}
           {atCost.length > 0 && <> Bez notowań historycznych, każda partia szacowana liniowo od kosztu zakupu do dzisiejszej ceny (bez tej ceny: po koszcie): {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}
           {estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
       </div>),
@@ -302,10 +310,10 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / cap); return (
             <div key={t.name} className={'tile ' + (t.ret === null ? 'none' : t.ret >= 0 ? 'up' : 'down') + (k > 0.45 ? ' strong' : '')}
               style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
-              title={(t as any).cash ? `Gotówka (${t.sub}): ${zl(t.value)} – wolne środki, bez stopy zwrotu` : `${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
-              <b>{t.name}</b><span className="num">{(t as any).cash ? zl(t.value) : pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
+              title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
+              <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
         </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: gotówka (wolne środki) albo brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Gotówki na mapie nie ma (bez stopy zwrotu; jest w kafelku „Wolne środki”). Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
         {rows.map(r => { const rel = !summary || bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>

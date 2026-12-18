@@ -29,7 +29,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
   if (!reports.length && !stale.length) return null
   return (
     <div className="card" id="wplaty-bez-historii"><h3>Wpłaty na rachunki bez historii</h3>
-      <p className="small muted">Rachunek znany tylko z raportów brokera ma wycenę, ale nie ma wpłat – dlatego nie wchodzi do wyniku. Wpisz tu, ile na niego wpłaciłeś i wypłaciłeś.
+      <p className="small muted">Rachunek znany tylko z raportów brokera ma wycenę, ale nie ma wpłat – dlatego nie wchodzi do wyniku. Wpisz tu, ile na niego wpłaciłeś i wypłaciłeś. Gdy rachunek ma same obligacje skarbowe, a wpisów brak, wpłaty odtwarzam z nazw serii (np. EDO0434 → zakup 04.2024, 100 zł za sztukę) – Twoje wpisy mają pierwszeństwo.
         Wpis zmienia tylko kapitał, od którego liczę wynik; wycena i gotówka z raportu zostają bez zmian. Suma albo kwoty roczne wystarczą do wyniku w złotych; stopa zwrotu w czasie i XIRR wymagają operacji z datami.</p>
       {reports.map(r => {
         const a = r.account, entries = order(m.capital[a] ?? []), c = capitalOf(entries)

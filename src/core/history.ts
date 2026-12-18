@@ -248,3 +248,19 @@ export function periodGain(points: ValuePoint[]): number {
   if (points.length < 2) return 0
   return points[points.length - 1].value - points[0].value - points.slice(1).reduce((s, p) => s + p.flow, 0)
 }
+
+/**
+ * Rachunek z raportów bez wpisanych wpłat: gdy każda pozycja ma znany koszt i datę zakupu – obligacje detaliczne
+ * (seria = typ + miesiąc wykupu, więc zakup = wykup − okres, 100 zł za sztukę) albo koszt wpisany ręcznie – wpłaty
+ * da się odtworzyć: koszt pozycji w dniu jej zakupu. Gotówkę z pierwszej znanej wyceny traktujemy jak wpłatę tego dnia
+ * (nie wiemy, czy to odsetki, czy niezainwestowana wpłata – ostrożnie nie liczymy jej jako zysku). null = nie da się.
+ * Tylko zapasowo: wpłaty potwierdzone przez użytkownika zawsze mają pierwszeństwo.
+ */
+export function inferredFlows(holdings: { account: string; fromReport?: string; value: number | null; gain: number | null; cost: number; firstLot: string }[],
+  account: string, firstCash: { date: string; amount: number } | null): { date: string; amount: number }[] | null {
+  const hs = holdings.filter(h => h.account === account && h.fromReport)
+  if (!hs.length || hs.some(h => h.value === null || h.gain === null || !(h.cost > 0))) return null
+  const flows = hs.map(h => ({ date: h.firstLot.slice(0, 10), amount: h.cost }))
+  if (firstCash && firstCash.amount > 0.005) flows.push(firstCash)
+  return flows.sort((a, b) => a.date.localeCompare(b.date))
+}

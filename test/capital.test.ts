@@ -88,3 +88,25 @@ describe('#93: przykład audytora z potwierdzoną wpłatą 500 zł na B w D1', (
     expect(s.map(p => p.value)).toEqual([0, 500, 520]); expect(periodGain(s)).toBe(20)
   })
 })
+
+describe('wpłaty odtworzone z serii obligacji (brak wpisów użytkownika)', () => {
+  const h = (p: Partial<{ account: string; fromReport?: string; value: number | null; gain: number | null; cost: number; firstLot: string }>) =>
+    ({ account: 'PKO|1', fromReport: '2026-12-15', value: 1100, gain: 100, cost: 1000, firstLot: '2024-04-01', ...p })
+  it('EDO0434 (zakup 04.2024) i COI1228 (zakup 12.2024): koszt w miesiącu zakupu, gotówka z pierwszej wyceny jak wpłata', async () => {
+    const { inferredFlows } = await import('../src/core/history')
+    const { reportHoldings } = await import('../src/core/reports')
+    const pko: Account = { key: 'PKO|1', broker: 'PKO', number: '1', label: 'PKO', wrapper: 'IKE', manual: false, currency: 'PLN' }
+    const eng = new TaxEngine([], new Map([[pko.key, pko]]), fx, new Map(), [])
+    const s = { account: pko.key, asOf: '2026-12-15', cash: 30, positions: [
+      { symbol: 'EDO0434', name: 'EDO0434', quantity: 10, price: 110, currency: 'PLN', value: 1100, valueCurrency: 'PLN', cost: null },
+      { symbol: 'COI1228', name: 'COI1228', quantity: 5, price: 104, currency: 'PLN', value: 520, valueCurrency: 'PLN', cost: null }] } as any
+    const hs = reportHoldings(s, eng, fx)
+    expect(inferredFlows(hs, pko.key, { date: '2025-01-10', amount: 30 })).toEqual([
+      { date: '2024-04-01', amount: 1000 }, { date: '2024-12-01', amount: 500 }, { date: '2025-01-10', amount: 30 }])
+  })
+  it('pozycja bez kosztu (nie obligacja) – nie zgadujemy', async () => {
+    const { inferredFlows } = await import('../src/core/history')
+    expect(inferredFlows([h({}), h({ gain: null })], 'PKO|1', null)).toBeNull()
+    expect(inferredFlows([h({ fromReport: undefined })], 'PKO|1', null)).toBeNull()
+  })
+})
