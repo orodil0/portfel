@@ -2,6 +2,7 @@
 import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
 import { capitalOf, settled } from '../core/capital'
 import { bondTx, bondValueAt, reportBondLots } from '../core/bondLots'
+import { bondInfo } from '../core/bonds'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
 import { db, getMeta, setMeta } from '../db'
@@ -158,7 +159,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     }
     try {
       const vs = valueSeries(seriesTx, keep, priceAt, m.fx, dates, summary, (sym, account) => { const c = cur.get(ck(account, sym)); return c ? { value: c.value, currency: c.currency, date: today } : null },
-        (sym, account) => bondKeys.has(ck(account, sym)))
+        // obligacja detaliczna nie ma notowań z natury – także ta z historii albo bilansu otwarcia
+        (sym, account) => bondKeys.has(ck(account, sym)) || !!bondInfo(sym))
       atCost = vs.atCost
       // #63: największy udział wartości wycenionej po koszcie albo szacunkiem w okresie – powyżej progu stopa zwrotu nie jest rynkowa
       estShare = Math.max(0, ...vs.points.map(p => p.atCost && p.value > 0 ? p.atCost / p.value : 0))
