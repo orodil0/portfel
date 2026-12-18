@@ -17,9 +17,27 @@ export function parseGpwArchive(html) {
   return out
 }
 
+/** Poprawny punkt serii: dzień RRRR-MM-DD istniejący w kalendarzu i skończona liczba (nie NaN, nie null, nie nieskończoność). */
+export const validPoint = p => !!p && typeof p.date === 'string' && /^\d{4}-\d\d-\d\d$/.test(p.date) && !Number.isNaN(Date.parse(p.date + 'T00:00:00Z'))
+  && new Date(p.date + 'T00:00:00Z').toISOString().slice(0, 10) === p.date && typeof p.value === 'number' && Number.isFinite(p.value)
+
+/**
+ * Kontrola zapisanej serii względem wpisu indeksu: wszystkie punkty poprawne, a ostatni zgodny z indeksem.
+ * Sama zgodność ostatnich punktów nie wystarcza – NaN zapisany jako null zgadza się z null w indeksie.
+ * @returns opis problemu albo null
+ */
+export function seriesProblem(doc, item) {
+  const pts = (doc?.p ?? []).map(([date, value]) => ({ date, value }))
+  if (!pts.length) return 'brak punktów'
+  if (!pts.every(validPoint)) return 'niepoprawny punkt (wartość nieliczbowa albo zły dzień)'
+  const last = pts.at(-1)
+  if (!validPoint(item?.last) || last.date !== item.last.date || last.value !== item.last.value) return 'ostatni punkt niezgodny z indeksem'
+  return null
+}
+
 /** FRED fredgraph.csv: observation_date,SP500 ; brak danych = "" lub "." */
 export function parseFredCsv(csv) {
-  return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',')).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) }))
+  return csv.trim().split(/\r?\n/).slice(1).map(l => l.split(',').map(x => x.trim())).filter(([d, v]) => /^\d{4}-\d\d-\d\d$/.test(d) && v && v !== '.').map(([date, v]) => ({ date, value: Number(v) })).filter(validPoint)
 }
 
 /**
@@ -41,7 +59,7 @@ export function parseYahoo(j, now = Date.now()) {
   const splits = Object.values(r.events?.splits ?? {}).filter(x => x?.date && x.numerator > 0 && x.denominator > 0)
     .map(x => ({ date: new Date(x.date * 1000).toISOString().slice(0, 10), ratio: x.numerator / x.denominator })).sort((a, b) => a.date.localeCompare(b.date))
   return { currency: r.meta?.currency ?? null, splits, points: (r.timestamp ?? []).map((t, i) => ({ t, date: new Date(t * 1000).toISOString().slice(0, 10), value: c[i] }))
-    .filter(p => p.value != null && p.t < open).map(({ date, value }) => ({ date, value })) }
+    .filter(p => p.value != null && p.t < open).map(({ date, value }) => ({ date, value })).filter(validPoint) }
 }
 
 /** Czy zapisaną serię można łączyć z nowymi punktami: tylko ta sama metoda ceny (nie mieszamy kursu skorygowanego z nieskorygowanym). */
@@ -57,7 +75,7 @@ export function mergeSplits(...lists) {
 /** Scalanie: źródła w kolejności priorytetu; dla każdej daty wygrywa pierwsze, które ma wartość. */
 export function mergeSeries(...lists) {
   const m = new Map()
-  for (const list of lists) for (const p of list ?? []) if (!m.has(p.date)) m.set(p.date, p.value)
+  for (const list of lists) for (const p of list ?? []) if (validPoint(p) && !m.has(p.date)) m.set(p.date, p.value) // błędny punkt nie wypiera poprawnego z kolejnej listy
   return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([date, value]) => ({ date, value }))
 }
 

@@ -5,7 +5,9 @@ import { getJson, type Fetcher, type Point, type Series } from './types'
 export interface FeedItem { /** Ticker używany przez brokerów, gdy różni się od identyfikatora (GPW: 11B → 11BIT.WA). */ ticker?: string; id: string; label: string; kind: 'akcja' | 'indeks' | 'inne'; currency: string | null; last?: Point }
 /** Metoda ceny, której oczekuje aplikacja (#66) – zgodna z PRICE_METHOD w feed/parse.mjs. */
 export const PRICE_METHOD = 2
-export interface FeedIndex { updated: string; method?: number; count: number; items: FeedItem[] }
+export interface FeedIndex { updated: string; method?: number; count: number; items: FeedItem[]
+  /** Jakość źródeł w przebiegu, który zbudował zestaw: 'ok' | 'częściowe' | 'niedostępne' dla archiwum GPW. */
+  quality?: { gpw: string; gpwErrors?: number; gpwLast?: string | null; extraFresh?: number; extraTotal?: number; extraLast?: string | null; extraFailed?: number } }
 
 const base = () => (import.meta as any).env?.BASE_URL ?? '/'
 const fileId = (id: string) => id.replace(/[^A-Za-z0-9.^_-]/g, '_')
