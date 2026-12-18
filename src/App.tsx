@@ -245,6 +245,7 @@ function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount
               <option value={u.key}>Nowy, osobny rachunek ({u.broker} {u.number})</option>
               {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (stan ręczny z ${date(m.stateAsOf)})` : ''}</option>)}
             </select></label>
+          {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
         </div>) })}
       <p className="muted">Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.</p>

@@ -165,7 +165,9 @@ export class ImportNeedsMapping extends Error {
 }
 
 /** #71 (etap C): rachunek z pliku CSV, którego nie ma w aplikacji – do decyzji: nowy rachunek czy dopisanie do istniejącego ręcznego. */
-export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[] }
+export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[]
+  /** Ten rachunek z pliku był już dopisywany do innego rachunku, który zniknął albo trafił do archiwum: nowy rachunek policzyłby te same operacje drugi raz. */
+  lost?: { key: string; label: string; archived?: string; ops: number } }
 export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
 /** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
 export class ImportNeedsAccount extends Error {
@@ -204,7 +206,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     let added = 0, removed = 0, rawCount = 0, forced = false, regrouped = 0
     // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
     // Rachunek powstaje w tej samej transakcji – przerwany import nie zostawia pustego rachunku.
-    let n = 0
+    let n = 0, superseded: string | null = null
     await atomic(async () => {
       const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix)).sort((x, y) => x.id! - y.id!)
       const rawRows = await db.raw.where('account').equals(accountKey).toArray()
@@ -259,15 +261,20 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' as const })
     if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
       raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
-    n = await recordIssues(file.name, 'XTB', account, [...l.unknown, ...mism], { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
+    // #53: rozbieżności otwiera i zamyka tylko raport, który po imporcie jest OSTATNIM znanym stanem rachunku.
+    // Starszy plik uzupełnia operacje i ceny, ale nie rozstrzyga o obecnej różnicy (ani jej nie nadpisuje).
+    const kept = await db.snapshots.get(account)
+    superseded = kept && kept.asOf > l.asOf ? kept.asOf : null
+    n = await recordIssues(file.name, 'XTB', account, superseded ? l.unknown : [...l.unknown, ...mism], superseded ? undefined : { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
     })
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
       : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
+    const older = superseded ? `; raport w pliku jest starszy niż zapisany stan z ${(superseded as string).slice(0, 10)} – otwarte różnice bez zmian` : ''
     const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${forced ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}${regrouped ? `, w tym ${regrouped} dopasowanych po sumie dnia (inaczej pogrupowane częściowe transakcje)` : ''}` : ''
-    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${replaced}${issuesNote(n)}`
+    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${older}${replaced}${issuesNote(n)}`
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)
@@ -389,11 +396,17 @@ async function routeAccounts(file: File, rows: { broker: string; number: string;
   for (const [key, e] of inFile) {
     if (have.has(key)) { map.set(key, key); continue }
     const d = decided[key] ?? saved[key]
-    if (d === key || valid(d)) map.set(key, d!)
-    else unknown.push(e)
+    if (d === key || valid(d)) { map.set(key, d!); continue }
+    // utrata wcześniej przypisanego celu to nie pierwszy import: wymagamy decyzji także wtedy, gdy nie ma innych rachunków ręcznych
+    const was = saved[key]
+    if (was && was !== key && decided[key] === undefined) {
+      const a = have.get(was)
+      e.lost = { key: was, label: a?.label ?? was, archived: a?.archived, ops: await db.tx.where('account').equals(was).count() }
+    }
+    unknown.push(e)
   }
   const manual = accounts.filter(a => a.manual && !a.archived)
-  if (unknown.length && manual.length) {
+  if (unknown.length && (manual.length || unknown.some(u => u.lost))) {
     const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
     const targets: ManualTarget[] = []
     for (const a of manual) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
@@ -404,7 +417,11 @@ async function routeAccounts(file: File, rows: { broker: string; number: string;
   return {
     target: (key: string) => map.get(key) ?? key,
     note: moved.length ? ` – dopisano do: ${moved.map(([, to]) => have.get(to)!.label).join(', ')}` : '',
-    remember: async () => { if (moved.some(([from, to]) => saved[from] !== to)) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(moved) }) },
+    // jawny wybór „osobny rachunek” po utracie celu też zapamiętujemy – zastępuje stare przekierowanie
+    remember: async () => {
+      const ch = [...map].filter(([from, to]) => from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to)
+      if (ch.length) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(ch) })
+    },
   }
 }
 

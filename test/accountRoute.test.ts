@@ -74,8 +74,28 @@ describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () =
     expect(await importFile(file()).catch(x => x)).toBeInstanceOf(ImportNeedsAccount)
     await db.accounts.update(A.key, { archived: '2026-01-01' })
     await setMeta('accountAliases', { 'Fundusz|B': A.key })
-    // jedyny rachunek ręczny jest w archiwum – nie ma komu dopisać, powstaje nowy rachunek
-    expect(await importFile(file())).toMatch(/2 nowych/)
-    expect((await db.tx.toArray()).every(t => t.account === 'Fundusz|B')).toBe(true)
+    // #71 (weryfikacja 18.12): jedyny rachunek ręczny jest w archiwum – to utrata celu, nie pierwszy import; pytanie zamiast nowego rachunku
+    const held = await importFile(file()).catch(x => x)
+    expect(held).toBeInstanceOf(ImportNeedsAccount)
+    expect(held.unknown[0].lost).toMatchObject({ key: A.key, archived: '2026-01-01' })
+    expect(await db.tx.count()).toBe(0)
+  })
+
+  it('#71: ponowny import po archiwizacji celu nie liczy pliku drugi raz; przywrócenie celu i jawny osobny rachunek działają', async () => {
+    expect(await importFile(file(), { accounts: { 'Fundusz|B': A.key } })).toMatch(/2 nowych/)
+    await db.accounts.update(A.key, { archived: '2026-06-01' })
+    const held = await importFile(file()).catch(x => x)
+    expect(held).toBeInstanceOf(ImportNeedsAccount)
+    expect(held.unknown[0].lost.ops).toBe(2)
+    expect(await db.tx.count()).toBe(2)
+    expect((await db.accounts.toArray()).map(a => a.key)).toEqual([A.key])
+    // przywrócenie celu: plik znów trafia w to samo miejsce, bez pytania i bez nowych wpisów
+    await db.accounts.update(A.key, { archived: undefined })
+    expect(await importFile(file())).toMatch(/0 nowych/)
+    // jawna decyzja „osobny rachunek” po utracie celu: zapis i zapamiętanie nowego wyboru
+    await db.accounts.update(A.key, { archived: '2026-06-01' })
+    expect(await importFile(file(), { accounts: { 'Fundusz|B': 'Fundusz|B' } })).toMatch(/2 nowych/)
+    expect((await getMeta('accountAliases', {}) as any)['Fundusz|B']).toBe('Fundusz|B')
+    expect(await importFile(file())).toMatch(/0 nowych/)
   })
 })
