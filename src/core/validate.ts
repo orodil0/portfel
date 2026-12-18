@@ -14,10 +14,43 @@ export function splitCashFields(x: Record<string, unknown>): { field: keyof type
 export const splitCash = (x: Record<string, unknown>) => x.type === 'SPLIT' && (['amount', 'price', 'fee'] as const).some(k => fin(x[k]) && x[k] !== 0)
 
 /**
+ * A01: znak kwoty wynika z typu operacji. Wypłata wpisana na plus była liczona jak wpłata (gotówka i wpłaty netto rosły zamiast maleć).
+ * +1 = kwota musi być dodatnia, −1 = ujemna; opłata i podatek mogą być zerem, a na plus tylko jako świadomie oznaczony zwrot.
+ */
+export const AMOUNT_SIGN: Partial<Record<string, 1 | -1>> = { DEPOSIT: 1, WITHDRAWAL: -1, FEE: -1, WHT: -1, INTEREST_TAX: -1 }
+/** Typy, przy których kwota na plus bywa prawdziwa (zwrot opłaty, korekta podatku). */
+export const REFUNDABLE = ['FEE', 'WHT', 'INTEREST_TAX']
+/** Wpisy z plików brokera i bilans otwarcia mają znak z dokumentu źródłowego (np. zwrot podatku u źródła) – reguła ich nie dotyczy. */
+const SIGN_EXEMPT_SOURCES = ['xtb', 'mbank', 'opening']
+/** Opis błędu znaku albo null. `refund` = użytkownik potwierdził, że to zwrot opłaty lub podatku. */
+export function signProblem(x: Record<string, unknown>, refund = false): string | null {
+  const want = AMOUNT_SIGN[x.type as string]
+  if (!want || !fin(x.amount) || SIGN_EXEMPT_SOURCES.includes(x.source as string)) return null
+  if (x.type === 'DEPOSIT') return x.amount > 0 ? null : 'wpłata musi mieć kwotę dodatnią (pieniądze wychodzące to typ „Wypłata”)'
+  if (x.type === 'WITHDRAWAL') return x.amount < 0 ? null : 'wypłata musi mieć kwotę ujemną (zapis −4000 oznacza wypłatę 4000)'
+  if (x.amount <= 0 || refund) return null
+  return 'opłata i podatek muszą mieć kwotę ujemną albo zero (zwrot na plus wpisz w formularzu z zaznaczeniem „zwrot”)'
+}
+/** Kwota wpisana w formularzu (zawsze dodatnia) → kwota ze znakiem właściwym dla typu. Typy bez reguły zostają bez zmian. */
+export function signedAmount(type: string, entered: number, refund = false): number {
+  const want = AMOUNT_SIGN[type]
+  if (!want) return entered
+  return Math.abs(entered) * (REFUNDABLE.includes(type) && refund ? 1 : want)
+}
+/** Klucz wpisu na liście potwierdzonych znaków (meta 'signOk'). */
+export const signKey = (t: { extId?: string; id?: number }) => t.extId ?? `id${t.id}`
+/** Jednorazowa lista: istniejące wpisy ręczne i z CSV o znaku niezgodnym z typem, których użytkownik jeszcze nie potwierdził. */
+export function signSuspects<T extends { id?: number; extId?: string }>(tx: T[], ok: string[] = []): T[] {
+  const done = new Set(ok)
+  return tx.filter(t => t.id !== undefined && !done.has(signKey(t)) && signProblem(t as unknown as Record<string, unknown>) !== null)
+}
+
+/**
+ * @param refund A01: kwota na plus przy opłacie lub podatku jest potwierdzonym zwrotem (tylko formularz).
  * @param strict nowe dane (plik, formularz): sprzeczny podział jest odrzucany przed zapisem. Kopia zapasowa przechodzi bez tej reguły –
  *   własny eksport musi dać się odtworzyć; kwota przy podziale jest wtedy pomijana w wyliczeniach i pokazywana jako ostrzeżenie.
  */
-export function txProblems(x: Record<string, unknown>, strict = true): string[] {
+export function txProblems(x: Record<string, unknown>, strict = true, refund = false): string[] {
   const out: string[] = []
   if (typeof x.date !== 'string' || !Number.isFinite(Date.parse(x.date))) out.push('błędna data')
   if (!TX_TYPES.includes(x.type as any)) out.push(`nieznany typ ${String(x.type)}`)
@@ -31,6 +64,7 @@ export function txProblems(x: Record<string, unknown>, strict = true): string[] 
     if (!fin(x.quantity) || x.quantity <= 0 || x.quantity === 1) out.push('podział bez przelicznika (ile nowych akcji za 1 starą)')
     if (strict && splitCash(x)) out.push('podział nie może mieć kwoty, ceny ani prowizji – zmienia tylko liczbę sztuk; gotówkę (np. wypłatę za ułamki) wpisz osobną operacją')
   } else if (!fin(x.amount)) out.push('brak kwoty')
+  else if (strict) { const sp = signProblem(x, refund); if (sp) out.push(sp) }
   if (typeof x.currency !== 'string' || !x.currency) out.push('brak waluty')
   return out
 }

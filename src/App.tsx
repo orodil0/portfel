@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
-import { fromLocalInput, splitCashFields, toLocalInput, txProblems } from './core/validate'
+import { AMOUNT_SIGN, REFUNDABLE, fromLocalInput, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
@@ -1051,14 +1051,20 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
   const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
   const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
   const [err, setErr] = useState<string | null>(null)
+  // A01: przy wpłacie, wypłacie, opłacie i podatku wpisuje się kwotę bez znaku – znak wynika z typu (zwrot opłaty/podatku trzeba zaznaczyć)
+  const signed = AMOUNT_SIGN[t.type] !== undefined, refundable = REFUNDABLE.includes(t.type)
+  const [refund, setRefund] = useState(() => REFUNDABLE.includes(init.type) && init.amount > 0)
+  const amountLabel = t.type === 'DEPOSIT' ? 'Kwota wpłaty' : t.type === 'WITHDRAWAL' ? 'Kwota wypłaty (bez minusa – aplikacja odejmie ją od gotówki)'
+    : signed ? (refund ? 'Kwota zwrotu (zwiększy gotówkę)' : 'Kwota (bez minusa – aplikacja odejmie ją od gotówki)')
+    : t.type === 'TRANSFER' ? 'Kwota (plus = środki przyszły na rachunek, minus = wyszły)' : 'Kwota'
   // #107: podział nie przechowuje kwoty, ceny ani prowizji – zanim zapis je wyzeruje, pokazujemy, co zniknie
   const zeroed = split ? splitCashFields(t as unknown as Record<string, unknown>) : []
   const save = async () => {
     try {
       // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
       const { at: _at, ...clean } = t
-      const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : {}) }
-      const probs = txProblems(row as unknown as Record<string, unknown>)
+      const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : signed ? { amount: signedAmount(t.type, t.amount, refund) } : {}) }
+      const probs = txProblems(row as unknown as Record<string, unknown>, true, refund)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
       const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
@@ -1086,7 +1092,8 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
         <label>Ilość<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} /></label>
         <label>Cena<input type="number" inputMode="decimal" value={t.price} onChange={e => set('price', +e.target.value)} /></label>
         <label>Prowizja<input type="number" inputMode="decimal" value={t.fee} onChange={e => set('fee', +e.target.value)} /></label>
-      </div> : <label>Kwota (podatek i opłata ze znakiem minus)<input type="number" inputMode="decimal" value={t.amount} onChange={e => set('amount', +e.target.value)} /></label>}
+      </div> : <><label>{amountLabel}<input type="number" inputMode="decimal" min={signed ? 0 : undefined} value={signed ? Math.abs(t.amount) : t.amount} onChange={e => set('amount', +e.target.value)} /></label>
+        {refundable && <label className="check"><input type="checkbox" checked={refund} onChange={e => setRefund(e.target.checked)} /> To zwrot opłaty lub podatku (kwota wraca na rachunek)</label>}</>}
       <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
       {zeroed.length > 0 && <p className="small warn">⚠ Zapis wyzeruje: {zeroed.map(z => `${z.label} ${n2(z.value)} ${t.currency}`).join(', ')}. Podział zmienia tylko liczbę sztuk, więc te wartości już teraz nie wchodzą do wyliczeń. Jeśli to była osobna operacja pieniężna (np. wypłata za ułamki akcji), zanotuj kwotę i dodaj ją osobną operacją – po zapisie nie będzie jej tutaj widać.</p>}
       {err && <p className="small warn">⚠ {err}</p>}
