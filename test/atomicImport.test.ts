@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Sheet } from '../src/core/parsers/xtb'
-import { sheets } from './fixtures/xtbSample'
+import { open, sheets } from './fixtures/xtbSample'
 
 // Odczyt xlsx i pdf.js zastępujemy – testujemy zapis importu na prawdziwym Dexie (fake-indexeddb). Dane fikcyjne.
 vi.mock('read-excel-file/universal-single-thread', () => ({ default: async (f: { sheets: Sheet[] }) => f.sheets }))
@@ -122,5 +122,47 @@ describe('audyt #20: korekta wpisu w kopii nie może zatrzymać przeliczenia', (
     const [r] = applyTxEdits([t], { x: { date: null, amount: 350 } as any })
     expect(r.date).toBe('2026-01-02T10:00:00Z')
     expect(r.amount).toBe(350)
+  })
+})
+
+describe('audyt #53: starszy raport nie zamyka obecnej rozbieżności', () => {
+  const d = (s: string) => new Date(s + 'Z')
+  /** Plik z innym wolumenem w raporcie i inną datą raportu; historia operacji bez zmian. */
+  const variant = (volume: number, asOf: string): Sheet[] => {
+    const o = open.map(r => [...r])
+    o[2] = ['Data as of report generated', d(asOf)]
+    o[7] = ['My Trades', 'Firma A', 'AAA.PL', 'STOCK', '', volume, 3000]
+    return [{ sheet: 'Closed Positions', data: [] }, sheets[1], { sheet: 'Open Positions', data: o }]
+  }
+  const mism = async () => (await db.issues.toArray()).filter(i => i.level === 'mismatch')
+
+  it('nowszy raport z różnicą, potem starszy zgodny: różnica zostaje otwarta, zapisany stan bez zmian', async () => {
+    await importFile(file(variant(14, '2026-12-15T16:00:00')))
+    expect((await mism()).map(i => i.status)).toEqual(['open'])
+    const msg = await importFile(file(variant(13, '2026-11-15T16:00:00')))
+    expect(msg).toMatch(/starszy niż zapisany stan z 2026-12-15 – otwarte różnice bez zmian/)
+    expect((await mism()).map(i => [i.status, i.raw])).toEqual([['open', 'AAA.PL: z historii 13, w raporcie 14']])
+    expect((await db.snapshots.get(ACC))!.asOf.slice(0, 10)).toBe('2026-12-15')
+  })
+  it('odwrotna kolejność: starszy zgodny, potem nowszy z różnicą – różnica otwarta', async () => {
+    await importFile(file(variant(13, '2026-11-15T16:00:00')))
+    expect(await mism()).toEqual([])
+    await importFile(file(variant(14, '2026-12-15T16:00:00')))
+    expect((await mism()).map(i => i.status)).toEqual(['open'])
+  })
+  it('nowszy raport bez różnicy zamyka ją; decyzja użytkownika (pominięte) zostaje przy starszym pliku', async () => {
+    await importFile(file(variant(14, '2026-12-15T16:00:00')))
+    const [i] = await mism()
+    await db.issues.update(i.id!, { status: 'ignored' })
+    await importFile(file(variant(13, '2026-11-15T16:00:00')))
+    expect((await mism())[0].status).toBe('ignored')
+    await db.issues.update(i.id!, { status: 'open' })
+    await importFile(file(variant(13, '2026-12-16T16:00:00')))
+    expect((await mism())[0].status).toBe('fixed')
+  })
+  it('starszy raport z różnicą nie otwiera rozbieżności wbrew nowszemu, zgodnemu stanowi', async () => {
+    await importFile(file(variant(13, '2026-12-15T16:00:00')))
+    await importFile(file(variant(14, '2026-11-15T16:00:00')))
+    expect(await mism()).toEqual([])
   })
 })
