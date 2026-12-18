@@ -176,7 +176,7 @@ async function importFiles(picked: File[]) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
-      if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: nowy rachunek w pliku – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
+      if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
       const msg = String(e?.message ?? e)
       await imp.recordFileFailure(f, msg).catch(() => {})
@@ -223,11 +223,18 @@ function MappingImport({ h }: { h: MappingHeld }) {
 function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount }) {
   const [pick, setPick] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
+  /** Plik bez numeru rachunku (historia zleceń) jest z natury niepełny: resztę stanu (obligacje, gotówka) uzupełnia bilans otwarcia z raportu – za zgodą na tej karcie. */
+  const [fill, setFill] = useState(true)
   const run = async () => {
     setBusy(true)
     const imp = await import('./importer')
-    const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.key]))
-    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { accounts }))) }
+    const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.suggest ?? u.key]))
+    try {
+      let msg = await imp.importFile(h.file, { accounts })
+      const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
+      if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
+      importLog.release(h, '✓ ' + msg)
+    }
     catch (e: any) {
       if (e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: rachunki zmieniły się od wyświetlenia pytania – wybierz jeszcze raz`); importLog.hold(e); return }
       const msg = String(e?.message ?? e)
@@ -237,18 +244,21 @@ function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount
   }
   return (
     <div className="held">
-      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>
-      {h.unknown.map(u => { const to = h.manual.find(m => m.key === pick[u.key]); return (
+      {h.unknown.some(u => u.noNumber)
+        ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – wskaż, którego rachunku dotyczy. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
+        : <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>}
+      {h.unknown.map(u => { const to = h.manual.find(m => m.key === (pick[u.key] ?? u.suggest)); return (
         <div key={u.key} style={{ marginBottom: 8 }}>
           <label>{u.broker} {u.number} · {u.rows} {u.rows === 1 ? 'wiersz' : u.rows % 10 >= 2 && u.rows % 10 <= 4 && (u.rows % 100 < 12 || u.rows % 100 > 14) ? 'wiersze' : 'wierszy'}{u.symbols.length > 0 && ` · ${u.symbols.slice(0, 5).join(', ')}${u.symbols.length > 5 ? '…' : ''}`}
-            <select aria-label={`Rachunek docelowy dla ${u.broker} ${u.number}`} value={pick[u.key] ?? u.key} onChange={e => setPick({ ...pick, [u.key]: e.target.value })} disabled={busy}>
-              <option value={u.key}>Nowy, osobny rachunek ({u.broker} {u.number})</option>
-              {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (stan ręczny z ${date(m.stateAsOf)})` : ''}</option>)}
+            <select aria-label={`Rachunek docelowy dla ${u.broker} ${u.number}`} value={pick[u.key] ?? u.suggest ?? u.key} onChange={e => setPick({ ...pick, [u.key]: e.target.value })} disabled={busy}>
+              <option value={u.key}>{u.noNumber ? 'Nowy, osobny rachunek PKO' : `Nowy, osobny rachunek (${u.broker} ${u.number})`}</option>
+              {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (${u.noNumber ? 'stan' : 'stan ręczny'} z ${date(m.stateAsOf)})` : ''}{u.suggest === m.key ? ' – pasuje do stanu papierów' : ''}</option>)}
             </select></label>
           {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
-          {to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
+          {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}
+          {!u.noNumber && to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
         </div>) })}
-      <p className="muted">Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.</p>
+      <p className="muted">{h.unknown.some(u => u.noNumber) ? 'Ponowny import tych samych zleceń trafi na ten sam rachunek bez pytania; nowy plik zapyta ponownie.' : 'Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.'}</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
       <button className="primary" onClick={run} disabled={busy}>Zaimportuj</button>
     </div>
@@ -319,7 +329,7 @@ function ImportBox() {
       <h3>Import plików</h3>
       <label className="drop">
         <input type="file" multiple accept=".xlsx,.pdf,.csv" disabled={busy} onChange={e => onFiles(e.target)} />
-        Wybierz pliki: XTB (.xlsx), mBank eMakler (.csv, .pdf), PKO Supermakler (.pdf), inne (.csv wg szablonu)
+        Wybierz pliki: XTB (.xlsx), mBank eMakler (.csv, .pdf), PKO Supermakler (.pdf, historia zleceń .csv), inne (.csv wg szablonu)
       </label>
       {staged.length > 0 && <div className="staged">
         {staged.map(s => (
