@@ -566,7 +566,8 @@ function TxEditRow({ t }: { t: Tx }) {
     const q = numIn(v.quantity), p = numIn(v.price), f = numIn(v.fee)
     if (!v.date || q === null || q <= 0 || p === null || p < 0 || f === null) { setMsg('Sprawdź datę, jednostki (> 0), cenę i prowizję.'); return }
     // zachowaj godzinę, gdy dzień się nie zmienił (kolejność operacji w tym samym dniu)
-    const iso = v.date === t.date.slice(0, 10) ? t.date : new Date(`${v.date}T12:00:00Z`).toISOString()
+    // #52: bez zmiany dnia zostaje zapis z bazy (t.at), nie czas przeliczony przez model – inaczej każdy zapis przesuwałby godzinę
+    const iso = v.date === t.date.slice(0, 10) ? (t.at ?? t.date) : new Date(`${v.date}T12:00:00Z`).toISOString()
     const ch = { date: iso, quantity: q, price: p, fee: f }
     if (t.source === 'xtb' && t.extId) {
       const all = await getMeta<Record<string, TxEdit>>('txEdits', {})
@@ -1021,14 +1022,16 @@ function OkiCard({ m }: { m: Model }) {
 const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number) => void }) {
-  const [t, setT] = useState<Tx>(() => ({ ...init, date: toLocalInput(init.date), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
+  const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
+  const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
   const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
   const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
   const [err, setErr] = useState<string | null>(null)
   const save = async () => {
     try {
       // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
-      const row = { ...t, date: fromLocalInput(t.date, init.date), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : {}) }
+      const { at: _at, ...clean } = t
+      const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : {}) }
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
