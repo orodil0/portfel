@@ -119,7 +119,7 @@ describe('#57 (T04): brak kursu jednej waluty nie blokuje pozostałych rachunkó
     const { accountState } = await import('../src/core/accountState')
     expect(accountState(m, C).empty).toBe(false) // rachunku bez kursu nie wolno uznać za pusty przy archiwizacji
   })
-  it('różne daty tej samej waluty (weryfikacja 18.12): brak starego kursu na Alfie nie odbiera wyceny Becie – w obu kolejnościach i po dołączeniu kursu', async () => {
+  it('różne daty tej samej waluty (weryfikacja 18.12): brak starego kursu na Alfie nie odbiera wyceny Becie, Alfa liczona kursem zastępczym – w obu kolejnościach i po dołączeniu kursu', async () => {
     const today = new Date().toISOString(), yday = new Date(Date.now() - 864e5).toISOString().slice(0, 10)
     for (const order of [[A, B], [B, A]]) {
       await db.snapshots.clear(); await db.tx.clear()
@@ -129,12 +129,15 @@ describe('#57 (T04): brak kursu jednej waluty nie blokuje pozostałych rachunkó
         [A]: { ...b, account: A, date: '2025-01-03T10:00:00.000Z', type: 'DEPOSIT', amount: 10, currency: 'EUR', source: 'manual' } as Tx }
       for (const k of order) await db.tx.add(rows[k])
       const { m, p } = await total()
-      expect(p.endValue).toBeCloseTo(200) // 50 EUR × 4 na Becie zostaje
-      expect(m.unpriced.map(u => [u.label, u.reason, u.items])).toEqual([['Alfa', 'Brak kursu EUR na 2025-01-03', [{ what: 'wolne środki', amount: 10, currency: 'EUR' }]]])
+      // zlecenie właściciela 18.12: stary dzień bez kursu dostaje tymczasowo najbliższy znany kurs – z adnotacją, bez wyłączania rachunku
+      expect(p.endValue).toBeCloseTo(240)
+      expect(m.unpriced).toEqual([])
+      expect(m.fx.staleSummary()).toEqual([{ ccy: 'EUR', days: 1, first: '2025-01-03', last: '2025-01-03', from: [yday] }])
     }
     await setMeta('fx', { EUR: { '2025-01-02': 4.2, [yday]: 4 } })
     const { m, p } = await total()
     expect(m.unpriced).toEqual([]); expect(p.endValue).toBeCloseTo(240)
+    expect(m.fx.staleSummary()).toEqual([]) // właściwy kurs dotarł – adnotacja znika
   })
   it('cena przypisana do rachunku w walucie bez kursu (weryfikacja 18.12): model się liczy, wyłączony tylko ten rachunek', async () => {
     await db.snapshots.clear(); await db.tx.clear()

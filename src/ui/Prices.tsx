@@ -1,5 +1,6 @@
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
+import type { StaleRate } from '../core/fx'
 import { db, getMeta, setMeta } from '../db'
 import { costKey } from '../core/reports'
 import type { Holding } from '../core/tax'
@@ -130,6 +131,17 @@ export function SuspectPrices({ rows, label }: { rows: SuspectPrice[]; label: (a
           <td><button onClick={() => save(r, num(val[r.symbol] ?? ''))}>Zapisz</button> <button onClick={() => save(r, r.price)}>Cena jest poprawna</button></td>
         </tr>)}
       </tbody></table></div>
+    </div>
+  )
+}
+
+/** Adnotacja o kursach zastępczych: brakowało kursu NBP z danego dnia, więc tymczasowo użyto kursu z innego dnia. */
+export function StaleRates({ rows }: { rows: StaleRate[] }) {
+  if (!rows.length) return null
+  return (
+    <div className="card warn small" id="kursy-nieaktualne"><b>Kurs nieaktualny</b>
+      {rows.map(r => <div key={r.ccy}>⚠ {r.ccy}: brak kursu NBP {r.days === 1 ? `z dnia ${date(r.first)}` : `dla ${r.days} dni (${date(r.first)} – ${date(r.last)})`}; tymczasowo użyto kursu z {r.from.length === 1 ? date(r.from[0]) : `${date(r.from[0])} – ${date(r.from.at(-1)!)}`}.</div>)}
+      <div className="muted">Kwoty w zł przeliczone tym kursem, także wynik i podatek, są przybliżone. Właściwy kurs zostanie pobrany przy następnym połączeniu z NBP i adnotacja zniknie.</div>
     </div>
   )
 }
