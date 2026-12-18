@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { activeAccounts, newAccountKey } from './core/accounts'
+import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
 import { fromLocalInput, toLocalInput, txProblems } from './core/validate'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
@@ -9,7 +9,7 @@ import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type Table
 import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
 import { TX_PL, TX_TYPES, WRAPPERS, type Wrapper, type Account, type ImportIssue, type Tx, type TxType } from './core/types'
-import { zl, n2, qty, pct, date, sign } from './fmt'
+import { zl, n2, qty, pct, date, sign, inCcy } from './fmt'
 import { reloadForNewVersion } from './reload'
 import { performance } from './core/performance'
 import type { Holding } from './core/tax'
@@ -465,7 +465,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <div className="toolbar" role="toolbar" aria-label="Widok portfela">
         <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
           <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-        <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}</span>
+        <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
         <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
       </div>,
       topbar)}
@@ -711,6 +711,9 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
     </div>)
 }
 
+/** Dzisiejszy kurs waluty użyty do wyceny; null, gdy brak kursów tej waluty. */
+function rateNow(m: Model, ccy: string): number | null { try { return m.fx.rate(ccy, new Date().toISOString().slice(0, 10), false) } catch { return null } }
+
 /** Wypłaty z rachunku razem z przelewami własnymi na zewnątrz widoku (liczba dodatnia). */
 const paidOut = (p: Performance) => Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn))
 
@@ -718,6 +721,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
   const accs = [...m.accounts.keys()].filter(keep)
+  const ccy = viewCurrency(m.accounts.values(), m.tx, keep), ccyRate = ccy ? rateNow(m, ccy) : null
   const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital) })) : []
   if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
@@ -727,7 +731,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <div className="kpis">
         <div className="kpi"><span>Wpłaty netto</span><b>{zl(p.netInvested)}</b><span className="muted">wpłacono {zl(p.paidIn)} · wypłacono {zl(paidOut(p))}</span></div>
-        <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
+        <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
           : <div className="kpi hl"><span>Zysk{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
         <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted">XIRR: uwzględnia, kiedy wpłacałeś</span></div>
@@ -737,7 +741,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
       {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wpłacono</th><th>Wypłacono</th><th>Wpłaty netto</th><th>Wartość</th><th>Zysk</th><th>Stopa roczna</th></tr></thead><tbody>
         {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
           <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(paidOut(q))}</td><td className="r">{zl(q.netInvested)}</td>
-          <td className="r">{zl(tr)}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
+          <td className="r">{zl(tr)}{(() => { const c = accountCurrency(m.accounts.get(a), m.tx), r = c && c !== 'PLN' ? rateNow(m, c) : null; return r ? <div className="muted">{inCcy(tr / r, c!)}</div> : null })()}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
           <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? zl(q.result) : '—'}</td>
           <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
       </tbody></table><p className="small muted">Przelew własny liczy się na rachunku jako wpłata lub wypłata. Gdy w widoku są obie strony, w sumie się znoszą.</p></div>}

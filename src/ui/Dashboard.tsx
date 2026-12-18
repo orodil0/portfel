@@ -16,7 +16,8 @@ import { loadInflation, loadSeries, seriesFor } from '../feedData'
 import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
-import { zl } from '../fmt'
+import { zl, inCcy } from '../fmt'
+import { viewCurrency } from '../core/accounts'
 import { reportState } from '../core/reports'
 
 export const BENCH = [
@@ -332,11 +333,16 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
       </div></div>),
   }
+  // rachunek (albo zestaw rachunków) w jednej walucie obcej: wartość także w tej walucie, po dzisiejszym kursie użytym do wyceny
+  const ccy = viewCurrency(m.accounts.values(), m.tx, keep)
+  let ccyRate: number | null = null
+  if (ccy) try { ccyRate = m.fx.rate(ccy, today, false) } catch { ccyRate = null }
   return (
     <>
       <div className="hero">
         <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
         <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)} title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : undefined}>{estimated && my !== null ? '≈ ' : ''}{pc(my)}</span></div>
+        {ccy && ccyRate && <div className="small num" title="Wartość w walucie rachunku, przeliczona z wyceny w złotych po bieżącym średnim kursie NBP">= {inCcy(perf.endValue / ccyRate, ccy)} · kurs {ccyRate.toFixed(4).replace('.', ',')} zł</div>}
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${oldest.symbol})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {oldest.symbol}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
