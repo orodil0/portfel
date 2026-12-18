@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
+import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
@@ -214,6 +215,26 @@ async function applyOpening(c: OpeningChanges) {
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
 async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
+
+/**
+ * #107 B: rozdziela stary podział z kwotą na czysty podział i (opcjonalnie) osobną operację pieniężną – jedno zatwierdzenie.
+ * Wpis czytamy z bazy w tej samej transakcji; operacja wydzielona ma stały identyfikator, więc drugi zapis jest odrzucany.
+ */
+export async function applySplitCash(id: number, choice: SplitCashChoice) {
+  await db.transaction('rw', db.tx, db.meta, async () => {
+    const t = await db.tx.get(id)
+    if (!t) throw new Error('Tego wpisu już nie ma – odśwież widok.')
+    const plan = splitCashPlan(t, choice)
+    if (plan.add && await db.tx.where('extId').equals(plan.add.extId!).count()) throw new Error('Ten podział został już rozdzielony – operacja pieniężna istnieje w Transakcjach.')
+    await db.tx.update(id, plan.changes)
+    // korekta wpisu z importu nie może przywrócić wyzerowanych pól
+    if (t.extId) {
+      const all = await getMeta<Record<string, TxEdit>>('txEdits', {}), e = all[t.extId] as Record<string, unknown> | undefined
+      if (e && ['amount', 'price', 'fee'].some(k => k in e)) { const { amount: _a, price: _p, fee: _f, ...rest } = e; await setMeta('txEdits', { ...all, [t.extId]: rest }) }
+    }
+    if (plan.add) await db.tx.add(plan.add)
+  })
+}
 
 export async function createOpening(accounts: string[]) {
   const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
