@@ -66,7 +66,7 @@ async function fromSource(src, from) {
 const listed = (cfg.lists ?? []).flatMap(expandList)
 const seen = new Set(cfg.extra.map(e => e.id))
 const extra = {}
-let skipped = 0, freshExtra = 0
+let skipped = 0, freshExtra = 0, extraLast = ''
 for (const ins of [...cfg.extra, ...listed.filter(e => !seen.has(e.id))]) {
   const prev = existing[slug(ins.id)]
   // pierwsze pobranie: od `start`; potem ostatnie dni, a dopóki historia nie sięga BACK_TO – jednorazowo od BACK_TO
@@ -80,13 +80,15 @@ for (const ins of [...cfg.extra, ...listed.filter(e => !seen.has(e.id))]) {
       const r = await fromSource(src, from)
       // waluta inna niż w konfiguracji (np. pensy „GBp” zamiast funtów) dałaby wycenę błędną o rzędy wielkości – takiej serii nie zapisujemy
       if (ins.strictCurrency && r.currency && r.currency !== ins.currency) throw new Error(`waluta ${r.currency} zamiast ${ins.currency} – pominięto`)
+      // odpowiedź bez ani jednego poprawnego punktu (np. HTTP 200 z samym nagłówkiem) to nie jest użyte źródło
+      if (!r.points.length) throw new Error(`${r.name}: odpowiedź bez poprawnych punktów`)
       got.push(r.points); used.push(r.name); if (r.splits) splits.push(r.splits)
     } catch (e) { skipped++; log(ins.id, String(e)) }
     await sleep(process.env.FEED_FAST ? 0 : 400)
   }
   if (rebuild) log(`${ins.id}: odbudowa serii nową metodą ceny (od ${from})`)
   extra[ins.id] = { id: ins.id, label: ins.label, kind: ins.kind ?? 'inne', currency: ins.currency, sources: used, points: mergeSeries(...got), splits: mergeSplits(...splits), rebuild }
-  if (used.length) freshExtra++
+  if (used.length) { freshExtra++; const d = extra[ins.id].points.at(-1)?.date; if (d && d > extraLast) extraLast = d }
 }
 
 // 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
@@ -114,7 +116,12 @@ const have = new Set(index.map(i => slug(i.id)))
 for (const [k, prev] of Object.entries(existing)) if (!have.has(k) && prev.points.length) index.push(kept(prev))
 // Jakość źródeł w tym przebiegu: aplikacja i log pokazują, że zestaw jest częściowy (np. bez nowych kursów GPW)
 const gpwDown = gpwErr > gpwDays.length
-const quality = { gpw: gpwDown ? 'niedostępne' : gpwErr ? 'częściowe' : 'ok', gpwErrors: gpwErr, extraFresh: freshExtra, extraFailed: skipped }
+// odpowiedź HTTP 200 bez żadnego rekordu we wszystkich pytanych dniach to też brak danych (dzień bez sesji daje pustą stronę tylko dla tego dnia)
+const gpwRows = Object.keys(gpw).length
+const gpwLast = Object.values(gpw).map(x => x.points.at(-1)?.date ?? '').sort().at(-1) || null
+const extraTotal = Object.keys(extra).length
+const quality = { gpw: gpwDown ? 'niedostępne' : !gpwRows ? 'brak danych' : gpwErr ? 'częściowe' : 'ok', gpwErrors: gpwErr, gpwLast,
+  extraFresh: freshExtra, extraTotal, extraLast: extraLast || null, extraFailed: skipped }
 // indeks zapisujemy na końcu – dopiero on „ogłasza” nowy zestaw klientom
 await writeFile(`${OUT}/index.json`, JSON.stringify({ updated: new Date().toISOString(), method: PRICE_METHOD, count: index.length, quality, items: index.sort((a, b) => a.id.localeCompare(b.id)) }))
 log(`Zapisano ${index.length} instrumentów do ${OUT}; instrumenty dodatkowe: ${Object.keys(extra).length}, nieudane pobrania: ${skipped}`)
@@ -126,13 +133,13 @@ for (const i of written.items) {
   try { const j = JSON.parse(await readFile(`${OUT}/${slug(i.id)}.json`, 'utf8')); const last = j.p?.at(-1); if (!last || last[0] !== i.last?.date || last[1] !== i.last?.value) bad.push(i.id) }
   catch { bad.push(i.id) }
 }
-const fresh = Object.keys(gpw).length > 0 || freshExtra > 0
+const fresh = gpwRows > 0 || freshExtra > 0
 // Gotowość: zestaw kompletny i spójny oraz przynajmniej jedno źródło dało świeże dane. Tylko wtedy przebieg zapisuje gałąź „data”
 // i kończy się powodzeniem (publikacja strony). Niedostępne archiwum GPW przy działających pozostałych źródłach = powodzenie częściowe z ostrzeżeniem.
 const ready = bad.length === 0 && written.count === written.items.length && fresh
 if (bad.length) log(`Niespójny zestaw – ${bad.length} serii nie zgadza się z indeksem: ${bad.slice(0, 10).join(', ')}`)
 if (!fresh) log('Żadne źródło nie dało świeżych danych – zestaw nie jest publikowany')
-if (ready && quality.gpw !== 'ok') console.log(`::warning title=Notowania częściowe::Archiwum GPW ${quality.gpw} (błędów ${gpwErr}); opublikowano świeże dane z pozostałych źródeł (${freshExtra} serii).`)
-if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `ready=${ready}\nquality=${quality.gpw === 'ok' && !skipped ? 'pełne' : 'częściowe'}\n`)
-log(`Gotowość zestawu: ${ready ? 'tak' : 'NIE'}; jakość: GPW ${quality.gpw}, świeże serie dodatkowe ${freshExtra}, nieudane pobrania ${skipped}`)
+if (ready && (quality.gpw !== 'ok' || freshExtra < extraTotal)) console.log(`::warning title=Notowania częściowe::Archiwum GPW: ${quality.gpw} (błędów ${gpwErr}, ostatni dzień ${gpwLast ?? 'brak'}); pozostałe źródła: świeże ${freshExtra} z ${extraTotal} serii (ostatni dzień ${extraLast || 'brak'}).`)
+if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, `ready=${ready}\nquality=${quality.gpw === 'ok' && freshExtra === extraTotal ? 'pełne' : 'częściowe'}\n`)
+log(`Gotowość zestawu: ${ready ? 'tak' : 'NIE'}; jakość: GPW ${quality.gpw} (ostatni dzień ${gpwLast ?? 'brak'}), świeże serie dodatkowe ${freshExtra} z ${extraTotal}, nieudane pobrania ${skipped}`)
 if (!ready) process.exitCode = 1

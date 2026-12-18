@@ -39,7 +39,7 @@ describe('generator notowań: archiwum GPW niedostępne', () => {
     expect(r.gh).toContain('ready=true'); expect(r.gh).toContain('quality=częściowe')
     expect(r.log).toContain('::warning title=Notowania częściowe')
     const idx = r.read('index.json')
-    expect(idx.quality).toMatchObject({ gpw: 'niedostępne', extraFresh: 1, extraFailed: 1 })
+    expect(idx.quality).toMatchObject({ gpw: 'niedostępne', gpwLast: null, extraFresh: 1, extraTotal: 2, extraLast: '2026-12-17', extraFailed: 1 })
     const item = (id: string) => idx.items.find((i: any) => i.id === id)
     // świeże źródło
     expect(item('SP500').last).toEqual({ date: '2026-12-17', value: 6060 })
@@ -54,6 +54,20 @@ describe('generator notowań: archiwum GPW niedostępne', () => {
     const r = run({ fredDown: true, yahooDown: true })
     expect(r.code).toBe(1)
     expect(r.gh).toContain('ready=false')
+  })
+  it('odpowiedź HTTP 200 bez poprawnych punktów to nie świeże dane: zestaw w całości z kopii nie jest gotowy', () => {
+    const r = run({ fredEmpty: true, yahooDown: true })
+    expect(r.code).toBe(1)
+    expect(r.gh).toContain('ready=false')
+    const idx = r.read('index.json')
+    expect(idx.quality).toMatchObject({ extraFresh: 0, extraLast: null })
+    expect(r.read('SP500.json')).toMatchObject({ source: 'FRED', updated: '2026-12-16' }) // plik z kopii nietknięty
+  })
+  it('archiwum GPW odpowiada pustą stroną (HTTP 200, zero rekordów): status „brak danych”, nie „ok”', () => {
+    const r = run({ gpwEmpty: true, yahooDown: true })
+    expect(r.code).toBe(0) // FRED dał świeży punkt – powodzenie częściowe
+    expect(r.gh).toContain('ready=true'); expect(r.gh).toContain('quality=częściowe')
+    expect(r.read('index.json').quality).toMatchObject({ gpw: 'brak danych', gpwErrors: 0, gpwLast: null, extraFresh: 1, extraTotal: 2 })
   })
   it('zapis przerwany przed indeksem: brak sygnału gotowości, więc mieszany zestaw nie zostanie zapisany', () => {
     // indeks jako katalog – serie zapisują się, zapis index.json kończy się wyjątkiem

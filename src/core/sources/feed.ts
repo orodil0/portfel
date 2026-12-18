@@ -7,7 +7,7 @@ export interface FeedItem { /** Ticker używany przez brokerów, gdy różni si�
 export const PRICE_METHOD = 2
 export interface FeedIndex { updated: string; method?: number; count: number; items: FeedItem[]
   /** Jakość źródeł w przebiegu, który zbudował zestaw: 'ok' | 'częściowe' | 'niedostępne' dla archiwum GPW. */
-  quality?: { gpw: string; gpwErrors?: number; extraFresh?: number; extraFailed?: number } }
+  quality?: { gpw: string; gpwErrors?: number; gpwLast?: string | null; extraFresh?: number; extraTotal?: number; extraLast?: string | null; extraFailed?: number } }
 
 const base = () => (import.meta as any).env?.BASE_URL ?? '/'
 const fileId = (id: string) => id.replace(/[^A-Za-z0-9.^_-]/g, '_')

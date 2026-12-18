@@ -2,9 +2,10 @@
 const sc = JSON.parse(process.env.FEED_MOCK ?? '{}')
 globalThis.fetch = async url => {
   const u = String(url)
-  if (u.includes('gpw.pl')) throw new TypeError('fetch failed') // archiwum GPW niedostępne
+  if (u.includes('gpw.pl')) { if (sc.gpwEmpty) return new Response('<html><body></body></html>', { status: 200 }); throw new TypeError('fetch failed') } // archiwum GPW niedostępne albo puste
   if (u.includes('fred.stlouisfed.org')) {
     if (sc.fredDown) throw new TypeError('fetch failed')
+    if (sc.fredEmpty) return new Response('observation_date,SP500\n2026-12-17,.\n', { status: 200 })
     return new Response('observation_date,SP500\n2026-12-16,6000\n2026-12-17,6060\n', { status: 200 })
   }
   if (u.includes('finance.yahoo.com')) {
