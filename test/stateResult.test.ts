@@ -119,4 +119,35 @@ describe('#57 (T04): brak kursu jednej waluty nie blokuje pozostałych rachunkó
     const { accountState } = await import('../src/core/accountState')
     expect(accountState(m, C).empty).toBe(false) // rachunku bez kursu nie wolno uznać za pusty przy archiwizacji
   })
+  it('różne daty tej samej waluty (weryfikacja 18.12): brak starego kursu na Alfie nie odbiera wyceny Becie – w obu kolejnościach i po dołączeniu kursu', async () => {
+    const today = new Date().toISOString(), yday = new Date(Date.now() - 864e5).toISOString().slice(0, 10)
+    for (const order of [[A, B], [B, A]]) {
+      await db.snapshots.clear(); await db.tx.clear()
+      await setMeta('fx', { EUR: { [yday]: 4 } })
+      const rows: Record<string, Tx> = {
+        [B]: { ...b, account: B, date: today, type: 'DEPOSIT', amount: 50, currency: 'EUR', source: 'manual' } as Tx,
+        [A]: { ...b, account: A, date: '2025-01-03T10:00:00.000Z', type: 'DEPOSIT', amount: 10, currency: 'EUR', source: 'manual' } as Tx }
+      for (const k of order) await db.tx.add(rows[k])
+      const { m, p } = await total()
+      expect(p.endValue).toBeCloseTo(200) // 50 EUR × 4 na Becie zostaje
+      expect(m.unpriced.map(u => [u.label, u.reason, u.items])).toEqual([['Alfa', 'Brak kursu EUR na 2025-01-03', [{ what: 'wolne środki', amount: 10, currency: 'EUR' }]]])
+    }
+    await setMeta('fx', { EUR: { '2025-01-02': 4.2, [yday]: 4 } })
+    const { m, p } = await total()
+    expect(m.unpriced).toEqual([]); expect(p.endValue).toBeCloseTo(240)
+  })
+  it('cena przypisana do rachunku w walucie bez kursu (weryfikacja 18.12): model się liczy, wyłączony tylko ten rachunek', async () => {
+    await db.snapshots.clear(); await db.tx.clear()
+    const buy = (account: string, isin: string): Tx => ({ ...b, account, date: '2026-01-05T10:00:00.000Z', type: 'BUY', symbol: 'ABC', isin, quantity: 1, price: 100, source: 'opening' }) as Tx
+    await db.tx.bulkAdd([buy(A, 'PL0000000001'), buy(B, 'PL0000000002')])
+    await setMeta('accountPrices', { [`${A}§ABC`]: { price: 10, currency: 'EUR', asOf: '2026-12-17' }, [`${B}§ABC`]: { price: 200, currency: 'PLN', asOf: '2026-12-17' } })
+    const { m, p } = await total()
+    expect(p.endValue).toBeCloseTo(200)
+    expect(m.unpriced.map(u => u.label)).toEqual(['Alfa'])
+    expect(m.unpriced[0].reason).toMatch(/Brak kursu EUR na /)
+    expect(m.unpriced[0].items).toEqual([{ what: 'ABC', amount: 1, currency: null }])
+    await setMeta('fxFallback', { EUR: 4 })
+    const back = await total()
+    expect(back.m.unpriced).toEqual([]); expect(back.p.endValue).toBeCloseTo(240)
+  })
 })
