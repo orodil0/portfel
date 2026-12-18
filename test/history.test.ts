@@ -87,14 +87,15 @@ describe('wartość w czasie obejmuje rachunki znane tylko z raportów (#93)', (
 
 describe('#93: przykład audytora – A z historią, B tylko z wycen', () => {
   const d = ['2025-01-01', '2025-01-02', '2025-01-03']
-  const A = [1000, 1000, 1100].map((value, i) => ({ date: d[i], value, flow: 0, flows: [] }))
+  // pierwszy punkt niesie wpłatę 1000 zł sprzed okresu (tak jak valueSeries)
+  const A = [1000, 1000, 1100].map((value, i) => ({ date: d[i], value, flow: i ? 0 : 1000, flows: i ? [] : [{ date: d[0], amount: 1000 }] }))
   const B = reportedSeries([{ points: [0, 500, 525].map((value, i) => ({ date: d[i], value })) }], d)
   it('A+B: wykres kończy się na 1 625, ale wynik to tylko 100 zł z A; 525 zł to zmiana wyceny B bez rozbicia', () => {
     const l = valueLines(A, B, () => 1)
     expect(l.value.map(p => p.value)).toEqual([1000, 1500, 1625])
     expect(l.paid.map(p => p.value)).toEqual([1000, 1500, 1525])
     expect(l.result).toBe(100); expect(l.loose).toBe(525); expect(l.flows).toBe(0)
-    expect(l.value.at(-1)!.value - l.paid.at(-1)!.value).toBe(periodGain(A)) // karta wartości = kafel „Wynik w okresie”
+    expect(l.result).toBe(periodGain(A)) // karta wartości = kafel „Wynik w okresie”
     expect(periodGain(addSeries(A, B))).toBe(100)
     expect(twr(A).at(-1)!.value).toBeCloseTo(10, 9)
   })
@@ -102,6 +103,18 @@ describe('#93: przykład audytora – A z historią, B tylko z wycen', () => {
     const a = valueLines(A, null, () => 1); expect([a.result, a.loose]).toEqual([100, 0]); expect(a.paid).toEqual(inCcy(A, () => 1).paid)
     const zero = d.map(date => ({ date, value: 0, flow: 0, flows: [] }))
     const b = valueLines(zero, B, () => 1); expect(b.value.map(p => p.value)).toEqual([0, 500, 525]); expect([b.result, b.loose]).toEqual([0, 525])
+  })
+  it('„Wpłacone netto” liczone od początku historii: koniec linii taki sam dla każdego okresu (zgłoszenie właściciela 18.12)', () => {
+    // historia: wpłata 800 zł przed okresem, wartość urosła do 1000 zł; w okresie wpłata 200 zł i wzrost do 1300 zł
+    const pt = (date: string, value: number, fl: [string, number][]) => ({ date, value, flow: fl.reduce((s, f) => s + f[1], 0), flows: fl.map(([date, amount]) => ({ date, amount })) })
+    const long = valueLines([pt('2024-01-01', 800, [['2024-01-01', 800]]), pt('2025-01-01', 1000, []), pt('2025-01-03', 1300, [['2025-01-02', 200]])], null, () => 1)
+    const short = valueLines([pt('2025-01-01', 1000, [['2024-01-01', 800]]), pt('2025-01-03', 1300, [['2025-01-02', 200]])], null, () => 1)
+    expect(long.paid.map(p => p.value)).toEqual([800, 800, 1000]); expect(short.paid.map(p => p.value)).toEqual([800, 1000])
+    expect(long.paid.at(-1)!.value).toBe(short.paid.at(-1)!.value) // ta sama kwota wpłat na końcu
+    expect([long.result, long.flows]).toEqual([300, 200]); expect([short.result, short.flows]).toEqual([100, 200]) // wynik i wpłaty okresu jak dotąd
+    // w walucie obcej: wcześniejsza wpłata po kursie z dnia wpłaty, nie z początku okresu
+    const usd = valueLines([pt('2025-01-01', 1000, [['2024-01-01', 800]]), pt('2025-01-03', 1300, [])], null, dd => (dd < '2025' ? 4 : 5))
+    expect(usd.paid.map(p => p.value)).toEqual([200, 200]); expect(usd.value.map(p => p.value)).toEqual([200, 260])
   })
   it('okres D1–D2: początek zawiera już 500 zł B; wynik 100 zł z A, zmiana wyceny B 25 zł', () => {
     const l = valueLines(A.slice(1), reportedSeries([{ points: [0, 500, 525].map((value, i) => ({ date: d[i], value })) }], d.slice(1)), () => 1)
