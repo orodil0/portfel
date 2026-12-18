@@ -1,6 +1,6 @@
 import type { Tx, TxType } from '../types'
 import { TX_TYPES } from '../types'
-import { txProblems } from '../validate'
+import { oppositeSign, txProblems } from '../validate'
 
 export const TEMPLATE_COLS = ['data', 'broker', 'rachunek', 'typ', 'symbol', 'ilosc', 'cena', 'waluta', 'prowizja', 'kwota', 'isin', 'nazwa', 'notatka']
 export const TEMPLATE = TEMPLATE_COLS.join(';') + '\n' +
@@ -46,7 +46,9 @@ function splitLine(line: string, d: string): string[] {
   return out
 }
 
-export interface CsvRow extends Omit<Tx, 'account' | 'source'> { broker: string; number: string }
+export interface CsvRow extends Omit<Tx, 'account' | 'source'> { broker: string; number: string
+  /** A01: kwota z pliku, gdy wpłata albo wypłata miała znak przeciwny do typu i została zapisana ze znakiem typu. */
+  signFixed?: number }
 
 export function parseCsv(text: string): CsvRow[] {
   text = text.replace(/^﻿/, '')
@@ -70,6 +72,8 @@ export function parseCsv(text: string): CsvRow[] {
       if ((t === 'BUY' || t === 'SELL') && !(v.cena ?? '').trim()) throw new Error('kupno/sprzedaż bez ceny (wpisz 0, jeśli papier otrzymano bez zapłaty)')
       if (t === 'SPLIT' && !(v.ilosc ?? '').trim()) throw new Error('podział bez przelicznika (kolumna ilosc: ile nowych akcji za 1 starą)')
       if (t !== 'BUY' && t !== 'SELL' && t !== 'SPLIT' && !(v.kwota ?? '').trim()) throw new Error('brak kwoty')
+      // A01: pliki z kwotami bez znaku są częste, a typ jest jawną kolumną – wpłacie i wypłacie nadajemy znak typu (z ostrzeżeniem w rejestrze)
+      if ((t === 'DEPOSIT' || t === 'WITHDRAWAL') && oppositeSign(row)) { row.signFixed = row.amount; row.amount = -row.amount }
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(probs.join(', '))
       return [row]
