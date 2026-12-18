@@ -154,7 +154,7 @@ export function checkRows(d: Record<string, unknown>): string[] {
   rows('tx').forEach((x, i) => {
     const n = `transakcja nr ${i + 1}`
     if (typeof x.account !== 'string' || !accounts.has(x.account)) out.push(`${n}: rachunek ${String(x.account)} nie istnieje w kopii`)
-    for (const pr of txProblems(x)) out.push(`${n}: ${pr}`)
+    for (const pr of txProblems(x, false)) out.push(`${n}: ${pr}`)
     if (typeof x.extId === 'string' && x.extId) {
       if (ext.has(x.extId)) out.push(`transakcje nr ${ext.get(x.extId)! + 1} i ${i + 1}: ten sam identyfikator importu`)
       else ext.set(x.extId, i)

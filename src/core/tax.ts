@@ -85,6 +85,8 @@ export class TaxEngine {
           revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
+        // #107: dane zapisane przed kontrolą – kwota przy podziale nie tworzy gotówki; ostrzegamy zamiast dopisywać operację za użytkownika
+        if (r.amount || r.price || r.fee) this.warnings.push(`${this.label(r.account)} ${r.symbol}: podział z ${r.date.slice(0, 10)} ma wpisaną kwotę, cenę albo prowizję (${[r.amount, r.price, r.fee].filter(Boolean).join(' / ')} ${r.currency}) – pominięto ją, podział zmienia tylko liczbę sztuk. Jeśli to osobna wpłata lub wypłata, dodaj ją jako osobną operację i wyzeruj pola podziału.`)
       } else {
         const rate = this.fx.rate(r.currency, r.date)
         this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,
