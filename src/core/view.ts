@@ -1,3 +1,4 @@
+import { symLabel } from './assetId'
 /** Widok portfela: suma wszystkich rachunków albo jeden portfel (broker lub rachunek) oraz grupowanie pozycji do wyświetlenia. */
 import type { Account } from './types'
 import type { Holding } from './tax'
@@ -49,7 +50,7 @@ export function assets(holdings: Holding[], bondsTogether: boolean, byAccount = 
   for (const h of holdings) {
     const bond = bondsTogether && isBond(h)
     const key = (bond ? BONDS : h.symbol) + (byAccount ? '§' + h.account : '')
-    const a = m.get(key) ?? { key, name: bond ? BONDS : h.symbol, symbols: [], accounts: [], labels: [], quantity: 0, value: 0, cost: 0, gain: 0, gainPct: null, annualPct: null, parts: [] }
+    const a = m.get(key) ?? { key, name: bond ? BONDS : symLabel(h.symbol), symbols: [], accounts: [], labels: [], quantity: 0, value: 0, cost: 0, gain: 0, gainPct: null, annualPct: null, parts: [] }
     a.parts.push(h)
     if (!a.symbols.includes(h.symbol)) a.symbols.push(h.symbol)
     if (!a.accounts.includes(h.account)) { a.accounts.push(h.account); a.labels.push(h.label) }

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildManualReport } from '../src/core/manualReport'
+import { buildManualReport, snapshotPrices } from '../src/core/manualReport'
 import { openingChanges } from '../src/core/opening'
 import type { Account } from '../src/core/types'
 
@@ -19,13 +19,16 @@ const CSV = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n2
 const file = (name = 'fundusz.csv') => new File([CSV], name)
 const total = async () => { const m = await buildModel(); return Math.round(performance(m.engine, m.tx, m.holdings, m.fx, () => true, '2026-01-02T12:00:00Z', m.reports).endValue) }
 
+let rest = ''
 beforeEach(async () => {
   await Promise.all([db.tx.clear(), db.accounts.clear(), db.issues.clear(), db.snapshots.clear(), db.prices.clear(), db.raw.clear(), db.meta.clear()])
   await db.accounts.put(A)
   const rows = [{ kind: 'amount' as const, symbol: '', name: 'Reszta', quantity: 1, price: 9500, currency: 'PLN', cost: null },
     { kind: 'units' as const, symbol: 'ABC', name: 'ABC', quantity: 5, price: 100, currency: 'PLN', cost: null }]
-  await db.snapshots.put(buildManualReport(A, '2026-01-01', rows, null, undefined, '2026-01-02'))
-  await db.prices.bulkPut([{ symbol: 'ABC', price: 100, currency: 'PLN', asOf: '2026-01-01', source: 'ręcznie' }, { symbol: 'RESZTA', price: 9500, currency: 'PLN', asOf: '2026-01-01', source: 'ręcznie' }])
+  const snap = buildManualReport(A, '2026-01-01', rows, null, undefined, '2026-01-02')
+  rest = snap.positions[0].symbol // #106 B: aktywo kwotowe ma własny identyfikator, nie symbol z nazwy
+  await db.snapshots.put(snap)
+  await db.prices.bulkPut(snapshotPrices(snap).map(p => ({ ...p, asOf: '2026-01-01', source: 'ręcznie' }))) // tak jak formularz stanu: ABC 100 zł i kwota aktywa pod jego identyfikatorem
 })
 
 describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () => {
@@ -54,7 +57,8 @@ describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () =
     expect(await total()).toBe(500)
     // bilans otwarcia z banera uzgodnienia: dopisuje tylko to, czego nie ma w pliku (9500 zł), funduszu nie podwaja
     const ch = openingChanges((await db.snapshots.get(A.key))!, await db.tx.toArray(), true)
-    expect(ch.add.map(t => [t.symbol, t.quantity])).toEqual([['RESZTA', 1]])
+    expect(ch.add.map(t => [t.symbol, t.quantity])).toEqual([[rest, 1]])
+    expect(rest).toMatch(/^@/)
     await db.tx.bulkAdd(ch.add)
     const m = await buildModel()
     expect(m.holdings.find(h => h.symbol === 'ABC')!.quantity).toBe(5)

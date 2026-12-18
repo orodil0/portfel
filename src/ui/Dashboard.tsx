@@ -1,3 +1,4 @@
+import { symLabel } from '../core/assetId'
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
 import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
 import { capitalOf, settled } from '../core/capital'
@@ -344,7 +345,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
         <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)} title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : undefined}>{estimated && my !== null ? '≈ ' : ''}{pc(my)}</span></div>
         {ccy && ccyRate && <div className="small num" title="Wartość w walucie rachunku, przeliczona z wyceny w złotych po bieżącym średnim kursie NBP">= {inCcy(perf.endValue / ccyRate, ccy)} · kurs {ccyRate.toFixed(4).replace('.', ',')} zł</div>}
-        {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${oldest.symbol})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {oldest.symbol}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
+        {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${symLabel(oldest.symbol)})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {symLabel(oldest.symbol)}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
         <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
@@ -354,7 +355,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       {hints.length > 0 && <div className="card" id="mozliwy-podzial"><h3>Możliwy podział akcji</h3>
         <p className="small muted">Kurs zmienił się jednego dnia o okrągłą krotność, a w Twojej historii nie ma podziału. Bez niego liczba sztuk, wartość pozycji i podatek są liczone ze starej liczby akcji. Potwierdź tylko wtedy, gdy spółka faktycznie podzieliła albo scaliła akcje i broker nie zapisał tego w historii.</p>
         {hints.map(h => <div key={hintKey(h)} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <span className="small"><b>{h.symbol}</b> · {m.engine.label(h.account)} · {dayPl(h.date)} · {h.ratio >= 1 ? 'podział' : 'scalenie'} {ratioLabel(h.ratio)} · z {+h.held.toFixed(6)} szt. zrobi się {+(h.held * h.ratio).toFixed(6)}</span>
+          <span className="small"><b>{symLabel(h.symbol)}</b> · {m.engine.label(h.account)} · {dayPl(h.date)} · {h.ratio >= 1 ? 'podział' : 'scalenie'} {ratioLabel(h.ratio)} · z {+h.held.toFixed(6)} szt. zrobi się {+(h.held * h.ratio).toFixed(6)}</span>
           <span><button className="primary" onClick={() => db.tx.add(splitTx(h))}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
             <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
       </div>}

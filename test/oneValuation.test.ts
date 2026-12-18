@@ -16,9 +16,13 @@ const row = (p: Partial<ManualRow>): ManualRow => ({ kind: 'units', symbol: 'X',
 
 describe('#106: kwota aktywa nie staje się ceną papieru', () => {
   const B = acc('B|1')
-  const s = buildManualReport(B, '2026-12-18', [row({ kind: 'amount', symbol: '', name: 'ABC', price: 5000 })], null, undefined, '2026-12-18')
+  // stary zapis: aktywo kwotowe pod symbolem z nazwy (dane sprzed #106 B)
+  const s = buildManualReport(B, '2026-12-18', [row({ kind: 'amount', symbol: 'ABC', name: 'ABC', price: 5000 })], null, undefined, '2026-12-18')
   it('zapis stanu z aktywem kwotowym (pusty symbol albo jawny) nie daje wpisu do tabeli cen', () => {
     expect(s.positions[0].symbol).toBe('ABC')
+    const fresh = buildManualReport(B, '2026-12-18', [row({ kind: 'amount', symbol: '', name: 'ABC', price: 5000 })], null, undefined, '2026-12-18')
+    // #106 B: nowe aktywo ma własny identyfikator – jego kwota może być ceną, bo żaden papier nie nosi tego symbolu
+    expect(fresh.positions[0].symbol).toMatch(/^@/); expect(snapshotPrices(fresh)).toEqual([{ symbol: fresh.positions[0].symbol, price: 5000, currency: 'PLN' }])
     expect(snapshotPrices(s)).toEqual([])
     const named = buildManualReport(B, '2026-12-18', [row({ kind: 'amount', symbol: 'abc', name: 'Lokata', price: 5000 }), row({ symbol: 'XYZ', quantity: 2, price: 10 })], null, undefined, '2026-12-18')
     expect(snapshotPrices(named)).toEqual([{ symbol: 'XYZ', price: 10, currency: 'PLN' }])

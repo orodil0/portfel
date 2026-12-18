@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
+import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, legacyAmountAssets, renameAssets, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
@@ -13,6 +14,7 @@ import { classify, type Cls } from './core/classify'
 import type { Account, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
+import { snapshotPrices } from './core/manualReport'
 import { performance } from './core/performance'
 import { gapsBefore, needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 
@@ -116,6 +118,7 @@ export async function buildModel(): Promise<Model> {
   await setMeta('fx', fx.cache)
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
+  setAssetNames(snapshots)
   const conflicts = symbolConflicts(tx, snapshots)
   const accountPrices = await getMeta<AccountPrices>('accountPrices', {})
   const capital = await getMeta<CapitalFlows>('capitalFlows', {})
@@ -215,6 +218,56 @@ async function applyOpening(c: OpeningChanges) {
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
 async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
+
+/** Dane, których dotyczy zmiana symbolu aktywa kwotowego (#106 B): stany, operacje i ustawienia z kluczem symbolu. */
+async function assetData(): Promise<AssetData> {
+  const meta: AssetMeta = {}
+  for (const k of [...ACCOUNT_KEYED, ...SYMBOL_KEYED]) { const v = (await db.meta.get(k))?.value; if (v && typeof v === 'object') meta[k] = v as Record<string, unknown> }
+  return { snapshots: await db.snapshots.toArray(), tx: await db.tx.toArray(), meta }
+}
+async function writeAssetChanges(ch: AssetChanges) {
+  for (const s of ch.snapshots) {
+    await db.snapshots.put(s)
+    // kwota aktywa z identyfikatorem jako jego cena (rachunek liczony z operacji wycenia nią aktywo); starej ceny pod symbolem z nazwy nie ruszamy
+    for (const p of snapshotPrices(s)) if (isAssetId(p.symbol)) await db.prices.put({ symbol: p.symbol, price: p.price, currency: p.currency, asOf: s.asOf, source: 'ręcznie' })
+  }
+  for (const t of ch.tx) await db.tx.update(t.id, t.changes)
+  for (const [k, v] of Object.entries(ch.meta)) await setMeta(k, v)
+}
+/** Podgląd: aktywa kwotowe ze starym symbolem i to, co pójdzie za nimi. Niczego nie zapisuje. */
+export async function amountIdPreview(): Promise<AmountIdItem[]> { return legacyAmountAssets(await assetData()) }
+/**
+ * Nadaje identyfikatory wskazanym aktywom (lista z podglądu) w jednej transakcji i zapisuje, co zmieniono – do cofnięcia.
+ * Lista jest sprawdzana z bieżącymi danymi: aktywo, którego już nie ma pod starym symbolem, jest pomijane.
+ */
+export async function applyAmountIds(items: AmountIdItem[]): Promise<number> {
+  let n = 0
+  await db.transaction('rw', db.snapshots, db.tx, db.meta, db.prices, async () => {
+    const data = await assetData()
+    const now = legacyAmountAssets(data, () => '')
+    const renames: AssetRename[] = items.filter(i => isAssetId(i.id) && now.some(x => x.account === i.account && x.old === i.old)).map(i => ({ account: i.account, from: i.old, to: i.id }))
+    if (!renames.length) return
+    await writeAssetChanges(renameAssets(data, renames))
+    const prev = await getMeta<AssetRename[]>('amountIdUndo', [])
+    await setMeta('amountIdUndo', [...prev, ...renames])
+    n = renames.length
+  })
+  return n
+}
+/** Cofa nadanie identyfikatorów: te same zmiany w drugą stronę, tylko dla aktywów, które nadal istnieją pod identyfikatorem. */
+export async function undoAmountIds(): Promise<number> {
+  let n = 0
+  await db.transaction('rw', db.snapshots, db.tx, db.meta, db.prices, async () => {
+    const done = await getMeta<AssetRename[]>('amountIdUndo', [])
+    const data = await assetData()
+    const back = done.filter(r => canUndoIds(data.snapshots, [r])).map(r => ({ account: r.account, from: r.to, to: r.from }))
+    await writeAssetChanges(renameAssets(data, back))
+    await db.prices.bulkDelete(back.map(r => r.from))
+    await db.meta.delete('amountIdUndo')
+    n = back.length
+  })
+  return n
+}
 
 /**
  * #107 B: rozdziela stary podział z kwotą na czysty podział i (opcjonalnie) osobną operację pieniężną – jedno zatwierdzenie.
