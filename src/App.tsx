@@ -711,6 +711,9 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
     </div>)
 }
 
+/** Wypłaty z rachunku razem z przelewami własnymi na zewnątrz widoku (liczba dodatnia). */
+const paidOut = (p: Performance) => Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn))
+
 function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) => boolean }) {
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
@@ -723,19 +726,19 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
   return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <div className="kpis">
-        <div className="kpi"><span>Wniesiono</span><b>{zl(p.paidIn)}</b><span className="muted">wypłacono {zl(Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn)))}</span></div>
-        <div className="kpi"><span>Wartość z gotówką</span><b>{zl(tracked)}</b>{p.untracked > 0 && <span className="muted">bez rachunków z raportu</span>}</div>
+        <div className="kpi"><span>Wpłaty netto</span><b>{zl(p.netInvested)}</b><span className="muted">wpłacono {zl(p.paidIn)} · wypłacono {zl(paidOut(p))}</span></div>
+        <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
-          : <div className="kpi hl"><span>Wynik{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className={sign(p.result)}>{pct(p.resultPct)} wniesionych</span></div>}
-        <div className="kpi"><span>Mój wynik rocznie (XIRR)</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b></div>
+          : <div className="kpi hl"><span>Zysk{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
+        <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted">XIRR: uwzględnia, kiedy wpłacałeś</span></div>
       </div>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
       {p.xirrExcluded.length > 0 && <p className="small muted">XIRR nie obejmuje: {p.xirrExcluded.map(a => m.engine.label(a)).join(', ')} – wpłaty na te rachunki są wpisane bez dat operacji. Wynik w złotych je obejmuje.</p>}
-      {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wniesiono</th><th>Wypłacono</th><th>Wartość</th><th>Wynik</th><th>XIRR</th></tr></thead><tbody>
+      {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wpłacono</th><th>Wypłacono</th><th>Wpłaty netto</th><th>Wartość</th><th>Zysk</th><th>Stopa roczna</th></tr></thead><tbody>
         {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
-          <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(Math.max(0, -q.withdrawals - Math.min(0, q.transfersIn)))}</td>
+          <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(paidOut(q))}</td><td className="r">{zl(q.netInvested)}</td>
           <td className="r">{zl(tr)}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
-          <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? <>{zl(q.result)}<div>{pct(q.resultPct)}</div></> : '—'}</td>
+          <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? zl(q.result) : '—'}</td>
           <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
       </tbody></table><p className="small muted">Przelew własny liczy się na rachunku jako wpłata lub wypłata. Gdy w widoku są obie strony, w sumie się znoszą.</p></div>}
       <details className="small" open={!p.incomplete}><summary>Skąd ten wynik{p.incomplete > 0 && ' (niepełny – bez pozycji bez ceny)'}</summary>
