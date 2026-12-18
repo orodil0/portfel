@@ -1,7 +1,7 @@
 import { qtyAfter, txOrder } from './core/lots'
 import type { CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
-import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
+import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { safeEdit } from './core/validate'
@@ -36,6 +36,8 @@ export interface Model {
   unpriced: Unpriced[]
   /** #68: symbole, pod którymi kryją się różne instrumenty – wspólna cena wstrzymana. */
   conflicts: Map<string, SymbolConflict>
+  /** #106: ceny, które wyglądają na kwotę aktywa z innego rachunku – do potwierdzenia przez użytkownika. */
+  suspectPrices: SuspectPrice[]
   accountPrices: AccountPrices
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach znanych tylko z raportów. */
   capital: CapitalFlows
@@ -132,7 +134,7 @@ export async function buildModel(): Promise<Model> {
       performance(engine, txIn, holdings, fx, () => true, today, reports, capital) // próba: salda gotówki i raportów też wymagają kursów
       await setMeta('fx', fx.cache)
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       const hit = ccy ? [...accountsUsing(ccy, txIn, snapsIn, prices)] : []

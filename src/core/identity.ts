@@ -61,3 +61,25 @@ export function resolvePrices(prices: Price[], conflicts: Map<string, SymbolConf
 }
 /** Cena pozycji: własna cena rachunku przed wspólną. */
 export const priceFor = (prices: Map<string, Price> | undefined, account: string, symbol: string) => prices?.get(costKey(account, symbol)) ?? prices?.get(symbol)
+
+
+/** #106: cena we wspólnej tabeli, która wygląda na kwotę aktywa (lokaty, nieruchomości) zapisaną przez starszą wersję formularza. */
+export interface SuspectPrice { symbol: string; price: number; currency: string; asOf: string
+  /** Rachunek z aktywem kwotowym, z którego kwota pochodzi. */ from: string
+  /** Rachunki, na których ta cena wycenia papier liczony w sztukach. */ used: string[] }
+/**
+ * Dawny zapis stanu wpisywał kwotę aktywa do tabeli cen pod symbolem z nazwy. Jeśli ta sama cena (symbol, dzień, kwota) wycenia
+ * dziś papier w sztukach na innym rachunku, pokazujemy ją do potwierdzenia albo poprawy. Niczego nie usuwamy automatycznie.
+ */
+export function amountPriceSuspects(prices: Price[], snapshots: Snapshot[], unitHolders: { account: string; symbol: string }[]): SuspectPrice[] {
+  const out: SuspectPrice[] = []
+  const bySymbol = new Map(prices.map(p => [p.symbol, p]))
+  for (const top of snapshots) for (const s of [top, ...(top.previous ? [top.previous] : [])]) for (const pos of s.positions) {
+    if (pos.category !== AMOUNT_ASSET || pos.noPrice) continue
+    const p = bySymbol.get(pos.symbol)
+    if (!p || p.source !== 'ręcznie' || p.asOf !== s.asOf || Math.abs(p.price - pos.value) > 0.005) continue
+    const used = [...new Set(unitHolders.filter(h => h.symbol === pos.symbol && h.account !== s.account).map(h => h.account))].sort()
+    if (used.length && !out.some(x => x.symbol === p.symbol)) out.push({ symbol: p.symbol, price: p.price, currency: p.currency, asOf: p.asOf, from: s.account, used })
+  }
+  return out
+}

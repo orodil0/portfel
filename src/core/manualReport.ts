@@ -55,10 +55,13 @@ export function rowsFrom(s: Snapshot | undefined): ManualRow[] {
 /** #49: poprzedni stan zapisany pod rachunkiem, do którego nie należy (skutek dawnego błędu formularza). Nie da się go przywrócić. */
 export const foreignPrevious = (s: Snapshot | null | undefined) => !!s?.previous && s.previous.account !== s.account
 
-/** Ceny do tabeli cen ze stanu: jedna na walor. Przy kilku partiach – średnia ważona liczbą jednostek; walor z partią bez ceny pomijany. */
+/** Ceny do tabeli cen ze stanu: jedna na walor (bez aktywów wycenianych kwotą). Przy kilku partiach – średnia ważona liczbą jednostek; walor z partią bez ceny pomijany. */
 export function snapshotPrices(s: Snapshot): { symbol: string; price: number; currency: string }[] {
   const by = new Map<string, { q: number; v: number; currency: string; ok: boolean }>()
   for (const p of s.positions) {
+    // #106: aktywo wyceniane kwotą (lokata, nieruchomość) nie ma ceny jednostki – jego kwota nie trafia do wspólnej tabeli cen,
+    // bo symbol powstały z nazwy mógłby nadać tę kwotę jako cenę papieru na innym rachunku
+    if (p.category === 'Aktywo (kwota)') continue
     const a = by.get(p.symbol) ?? { q: 0, v: 0, currency: p.currency, ok: true }
     if (p.noPrice || p.price === null || p.currency !== a.currency) a.ok = false
     else { a.q += p.quantity; a.v += p.quantity * p.price }

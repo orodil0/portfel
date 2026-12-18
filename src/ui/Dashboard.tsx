@@ -1,6 +1,6 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
 import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
-import { capitalOf } from '../core/capital'
+import { capitalOf, settled } from '../core/capital'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
 import { db, getMeta, setMeta } from '../db'
@@ -128,23 +128,25 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       : `Wybrany początek ${dayPl(want)}, ale najstarsze dane (operacja albo wycena z raportu) są z ${dayPl(from)} – wykres zaczyna się od tej daty.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
-    const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? c.flows.map(f => f.date) : [] })
+    const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? settled(c, r.asOf).flows.map(f => f.date) : [] })
     const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(m.tx, keep), ...capDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
-    for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(h.symbol, { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
+    // #68: klucz rachunek§symbol – ta sama reguła co wycena w podsumowaniu (cena rachunku przed wspólną, w konflikcie bez wspólnej)
+    const ck = (account: string | undefined, s: string) => `${account ?? ''}§${s}`
+    for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(ck(h.account, h.symbol), { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
     // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
     const breaks = new Map<string, string>()
     for (const [s, v] of views) { const br = data.prices.get(s)?.splits === undefined ? null : splitBreak(v.pending, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
     for (const x of data.prices.values()) if (x.source.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
-    const priceAt = (s: string, d: string) => {
-      const c = cur.get(s)
+    const priceAt = (s: string, d: string, account?: string) => {
+      const c = cur.get(ck(account, s))
       if (c && d === today) return c
       const x = m.conflicts.has(s) ? undefined : data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(views.get(s)?.raw ?? x.points, d) : null // #68: bez wspólnych notowań dla symbolu w konflikcie; #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
       return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
     }
     try {
-      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary, sym => { const c = cur.get(sym); return c ? { value: c.value, currency: c.currency, date: today } : null })
+      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary, (sym, account) => { const c = cur.get(ck(account, sym)); return c ? { value: c.value, currency: c.currency, date: today } : null })
       atCost = vs.atCost
       // #63: największy udział wartości wycenionej po koszcie albo szacunkiem w okresie – powyżej progu stopa zwrotu nie jest rynkowa
       estShare = Math.max(0, ...vs.points.map(p => p.atCost && p.value > 0 ? p.atCost / p.value : 0))
@@ -155,7 +157,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         const state = reportState(r, m.engine, m.fx).total
         if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
         const c = capitalOf(m.capital[r.account])
-        return { points: [...pts, { date: today, value: now }], name: m.engine.label(r.account), flows: c?.dated ? c.flows : null }
+        // #93: wpłata późniejsza niż ostatnia wycena czeka na nowszy stan – nie wchodzi do serii ani do wyniku
+        return { points: [...pts, { date: today, value: now }], name: m.engine.label(r.account), flows: c?.dated ? settled(c, r.asOf).flows : null }
       })
       // #93: rachunki z raportów z potwierdzonymi wpłatami z datami mają pełny wynik; pozostałe – tylko wycenę
       const sure = reported.filter(r => r.flows), loose = reported.filter(r => !r.flows)

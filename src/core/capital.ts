@@ -60,3 +60,16 @@ export function capitalOf(entries: CapitalEntry[] | undefined): Capital | null {
     flows: ok.filter(e => e.mode === 'day').map(e => ({ date: e.when, amount: e.amount })).sort((x, y) => x.date.localeCompare(y.date)),
     through: ok.map(e => span(e)[1]).sort().at(-1)! }
 }
+
+/**
+ * #93 (weryfikacja 18.12): saldo z raportu obejmuje przepływy tylko do dnia raportu. Operacja z datą późniejszą niż ostatnia
+ * wycena „czeka” – zestawiona ze starym saldem dałaby fikcyjną stratę (wpłata) albo zysk (wypłata). Do czasu nowszego stanu
+ * nie wchodzi do kapitału, wyniku, TWR ani XIRR. Wpisy roczne i sumy „do dnia” nie mają daty operacji, więc ich nie dzielimy.
+ */
+export function settled(c: Capital, asOf: string): Capital & { pending: { date: string; amount: number }[] } {
+  const day = asOf.slice(0, 10)
+  const pending = c.flows.filter(f => f.date > day)
+  if (!pending.length) return { ...c, pending }
+  const out = pending.reduce((s, f) => s + Math.max(0, f.amount), 0), back = pending.reduce((s, f) => s + Math.max(0, -f.amount), 0)
+  return { ...c, deposits: c.deposits - out, withdrawals: c.withdrawals - back, net: c.net - out + back, flows: c.flows.filter(f => f.date <= day), pending }
+}
