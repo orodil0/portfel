@@ -7,7 +7,8 @@ import { addLot, lotKey, LOT_EPS, takeLots, txOrder, type LotBook, splitLots } f
 import type { FX } from './fx'
 import type { Point } from './sources/types'
 
-export type PriceAt = (symbol: string, date: string) => { value: number; currency: string } | null
+/** `account` – rachunek partii: symbol o sprzecznej tożsamości ma cenę per rachunek (#68). */
+export type PriceAt = (symbol: string, date: string, account?: string) => { value: number; currency: string } | null
 export interface ValuePoint { date: string; value: number; flow: number
   /** Pojedyncze przepływy z datą operacji (zł) – do przeliczenia na inną walutę po kursie z dnia operacji (#65). */
   flows?: { date: string; amount: number }[]
@@ -105,7 +106,7 @@ export function positionReturn(lots: { date: string; qty: number; unitPln: numbe
  */
 export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: PriceAt, fx: FX, dates: string[], _whole: boolean,
   /** Ostatnia znana cena waloru bez notowań historycznych: wartość między zakupem a tą ceną rozkładamy liniowo (szacunek zamiast skoku w ostatnim dniu). */
-  lastKnown?: (symbol: string) => { value: number; currency: string; date: string } | null) {
+  lastKnown?: (symbol: string, account?: string) => { value: number; currency: string; date: string } | null) {
   const rates = new Map<string, number>()
   const rate = (c: string, d: string) => { const k = c + d; let r = rates.get(k); if (r === undefined) { r = fx.rate(c, d, false); rates.set(k, r) } return r }
   // #63 B: te same partie FIFO (rachunek + symbol) i ta sama kolejność operacji co w silniku podatkowym
@@ -137,11 +138,11 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
     let value = 0, est = 0
     for (const [key, lots] of book) {
       if (!lots.length) continue
-      const s = key.slice(key.indexOf('§') + 1), p = priceAt(s, d)
+      const cut = key.indexOf('§'), s = key.slice(cut + 1), account = key.slice(0, cut), p = priceAt(s, d, account)
       if (p) { value += lots.reduce((q, l) => q + l.qty, 0) * p.value * rate(p.currency, d); continue }
       // bez notowania: każda pozostała partia po swoim koszcie; gdy znamy cenę dzisiejszą – liniowo od kosztu partii (w dniu jej zakupu) do tej ceny
       atCost.add(s)
-      const k = lastKnown?.(s)
+      const k = lastKnown?.(s, account)
       for (const l of lots) {
         const c = l.qty * l.unitPln
         let v = c
