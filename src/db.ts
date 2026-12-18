@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
 import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type TableName } from './core/backup'
+import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
 
 /** Wszystkie dane leżą wyłącznie w IndexedDB tej przeglądarki. */
@@ -46,6 +47,32 @@ export async function exportAll() {
     snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray() }
 }
 
+/** A05: bieżący odcisk danych – tabele i ustawienia, które wchodzą do kopii i wpływają na wynik (bez cen i pamięci podręcznych). */
+export async function dataPrint(): Promise<DataPrint & { ids: number[] }> {
+  const [tx, accounts, snapshots, losses, settings] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS)])
+  const ids = tx.map(t => t.id!)
+  return { digest: digestOf([tx, accounts, snapshots, losses, settings.filter(Boolean)]), ids, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
+    counts: { tx: tx.length, accounts: accounts.length, snapshots: snapshots.length, losses: losses.length } }
+}
+/** A05: zapamiętuje, że kopia danych w obecnym stanie istnieje (po eksporcie albo po przywróceniu z pliku). */
+export async function markBackup(at = new Date().toISOString()) {
+  const { ids: _ids, ...print } = await dataPrint()
+  const mark: BackupMark = { at, ...print }
+  await db.meta.bulkPut([{ key: 'lastBackup', value: mark }, { key: 'backupSnooze', value: null }])
+  return mark
+}
+export async function getBackupStatus(today = new Date()): Promise<BackupStatus & { at: string | null }> {
+  const [mark, snooze, print] = await Promise.all([getMeta<BackupMark | null>('lastBackup', null), getMeta<string | null>('backupSnooze', null), dataPrint()])
+  const upTo = mark ? print.ids.filter(i => i <= mark.maxTxId).length : 0
+  return { ...backupStatus(mark, print, upTo, today, snooze), at: mark?.at ?? null }
+}
+/** A04: prosi przeglądarkę o trwałe przechowywanie danych (bez tego może je usunąć przy braku miejsca). `ask` = false tylko odczytuje stan. */
+export async function persistStorage(ask = true): Promise<PersistState> {
+  const st = typeof navigator !== 'undefined' ? navigator.storage : undefined
+  if (!st?.persisted || !st.persist) return 'unsupported'
+  try { return (await st.persisted()) || (ask && await st.persist()) ? 'granted' : 'denied' } catch { return 'denied' }
+}
+
 /** Liczba wierszy na tym urządzeniu w każdej tabeli kopii (do podglądu przed przywróceniem). */
 export async function localCounts() {
   const out = {} as Record<TableName, number>
@@ -80,6 +107,9 @@ export async function importAll(d: unknown, opt: RestoreOptions = {}) {
       await db.meta.put({ key: 'settingsUnconfirmed', value: true })
     }
   })
+  // A05: po przywróceniu dane na urządzeniu są takie jak w pliku – kopia istnieje, z datą jej wykonania
+  // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
+  if (chk.settings && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
   return chk
 }
 export async function wipe() { await db.delete(); location.reload() }
