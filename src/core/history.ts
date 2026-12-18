@@ -210,7 +210,8 @@ export function confirmedSeries(accounts: { points: Point[]; flows: { date: stri
       while (j + 1 < pts.length && pts[j + 1].date <= d) j++
       const since = j >= 0 ? pts[j].date : ''
       out[i].value += (j >= 0 ? pts[j].value : 0) + a.flows.filter(f => f.date > since && f.date <= d).reduce((s, f) => s + f.amount, 0)
-      if (i > 0) for (const f of a.flows) if (f.date > dates[i - 1] && f.date <= d) { out[i].flow += f.amount; out[i].flows!.push(f) }
+      // pierwszy punkt niesie wszystkie wcześniejsze przepływy (jak valueSeries) – z nich powstaje „wpłacone netto” od początku historii
+      for (const f of a.flows) if ((i === 0 || f.date > dates[i - 1]) && f.date <= d) { out[i].flow += f.amount; out[i].flows!.push(f) }
     })
   }
   return out
@@ -219,14 +220,20 @@ export function confirmedSeries(accounts: { points: Point[]; flows: { date: stri
 /**
  * Linie karty „Wartość portfela w czasie” w walucie widoku (#93). `tracked` = rachunki z historią operacji,
  * `reported` = rachunki znane tylko z raportów (te same daty). Linia odniesienia = kapitał rachunków z historią
- * plus bieżąca wycena rachunków z raportów, więc różnica między liniami to wyłącznie wynik rachunków z historią.
+ * plus bieżąca wycena rachunków z raportów, więc różnica między liniami to wyłącznie wynik rachunków z historią (od początku historii;
+ * `result` i `flows` dotyczą samego okresu).
  * `loose` = zmiana wyceny rachunków z raportów w okresie – nierozdzielona na wpłaty i wynik.
  */
 export function valueLines(tracked: ValuePoint[], reported: ValuePoint[] | null, rate: (date: string) => number): { value: Point[]; paid: Point[]; loose: number; flows: number; result: number } {
   const t = inCurrency(tracked, rate)
   const rep = tracked.map((p, i) => (reported?.[i]?.value ?? 0) / rate(p.date))
   const value = t.value.map((p, i) => ({ date: p.date, value: p.value + rep[i] }))
-  const paid = t.paid.map((p, i) => ({ date: p.date, value: p.value + rep[i] }))
+  // „Wpłacone netto” liczone od początku historii, nie od początku okresu: pierwszy punkt niesie wszystkie wcześniejsze wpłaty i wypłaty
+  // (po kursie z dnia operacji). Linia kończy się więc na tej samej kwocie dla każdego okresu, a odstęp od wartości to zysk od początku.
+  const first = tracked[0]
+  const before = first ? (first.flows ?? [{ date: first.date, amount: first.flow }]).reduce((s, f) => s + f.amount / rate(f.date), 0) : 0
+  const shift = first ? before - t.value[0].value : 0
+  const paid = t.paid.map((p, i) => ({ date: p.date, value: p.value + shift + rep[i] }))
   const n = tracked.length - 1
   if (n < 0) return { value, paid, loose: 0, flows: 0, result: 0 }
   return { value, paid, loose: rep[n] - rep[0], flows: t.paid[n].value - t.value[0].value, result: t.value[n].value - t.paid[n].value }
