@@ -1,5 +1,7 @@
 // Generator notowań przy awariach źródeł: co trafia do zestawu i czy zestaw wolno zapisać (ready). Dane zmyślone, sieć podstawiona.
 import { describe, expect, it } from 'vitest'
+// @ts-ignore – moduł JS uruchamiany w GitHub Actions
+import { seriesProblem, validPoint } from '../feed/parse.mjs'
 // @ts-ignore – moduły Node (repo nie ma @types/node)
 import { spawnSync } from 'node:child_process'
 // @ts-ignore
@@ -68,6 +70,29 @@ describe('generator notowań: archiwum GPW niedostępne', () => {
     expect(r.code).toBe(0) // FRED dał świeży punkt – powodzenie częściowe
     expect(r.gh).toContain('ready=true'); expect(r.gh).toContain('quality=częściowe')
     expect(r.read('index.json').quality).toMatchObject({ gpw: 'brak danych', gpwErrors: 0, gpwLast: null, extraFresh: 1, extraTotal: 2 })
+  })
+  it('wartość nieliczbowa: sama błędna odpowiedź nie daje gotowości i nie trafia do zestawu', () => {
+    const r = run({ fredBody: 'observation_date,SP500\n2026-12-17,N/A\n', yahooDown: true })
+    expect(r.code).toBe(1)
+    expect(r.gh).toContain('ready=false')
+    expect(r.read('index.json').items.find((i: any) => i.id === 'SP500').last).toEqual({ date: '2026-12-16', value: 150 })
+    expect(JSON.stringify(r.read('SP500.json'))).not.toContain('null')
+  })
+  it('poprawny punkt i błędny wiersz: błędny nie wypiera dobrej ceny tego samego dnia z kopii', () => {
+    const r = run({ fredBody: 'observation_date,SP500\n2026-12-16,N/A\n2026-12-17,6060\n', yahooDown: true })
+    expect(r.code).toBe(0)
+    expect(r.read('SP500.json').p.slice(-2)).toEqual([['2026-12-16', 150], ['2026-12-17', 6060]])
+  })
+  it('stara seria z null na końcu: punkt odpada, plik jest zapisany oczyszczony, a kontrola nie przepuszcza null', () => {
+    const r = run({ yahooDown: true }, out => writeFileSync(join(out, 'MSFT.json'), JSON.stringify({ ...series('MSFT', 'Microsoft', 'Yahoo', 'akcja', 'USD'), p: [['2019-01-02', 100], ['2026-12-16', null]] })))
+    expect(r.code).toBe(0)
+    expect(r.read('MSFT.json')).toMatchObject({ source: 'Yahoo', updated: '2026-12-16', p: [['2019-01-02', 100]] })
+    expect(r.read('index.json').items.find((i: any) => i.id === 'MSFT').last).toEqual({ date: '2019-01-02', value: 100 })
+    // sama kontrola gotowości: null zgodny z null w indeksie to nadal błąd
+    expect(seriesProblem({ p: [['2019-01-02', 100], ['2026-12-16', null]] }, { last: { date: '2026-12-16', value: null } })).toBeTruthy()
+    expect(seriesProblem({ p: [['2019-01-02', 100], ['2026-13-40', 5]] }, { last: { date: '2026-13-40', value: 5 } })).toBeTruthy()
+    expect(seriesProblem({ p: [['2019-01-02', 100]] }, { last: { date: '2019-01-02', value: 100 } })).toBeNull()
+    expect([Infinity, NaN, null, '5'].map(value => validPoint({ date: '2026-12-17', value }))).toEqual([false, false, false, false])
   })
   it('zapis przerwany przed indeksem: brak sygnału gotowości, więc mieszany zestaw nie zostanie zapisany', () => {
     // indeks jako katalog – serie zapisują się, zapis index.json kończy się wyjątkiem

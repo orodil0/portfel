@@ -2,7 +2,7 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir, appendFile } from 'node:fs/promises'
-import { expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
+import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
@@ -18,7 +18,12 @@ const log = (...a) => console.log(...a)
 
 await mkdir(OUT, { recursive: true })
 const existing = {}
-for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f !== 'index.json') { const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8')); existing[f.slice(0, -5)] = { ...j, points: (j.p ?? []).map(([date, value]) => ({ date, value })), splits: (j.splits ?? []).map(([date, ratio]) => ({ date, ratio })) } }
+for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f !== 'index.json') {
+  const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8'))
+  const all = (j.p ?? []).map(([date, value]) => ({ date, value })), points = all.filter(validPoint)
+  // kopia z niepoprawnymi punktami (np. null po dawnej błędnej odpowiedzi źródła): punkty odpadają, a plik zostanie zapisany na nowo
+  existing[f.slice(0, -5)] = { ...j, points, dirty: points.length !== all.length, splits: (j.splits ?? []).map(([date, ratio]) => ({ date, ratio })) }
+}
 
 // 1) GPW: akcje (type=10) i indeksy (type=1). Pełna historia tylko przy pierwszym uruchomieniu, potem ostatnie dni.
 const haveGpw = Object.values(existing).some(s => s.source === 'GPW')
@@ -96,13 +101,15 @@ const index = []
 // wpis indeksu dla serii wziętej z zapisanej kopii – z aliasem tickera brokera odtworzonym z konfiguracji (archiwum GPW mogło być niedostępne)
 const kept = prev => ({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency,
   ...(prev.kind === 'akcja' && String(prev.id).endsWith('.WA') && aliasOf[prev.label] ? { ticker: aliasOf[prev.label] } : {}), last: prev.points.at(-1) })
+// seria z kopii, w której odrzucono niepoprawne punkty: plik zapisujemy oczyszczony, bez zmiany źródła i daty aktualizacji
+const repair = async prev => { if (!prev.dirty || !prev.points.length) return; const { points, dirty, splits, ...doc } = prev; await writeFile(`${OUT}/${slug(prev.id)}.json`, JSON.stringify({ ...doc, p: points.map(x => [x.date, x.value]) })); log(`${prev.id}: usunięto niepoprawne punkty z zapisanej serii`) }
 for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const prev = existing[slug(s.id)]
   // Historia rośnie: starych punktów nie obcinamy (potrzebne do wyceny portfela i benchmarku za dłuższe okresy).
   // #66: odbudowa nie miesza metod – stare punkty odpadają; gdy pobranie się nie udało, stary plik zostaje bez zmian (ze starą wersją metody)
-  if (s.rebuild && !s.points.length) { index.push(kept(prev)); continue }
+  if (s.rebuild && !s.points.length) { if (prev.points.length) { await repair(prev); index.push(kept(prev)) } continue }
   // żadne źródło nie odpowiedziało: plik serii zostaje nietknięty (własne źródło i data ostatniej udanej aktualizacji), w indeksie wpis z kopii
-  if (!s.points.length && prev?.points?.length) { index.push(kept(prev)); continue }
+  if (!s.points.length && prev?.points?.length) { await repair(prev); index.push(kept(prev)); continue }
   const points = s.rebuild ? s.points : mergeSeries(s.points, prev?.points)
   if (!points.length) continue
   const splits = mergeSplits(s.splits, s.rebuild ? [] : prev?.splits)
@@ -113,7 +120,7 @@ for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, ...(s.ticker ? { ticker: s.ticker } : {}), last: points.at(-1) })
 }
 const have = new Set(index.map(i => slug(i.id)))
-for (const [k, prev] of Object.entries(existing)) if (!have.has(k) && prev.points.length) index.push(kept(prev))
+for (const [k, prev] of Object.entries(existing)) if (!have.has(k) && prev.points.length) { await repair(prev); index.push(kept(prev)) }
 // Jakość źródeł w tym przebiegu: aplikacja i log pokazują, że zestaw jest częściowy (np. bez nowych kursów GPW)
 const gpwDown = gpwErr > gpwDays.length
 // odpowiedź HTTP 200 bez żadnego rekordu we wszystkich pytanych dniach to też brak danych (dzień bez sesji daje pustą stronę tylko dla tego dnia)
@@ -126,11 +133,11 @@ const quality = { gpw: gpwDown ? 'niedostępne' : !gpwRows ? 'brak danych' : gpw
 await writeFile(`${OUT}/index.json`, JSON.stringify({ updated: new Date().toISOString(), method: PRICE_METHOD, count: index.length, quality, items: index.sort((a, b) => a.id.localeCompare(b.id)) }))
 log(`Zapisano ${index.length} instrumentów do ${OUT}; instrumenty dodatkowe: ${Object.keys(extra).length}, nieudane pobrania: ${skipped}`)
 
-// 4) Kontrola zestawu po zapisie: każdy wpis indeksu ma plik serii, który się czyta i kończy tym samym punktem.
+// 4) Kontrola zestawu po zapisie: każdy wpis indeksu ma plik serii, który się czyta, ma same poprawne punkty i kończy się tym samym punktem.
 const written = JSON.parse(await readFile(`${OUT}/index.json`, 'utf8'))
 const bad = []
 for (const i of written.items) {
-  try { const j = JSON.parse(await readFile(`${OUT}/${slug(i.id)}.json`, 'utf8')); const last = j.p?.at(-1); if (!last || last[0] !== i.last?.date || last[1] !== i.last?.value) bad.push(i.id) }
+  try { if (seriesProblem(JSON.parse(await readFile(`${OUT}/${slug(i.id)}.json`, 'utf8')), i)) bad.push(i.id) }
   catch { bad.push(i.id) }
 }
 const fresh = gpwRows > 0 || freshExtra > 0
