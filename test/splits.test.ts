@@ -4,6 +4,7 @@ import { TaxEngine } from '../src/core/tax'
 import { heldReturn, periodGain, twr, valueSeries } from '../src/core/history'
 import { confirmedSplits, priceJumps, splitHints, splitTx, splitViews } from '../src/core/splits'
 import { txProblems } from '../src/core/validate'
+import { performance } from '../src/core/performance'
 import { parseCsv } from '../src/core/parsers/csv'
 import { ledgerAt } from '../src/core/opening'
 import type { Account, Tx } from '../src/core/types'
@@ -96,5 +97,37 @@ describe('podział w formularzu i CSV', () => {
     const [r] = parseCsv(csv)
     expect([r.type, r.symbol, r.quantity]).toEqual(['SPLIT', 'ABC', 10])
     expect(() => parseCsv(csv.replace(';10;', ';;'))).toThrow(/przelicznika/)
+  })
+})
+
+describe('#107: podział z kwotą nie tworzy gotówki', () => {
+  const H = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n'
+  const base = H + '2026-03-01;D;a;DEPOSIT;;;;PLN;;200\n2026-03-10;D;a;BUY;ABC;10;20;PLN;0;\n'
+  it('plik: sprzeczny wiersz zatrzymuje import ze wskazaniem wiersza i przyczyny; czysty podział i scalenie przechodzą', () => {
+    expect(() => parseCsv(base + '2026-03-12;D;a;SPLIT;ABC;2;;PLN;;500\n')).toThrow(/wiersz 4: podział nie może mieć kwoty/)
+    expect(() => parseCsv(base + '2026-03-12;D;a;SPLIT;ABC;2;7;PLN;;\n')).toThrow(/wiersz 4: podział nie może mieć kwoty/)
+    expect(parseCsv(base + '2026-03-12;D;a;SPLIT;ABC;2;;PLN;;\n').length).toBe(3)
+    expect(parseCsv(base + '2026-03-12;D;a;SPLIT;ABC;0,1;;PLN;;0\n')[2].quantity).toBe(0.1)
+  })
+  it('formularz i kopia: nowy wpis odrzucony, własna kopia ze starym wpisem daje się odtworzyć', () => {
+    const bad = { ...split, amount: 500 }
+    expect(txProblems(bad as any).join()).toMatch(/podział nie może mieć kwoty/)
+    expect(txProblems(bad as any, false)).toEqual([])
+  })
+  for (const [name, ratio, shares] of [['podział 2', 2, 20], ['scalenie 0,1', 0.1, 1]] as const) it(`dane już zapisane (${name}, kwota 500): sztuki, wynik, seria i saldo zgodne; ostrzeżenie zamiast gotówki`, () => {
+    const day = (d: string) => `${d}T10:00:00.000Z`
+    const tx: Tx[] = [{ ...b, id: 1, date: day('2026-03-01'), type: 'DEPOSIT', amount: 200 }, { ...b, id: 2, date: day('2026-03-10'), type: 'BUY', symbol: 'ABC', quantity: 10, price: 20 },
+      { ...b, id: 3, date: day('2026-03-12'), type: 'SPLIT', symbol: 'ABC', quantity: ratio, amount: 500 }]
+    const unit = 200 / shares
+    const e = new TaxEngine(tx, new Map([[acc.key, acc]]), fx, new Map([['ABC', { price: unit, currency: 'PLN', asOf: '2026-03-13' }]]) as any, [])
+    const h = e.holdings('2026-03-13')
+    expect([h[0].quantity, h[0].cost, h[0].value]).toEqual([shares, 200, 200])
+    const p = performance(e, tx, h, fx, () => true, day('2026-03-13'))
+    expect([p.endValue, p.result, p.cashValue]).toEqual([200, 0, 0])
+    const end = valueSeries(tx, () => true, () => ({ value: unit, currency: 'PLN' }), fx, ['2026-03-11', '2026-03-13'], true).points.at(-1)!
+    expect([end.value, end.flow]).toEqual([200, 0])
+    expect(ledgerAt(tx, 'T|1', day('2026-03-13')).cash).toBe(0)
+    expect(e.cash.some(c => (c.type as string) === 'SPLIT')).toBe(false)
+    expect(e.warnings.join()).toMatch(/podział z 2026-03-12 ma wpisaną kwotę.*500 PLN.*pominięto/)
   })
 })

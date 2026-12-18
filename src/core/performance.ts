@@ -75,7 +75,7 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
         openingInKind += v; flows.push({ date: t.date, amount: -v })
       } else addBal(t.currency, -(t.quantity * t.price + t.fee))
     } else if (t.type === 'SELL') addBal(t.currency, t.quantity * t.price - t.fee)
-    else addBal(t.currency, t.amount)
+    else if (t.type !== 'SPLIT') addBal(t.currency, t.amount) // #107: podział zmienia tylko liczbę sztuk – kwota w takim wierszu nie jest gotówką
   }
   for (const e of engine.cash) {
     if (!keep(e.account)) continue
