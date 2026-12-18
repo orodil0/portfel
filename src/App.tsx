@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
+import { SignCheckCard } from './ui/SignCheck'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
@@ -17,7 +18,6 @@ import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { QuotesStatus, useQuotes } from './ui/Quotes'
 import { UpdateBar, useNewVersion, VersionCard } from './ui/Update'
-import { SignCheckCard } from './ui/SignCheck'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -1166,8 +1166,8 @@ function Transactions({ m }: { m: Model }) {
   }
   return (
     <>
-      <Issues m={m} onFix={fix} />
       <SignCheckCard m={m} keep={() => true} />
+      <Issues m={m} onFix={fix} />
       <div className="card row">
         <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
         <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
