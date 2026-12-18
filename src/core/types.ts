@@ -40,6 +40,8 @@ export interface Tx {
   file?: string; /** Skrót treści pliku, z którego pochodzi wpis CSV – odróżnia dwa różne eksporty o tej samej nazwie (#2). */ batch?: string
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
+  /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */
+  at?: string
   edited?: boolean
 }
 

@@ -4,6 +4,7 @@ import { liveQuery } from 'dexie'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
+import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
@@ -99,7 +100,7 @@ export async function buildModel(): Promise<Model> {
   const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
   const reportDates = await getMeta<Record<string, string>>('reportDates', {})
   const divSource = await getMeta<Record<string, DivSource>>('dividendSource', {})
-  const tx = applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {}))
+  const tx = bookTx(applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {})))
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = await getMeta<Record<string, number>>('fxFallback', {})
   const fx = new FX(cache, fallback)
@@ -212,7 +213,7 @@ async function applyOpening(c: OpeningChanges) {
 
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
-async function editedTx() { return applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {})) }
+async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
 
 export async function createOpening(accounts: string[]) {
   const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
