@@ -106,7 +106,9 @@ export function positionReturn(lots: { date: string; qty: number; unitPln: numbe
  */
 export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: PriceAt, fx: FX, dates: string[], _whole: boolean,
   /** Ostatnia znana cena waloru bez notowań historycznych: wartość między zakupem a tą ceną rozkładamy liniowo (szacunek zamiast skoku w ostatnim dniu). */
-  lastKnown?: (symbol: string, account?: string) => { value: number; currency: string; date: string } | null) {
+  lastKnown?: (symbol: string, account?: string) => { value: number; currency: string; date: string } | null,
+  /** Walor, którego przebieg między zakupem a dziś jest modelem, a nie brakiem danych (obligacje oszczędnościowe): nie liczy się do udziału szacunków. */
+  modelled?: (symbol: string, account?: string) => boolean) {
   const rates = new Map<string, number>()
   const rate = (c: string, d: string) => { const k = c + d; let r = rates.get(k); if (r === undefined) { r = fx.rate(c, d, false); rates.set(k, r) } return r }
   // #63 B: te same partie FIFO (rachunek + symbol) i ta sama kolejność operacji co w silniku podatkowym
@@ -141,7 +143,8 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
       const cut = key.indexOf('§'), s = key.slice(cut + 1), account = key.slice(0, cut), p = priceAt(s, d, account)
       if (p) { value += lots.reduce((q, l) => q + l.qty, 0) * p.value * rate(p.currency, d); continue }
       // bez notowania: każda pozostała partia po swoim koszcie; gdy znamy cenę dzisiejszą – liniowo od kosztu partii (w dniu jej zakupu) do tej ceny
-      atCost.add(s)
+      const model = modelled?.(s, account) ?? false
+      if (!model) atCost.add(s)
       const k = lastKnown?.(s, account)
       for (const l of lots) {
         const c = l.qty * l.unitPln
@@ -150,7 +153,7 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
           const now = l.qty * k.value * rate(k.currency, k.date)
           v = c + (now - c) * Math.min(1, (Date.parse(d) - Date.parse(l.date)) / (Date.parse(k.date) - Date.parse(l.date)))
         }
-        value += v; est += v
+        value += v; if (!model) est += v
       }
     }
     for (const [c, v] of cash) if (Math.abs(v) > 0.005) value += v * rate(c, d)

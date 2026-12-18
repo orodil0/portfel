@@ -1,6 +1,7 @@
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
 import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
 import { capitalOf, settled } from '../core/capital'
+import { bondTx, bondValueAt, reportBondLots } from '../core/bondLots'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
 import { db, getMeta, setMeta } from '../db'
@@ -103,6 +104,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // --- wynik okresu (TWR) i benchmark
   let vsPts: ValuePoint[] = [], trackedPts: ValuePoint[] = [], repPts: ValuePoint[] | null = null
   const reportedNames: string[] = []
+  /** Rachunki z raportów, których obligacje weszły do wyniku według nazwy serii (zakup i koszt z nazwy, nie z historii). */
+  const bondNames: string[] = []
   let hasResult = false
   /** Błąd obliczeń okresu (np. brak kursu waluty) – pokazujemy przyczynę zamiast pustego wykresu. */
   let failed = ''
@@ -114,12 +117,18 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // #93: wyceny z raportów sprzed pierwszej operacji też należą do okresu; rachunek tylko z raportów ma wykres bez notowań
   const repAcc = m.reports.filter(r => keep(r.account))
   const firstRep = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))].sort()[0]
+  // obligacje z rachunków znanych tylko z raportów: gdy użytkownik nie wpisał wpłat, zakup wynika z nazwy serii (miesiąc, 100 zł za sztukę)
+  const bonds = useMemo(() => reportBondLots(m.holdings, new Set(repAcc.filter(r => !capitalOf(m.capital[r.account])).map(r => r.account)), today), [m.holdings, m.reports, m.capital, keep, today])
+  const seriesTx = useMemo(() => bonds.length ? [...m.tx, ...bondTx(bonds)] : m.tx, [m.tx, bonds])
+  const firstBond = bonds.map(l => l.bought).sort()[0]
   if (data && (coverage || firstRep)) {
     const cov = coverage ?? today
     const txEarliest = !hasTx ? today : firstTx > cov ? firstTx : cov
     // wycen z raportów nie cofamy przed zasięg notowań, gdy są tam już operacje (te byłyby liczone po koszcie)
     const repEarliest = firstRep === undefined ? today : hasTx && firstTx < cov && firstRep < cov ? cov : firstRep
-    const earliest = repEarliest < txEarliest ? repEarliest : txEarliest
+    // sam rachunek z raportów: okres może sięgać zakupu najstarszej obligacji (jej wartość w czasie znamy z modelu)
+    const known = repEarliest < txEarliest ? repEarliest : txEarliest
+    const earliest = !hasTx && firstBond && firstBond < known ? firstBond : known
     const days = PERIODS.find(p => p[0] === period)![1]
     want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : earliest)
     from = want < earliest ? earliest : want
@@ -129,12 +138,14 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
     const capDays = repAcc.flatMap(r => { const c = capitalOf(m.capital[r.account]); return c?.dated ? settled(c, r.asOf).flows.map(f => f.date) : [] })
-    const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(m.tx, keep), ...capDays])
+    const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
     // #68: klucz rachunek§symbol – ta sama reguła co wycena w podsumowaniu (cena rachunku przed wspólną, w konflikcie bez wspólnej)
     const ck = (account: string | undefined, s: string) => `${account ?? ''}§${s}`
     for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(ck(h.account, h.symbol), { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
+    const bondKeys = new Set<string>()
+    for (const l of bonds) { cur.set(ck(l.account, l.symbol), { value: l.value / l.quantity, currency: 'PLN', asOf: today }); bondKeys.add(ck(l.account, l.symbol)) }
     // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
     const breaks = new Map<string, string>()
     for (const [s, v] of views) { const br = data.prices.get(s)?.splits === undefined ? null : splitBreak(v.pending, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
@@ -146,7 +157,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
     }
     try {
-      const vs = valueSeries(m.tx, keep, priceAt, m.fx, dates, summary, (sym, account) => { const c = cur.get(ck(account, sym)); return c ? { value: c.value, currency: c.currency, date: today } : null })
+      const vs = valueSeries(seriesTx, keep, priceAt, m.fx, dates, summary, (sym, account) => { const c = cur.get(ck(account, sym)); return c ? { value: c.value, currency: c.currency, date: today } : null },
+        (sym, account) => bondKeys.has(ck(account, sym)))
       atCost = vs.atCost
       // #63: największy udział wartości wycenionej po koszcie albo szacunkiem w okresie – powyżej progu stopa zwrotu nie jest rynkowa
       estShare = Math.max(0, ...vs.points.map(p => p.atCost && p.value > 0 ? p.atCost / p.value : 0))
@@ -158,11 +170,15 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
         const c = capitalOf(m.capital[r.account])
         // #93: wpłata późniejsza niż ostatnia wycena czeka na nowszy stan – nie wchodzi do serii ani do wyniku
-        return { points: [...pts, { date: today, value: now }], name: m.engine.label(r.account), flows: c?.dated ? settled(c, r.asOf).flows : null }
+        const all = [...pts, { date: today, value: now }]
+        // obligacje policzone z nazwy serii są już w serii z wynikiem – z wyceny rachunku zostaje reszta (inne papiery, gotówka)
+        const own = bonds.some(l => l.account === r.account)
+        const points = own ? all.map(p => ({ date: p.date, value: Math.max(0, p.value - bondValueAt(bonds, r.account, p.date, today)) })) : all
+        return { points, name: m.engine.label(r.account), flows: c?.dated ? settled(c, r.asOf).flows : null, own, empty: own && points.every(p => p.value < 0.005) }
       })
       // #93: rachunki z raportów z potwierdzonymi wpłatami z datami mają pełny wynik; pozostałe – tylko wycenę
-      const sure = reported.filter(r => r.flows), loose = reported.filter(r => !r.flows)
-      reportedNames.push(...loose.map(r => r.name)); hasResult = hasTx || sure.length > 0
+      const sure = reported.filter(r => r.flows), loose = reported.filter(r => !r.flows && !r.empty)
+      reportedNames.push(...loose.map(r => r.name)); bondNames.push(...reported.filter(r => r.own).map(r => r.name)); hasResult = hasTx || sure.length > 0 || bonds.length > 0
       trackedPts = sure.length ? addSeries(vs.points, confirmedSeries(sure.map(r => ({ points: r.points, flows: r.flows! })), dates)) : vs.points
       if (hasResult) { mine = twr(trackedPts); gain = periodGain(trackedPts) }
       repPts = loose.length ? reportedSeries(loose, dates) : null
@@ -274,7 +290,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
         {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
-        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {reportedNames.length > 0 && hasResult && `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `}{note}
+        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają{summary ? ', więc da się go porównać z indeksem. Benchmark pokazujemy w widoku sumarycznym' : ''}. {bondNames.length > 0 && `Obligacje z rachunków znanych tylko z raportów (${bondNames.join(', ')}) wchodzą do wyniku według nazwy serii: zakup w miesiącu wynikającym z terminu wykupu, po 100 zł za sztukę, a wartość między zakupem a dziś rozkładam równomiernie (to założenie, nie historia z rachunku). `}{reportedNames.length > 0 && hasResult && (reportedNames.some(n => bondNames.includes(n)) ? `Pozostała część tych rachunków (papiery bez daty zakupu, gotówka) zostaje poza wynikiem – dokładny wynik policzę po wpisaniu wpłat w karcie „Wpłaty na rachunki bez historii”. ` : `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `)}{note}
           {atCost.length > 0 && <> Bez notowań historycznych, każda partia szacowana liniowo od kosztu zakupu do dzisiejszej ceny (bez tej ceny: po koszcie): {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}
           {estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
       </div>),
@@ -324,7 +340,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${oldest.symbol})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {oldest.symbol}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
-        <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · bez rachunków z raportów: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+        <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       {hints.length > 0 && <div className="card" id="mozliwy-podzial"><h3>Możliwy podział akcji</h3>
