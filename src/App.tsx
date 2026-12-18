@@ -18,6 +18,7 @@ import { performance } from './core/performance'
 import type { Holding } from './core/tax'
 import { QuotesStatus, useQuotes } from './ui/Quotes'
 import { UpdateBar, useNewVersion, VersionCard } from './ui/Update'
+import { offerUndo, UndoBar } from './ui/Undo'
 import { Dividends } from './ui/Dividends'
 import { Dashboard } from './ui/Dashboard'
 import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
@@ -40,6 +41,20 @@ function download(name: string, text: string, type = 'text/plain') {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([text], { type }))
   a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+/** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
+async function deleteTx(id: number) {
+  const row = await db.tx.get(id)
+  if (!row) return
+  await db.tx.delete(id)
+  offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
+}
+async function deleteLoss(year: number) {
+  const row = await db.losses.get(year)
+  if (!row) return
+  await db.losses.delete(year)
+  offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
 }
 
 /** Rachunki bez kursu waluty (#57): pokazujemy to, co wiemy, w walucie źródłowej – bez przeliczenia na zł. */
@@ -116,6 +131,7 @@ export default function App() {
         )}
         {tab === 'wiecej' && !model && <More m={null} newVersion={newVersion} />}
       </main>
+      <UndoBar />
       <nav className="tabbar">
         {TABS.map(([k, label, icon]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)} title={k === 'wiecej' && newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : undefined}>
@@ -603,7 +619,7 @@ function TxEditRow({ t }: { t: Tx }) {
       <td className="l">{t.source === 'opening' ? 'bilans otwarcia' : t.source}{t.edited && <div className="muted">poprawione przez Ciebie</div>}</td>
       <td><button className="small primary" disabled={!dirty} onClick={save}>Zapisz</button>
         {t.edited && <button className="small" onClick={undo} title="Przywróć dane z eksportu XTB">Cofnij poprawkę</button>}
-        {t.source !== 'xtb' && <button className="small" onClick={() => db.tx.delete(t.id!)}>Usuń</button>}
+        {t.source !== 'xtb' && <button className="small" onClick={() => deleteTx(t.id!)}>Usuń</button>}
         {msg && <div className="muted">{msg}</div>}</td>
     </tr>)
 }
@@ -1099,8 +1115,9 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
       <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
       {zeroed.length > 0 && <p className="small warn">⚠ Zapis wyzeruje: {zeroed.map(z => `${z.label} ${n2(z.value)} ${t.currency}`).join(', ')}. Podział zmienia tylko liczbę sztuk, więc te wartości już teraz nie wchodzą do wyliczeń. Jeśli to była osobna operacja pieniężna (np. wypłata za ułamki akcji), zanotuj kwotę i dodaj ją osobną operacją – po zapisie nie będzie jej tutaj widać.</p>}
       {err && <p className="small warn">⚠ {err}</p>}
-      <div className="row"><button onClick={onDone}>Anuluj</button>
-        {t.id && t.source !== 'xtb' && <button className="danger" onClick={async () => { await db.tx.delete(t.id!); onDone() }}>Usuń</button>}
+      <div className="row">
+        {t.id && t.source !== 'xtb' && <button className="danger push" onClick={async () => { await deleteTx(t.id!); onDone() }}>Usuń</button>}
+        <button className={t.id && t.source !== 'xtb' ? '' : 'push'} onClick={onDone}>Anuluj</button>
         <button className="primary" onClick={save}>Zapisz</button></div>
     </div>
   )
@@ -1237,7 +1254,7 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
       <div className="card"><h3>Straty z lat ubiegłych</h3>
-        {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => db.losses.delete(l.year)}>Usuń</button></div>)}
+        {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => deleteLoss(l.year)}>Usuń</button></div>)}
         <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
           <label>Strata<input type="number" value={la} onChange={e => setLa(+e.target.value)} /></label>
           <label>Już odliczone<input type="number" value={lu} onChange={e => setLu(+e.target.value)} /></label></div>
