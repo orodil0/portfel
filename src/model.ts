@@ -4,6 +4,7 @@ import { liveQuery } from 'dexie'
 import { canPin, resolvePrices, symbolConflicts, type AccountPrices, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
+import { safeEdit } from './core/validate'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
@@ -80,7 +81,7 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
 /** Korekta wpisu z importu, który przy ponownym imporcie jest odtwarzany (XTB) – trzymana po extId poza tabelą transakcji. */
 export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'amount' | 'note'>>
 export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
-  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...edits[t.extId], edited: true } : t)
+  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
 export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const

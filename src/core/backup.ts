@@ -4,7 +4,7 @@
  */
 
 import { validEntry } from './capital'
-import { txProblems } from './validate'
+import { editProblems, txProblems } from './validate'
 
 export const BACKUP_VERSION = 2
 
@@ -97,8 +97,28 @@ export function checkBackup(d: unknown): BackupCheck {
       if (!SETTINGS[k](v)) throw new Error(`Uszkodzona kopia: ustawienie „${SETTING_LABEL[k] ?? k}” ma złą wartość.`)
     }
     settings = d.settings
+    const ep = checkEdits(d.settings.txEdits, d.tx as Record<string, unknown>[])
+    if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
   }
   return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings }
+}
+
+/**
+ * Korekty wpisów z importu (#20): dozwolone pola i typy, a operacja PO nałożeniu korekty musi przejść tę samą kontrolę
+ * co każda inna. Korekta bez wpisu w kopii (osierocona) zostaje – wróci do pracy po ponownym imporcie pliku.
+ */
+export function checkEdits(edits: unknown, tx: Record<string, unknown>[]): string[] {
+  if (!isObj(edits)) return []
+  const out: string[] = []
+  const byExt = new Map(tx.filter(t => typeof t.extId === 'string').map(t => [t.extId as string, t]))
+  for (const [id, e] of Object.entries(edits)) {
+    if (e === null) continue
+    const pr = editProblems(e)
+    for (const x of pr) out.push(`korekta wpisu ${id}: ${x}`)
+    const t = byExt.get(id)
+    if (!pr.length && t) for (const x of txProblems({ ...t, ...(e as object) })) out.push(`korekta wpisu ${id}: po nałożeniu – ${x}`)
+  }
+  return out
 }
 
 /** Czy klucz meta jest sklasyfikowany (ustawienie, pamięć podręczna albo lokalny). */

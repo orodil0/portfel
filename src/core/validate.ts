@@ -21,6 +21,29 @@ export function txProblems(x: Record<string, unknown>): string[] {
   return out
 }
 
+/** Pola, które wolno zmienić korektą wpisu z importu (meta 'txEdits'). */
+export const EDIT_FIELDS = ['date', 'quantity', 'price', 'fee', 'amount', 'note'] as const
+const editOk: Record<string, (v: unknown) => boolean> = {
+  date: v => typeof v === 'string' && Number.isFinite(Date.parse(v)),
+  quantity: fin, price: fin, fee: fin, amount: fin,
+  note: v => typeof v === 'string',
+}
+/** Braki w jednej korekcie: pole spoza listy albo zła wartość (np. data null zatrzymałaby przeliczenie, #20). Pusta lista = poprawna. */
+export function editProblems(e: unknown): string[] {
+  if (typeof e !== 'object' || e === null || Array.isArray(e)) return ['korekta nie jest obiektem']
+  const out: string[] = []
+  for (const [k, v] of Object.entries(e)) {
+    if (!editOk[k]) out.push(`niedozwolone pole ${k}`)
+    else if (!editOk[k](v)) out.push(`błędna wartość pola ${k}`)
+  }
+  return out
+}
+/** Korekta ograniczona do poprawnych pól – model nigdy nie nakłada wartości, która zepsułaby wyliczenie. */
+export function safeEdit<T extends object>(e: T): Partial<T> {
+  if (typeof e !== 'object' || e === null) return {}
+  return Object.fromEntries(Object.entries(e).filter(([k, v]) => editOk[k]?.(v))) as Partial<T>
+}
+
 /** ISO (UTC) → wartość pola datetime-local w strefie urządzenia. */
 export function toLocalInput(iso: string): string {
   const d = new Date(iso)
