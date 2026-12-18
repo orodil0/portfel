@@ -26,20 +26,6 @@ export function scopeKeep(scope: Scope, accounts: Map<string, Account>): (accoun
   return a => a === scope
 }
 
-/**
- * Zalecenie 01: rachunek, na który trafi nowa operacja. Kolejność: rachunek wybrany w filtrze listy transakcji, potem rachunek
- * z widoku portfela (pojedynczy rachunek albo pierwszy aktywny u wybranego brokera), na końcu pierwszy aktywny rachunek.
- * Rachunek w archiwum nie przyjmuje nowych operacji, więc nigdy nie jest celem. Zwraca undefined, gdy nie ma aktywnego rachunku.
- */
-export function defaultTxAccount(filter: string, scope: Scope, accounts: Iterable<Account>): string | undefined {
-  const active = [...accounts].filter(a => !a.archived)
-  const has = (k: string) => active.some(a => a.key === k)
-  if (filter && has(filter)) return filter
-  if (scope.startsWith('b:')) { const hit = active.find(a => a.broker === scope.slice(2)); if (hit) return hit.key }
-  else if (scope !== '*' && has(scope)) return scope
-  return active[0]?.key
-}
-
 export const BOND = /^(EDO|TOS|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$/
 export const isBond = (h: Pick<Holding, 'symbol'> & { category?: string }) => BOND.test(h.symbol) || h.category === 'Obligacje skarbowe'
 export const BONDS = 'Obligacje skarbowe'

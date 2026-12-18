@@ -84,22 +84,3 @@ describe('wynik: % od sumy wniesionych pieniędzy', () => {
     expect(p.resultPct).toBeCloseTo(0)
   })
 })
-
-describe('zalecenie 01: rachunek docelowy nowej operacji', () => {
-  const a = (key: string, broker: string, archived?: string) => ({ key, broker, number: key, label: key, wrapper: 'Zwykły' as const, archived })
-  const list = [a('X|1', 'X'), a('Y|1', 'Y', '2026-01-01'), a('Y|2', 'Y'), a('Z|1', 'Z')]
-  it('filtr listy transakcji ma pierwszeństwo', async () => {
-    const { defaultTxAccount } = await import('../src/core/view')
-    expect(defaultTxAccount('Z|1', 'Y|2', list)).toBe('Z|1')
-    expect(defaultTxAccount('', 'Y|2', list)).toBe('Y|2')
-    expect(defaultTxAccount('', 'b:Y', list)).toBe('Y|2') // pierwszy AKTYWNY rachunek brokera
-    expect(defaultTxAccount('', '*', list)).toBe('X|1')
-  })
-  it('rachunek w archiwum i nieznany nie są celem', async () => {
-    const { defaultTxAccount } = await import('../src/core/view')
-    expect(defaultTxAccount('Y|1', '*', list)).toBe('X|1')
-    expect(defaultTxAccount('', 'Y|1', list)).toBe('X|1')
-    expect(defaultTxAccount('', 'usunięty', list)).toBe('X|1')
-    expect(defaultTxAccount('', '*', [a('Y|1', 'Y', '2026-01-01')])).toBeUndefined()
-  })
-})

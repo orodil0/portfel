@@ -1,7 +1,7 @@
 import { isAssetId, symLabel } from './core/assetId'
 import { AssetIdsCard } from './ui/AssetIds'
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
@@ -25,7 +25,8 @@ import { ColumnMappingCard, type MappingHeld } from './ui/ColumnMapping'
 import { CapitalCard } from './ui/Capital'
 import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, saveReportCost, StaleRates, SuspectPrices } from './ui/Prices'
 import { costKey } from './core/reports'
-import { assets, defaultTxAccount, isBond, scopeKeep, scopeOptions } from './core/view'
+import { assets, isBond, scopeKeep, scopeOptions } from './core/view'
+import { defaultAccount } from './core/txDefaults'
 import { closedPositions, currencyExposure } from './core/exposure'
 import { reportState } from './core/reports'
 import { CLS_VERIFIED, classify, type Cls } from './core/classify'
@@ -1065,7 +1066,10 @@ async function deleteLoss(year: number) {
 function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx, isNew: boolean) => void }) {
   const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
   const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
-  const set = (k: keyof Tx, v: any) => setT(k === 'account' && !t.id && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v })
+  // zalecenie 01: waluta nowej operacji podąża za rachunkiem, dopóki użytkownik nie zmieni jej ręcznie
+  const [ccyTouched, setCcyTouched] = useState(false)
+  const set = (k: keyof Tx, v: any) => { if (k === 'currency') setCcyTouched(true); setT(k === 'account' && !t.id && !ccyTouched && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v }) }
+  const target = m.accounts.get(t.account)
   const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
   const [err, setErr] = useState<string | null>(null)
   // A01: kwotę wpisuje się zawsze bez znaku – znak wynika z typu; „zwrot lub korekta” odwraca go tam, gdzie to dozwolone, przelew ma kierunek
@@ -1091,8 +1095,9 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
   }
   return (
     <div className="card form">
-      <h3>{t.id ? 'Edytuj transakcję' : 'Nowa transakcja'}</h3>
+      <h3>{t.id ? 'Edytuj transakcję' : target ? `Nowa transakcja na: ${target.label}` : 'Nowa transakcja'}</h3>
       <label>Rachunek<select value={t.account} onChange={e => set('account', e.target.value)}>
+        {!target && <option value="">— Wybierz rachunek —</option>}
         {[...m.accounts.values()].filter(a => !a.archived || a.key === t.account).map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select></label>
       {m.accounts.get(t.account)?.archived && <p className="small warn">Rachunek jest w archiwum. Zmiana jego historii zmienia też podatek i wyniki z przeszłości.</p>}
       <div className="two">
@@ -1118,7 +1123,7 @@ function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () =
       <div className="row">
         {t.id && t.source !== 'xtb' && <button className="danger push" onClick={async () => { await deleteTx(t.id!); onDone() }}>Usuń</button>}
         <button className={t.id && t.source !== 'xtb' ? '' : 'push'} onClick={onDone}>Anuluj</button>
-        <button className="primary" onClick={save}>{t.id ? 'Zapisz' : `Zapisz na: ${m.accounts.get(t.account)?.label ?? '—'}`}</button></div>
+        <button className="primary" onClick={save} disabled={!target} title={target ? '' : 'Najpierw wybierz rachunek'}>{t.id || !target ? 'Zapisz' : `Zapisz na ${target.label}`}</button></div>
     </div>
   )
 }
@@ -1164,6 +1169,8 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
   )
 }
 
+/** Zalecenie 01: jak długo widać potwierdzenie zapisu i wyróżnienie pokazanego wpisu. */
+const SAVED_MS = 8000, HIGHLIGHT_MS = 2000
 function Transactions({ m }: { m: Model }) {
   const [edit, setEdit] = useState<Tx | null>(null)
   const [fixing, setFixing] = useState<ImportIssue | null>(null)
@@ -1171,30 +1178,39 @@ function Transactions({ m }: { m: Model }) {
   const [acc, setAcc] = useState('')
   const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
     .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
-  // zalecenie 01: nowa operacja trafia na rachunek z filtra listy albo z widoku portfela, nie zawsze na pierwszy rachunek
-  const first = defaultTxAccount(acc, localStorage.getItem('portfel:widok') ?? '*', m.accounts.values())
+  // zalecenie 01: nowa operacja trafia na rachunek z filtra listy; przy wielu rachunkach bez filtra formularz prosi o wybór
+  const first = defaultAccount({ filter: acc, accounts: m.accounts.values() })
+  const anyActive = activeAccounts(m.accounts.values()).length > 0
   const [saved, setSaved] = useState<{ id: number; text: string; account: string } | null>(null)
-  const [pin, setPin] = useState<number | null>(null)
+  const [pin, setPin] = useState<number | null>(null), [flash, setFlash] = useState(false)
+  const scrollBack = useRef<number | null>(null)
+  const open = (t: Tx) => { scrollBack.current = window.scrollY; setEdit(t) }
   const show = () => {
     if (!saved) return
     // wpis musi być na liście: filtr rachunku i wyszukiwarka nie mogą go ukrywać
     if (acc && acc !== saved.account) setAcc(saved.account)
-    setF(''); setPin(saved.id)
+    setF(''); setPin(saved.id); scrollBack.current = null
   }
+  // powrót z formularza (Zapisz albo Anuluj) w to samo miejsce listy
+  useEffect(() => { if (!edit && scrollBack.current !== null) { window.scrollTo(0, scrollBack.current); scrollBack.current = null } }, [edit])
+  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(s => s && s.id === saved.id && pin === null ? null : s), SAVED_MS); return () => clearTimeout(t) }, [saved, pin])
   useEffect(() => {
     if (pin === null) return
     const el = document.getElementById(`tx-${pin}`)
     if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }) }
+    setFlash(true); setSaved(null)
+    const t = setTimeout(() => setFlash(false), HIGHLIGHT_MS) // wpis zostaje na liście, gaśnie tylko wyróżnienie
+    return () => clearTimeout(t)
   }, [pin, acc, f, m.tx])
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={(id, row, isNew) => {
       setPin(null)
-      setSaved({ id, account: row.account, text: `${isNew ? 'Dodano' : 'Zapisano'}: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} · ${['BUY', 'SELL'].includes(row.type) ? `${qty(row.quantity)} × ${n2(row.price)} ${row.currency}` : row.type === 'SPLIT' ? '' : `${n2(row.amount)} ${row.currency}`} · rachunek ${m.accounts.get(row.account)?.label ?? row.account}` })
+      setSaved({ id, account: row.account, text: `Zapisano: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} · ${['BUY', 'SELL'].includes(row.type) ? `${qty(row.quantity)} × ${n2(row.price)} ${row.currency}` : row.type === 'SPLIT' ? '' : `${n2(row.amount)} ${row.currency}`} na ${m.accounts.get(row.account)?.label ?? row.account}` })
       if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id, history: [...(fixing.history ?? []), { at: new Date().toISOString(), status: 'fixed', why: 'poprawione transakcją z propozycji' }] }) }} />
   const fix = (i: ImportIssue) => {
     setFixing(i)
-    if (i.proposal) { const { label, ...p } = i.proposal; setEdit({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
-    setEdit({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first ?? ''), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
+    if (i.proposal) { const { label, ...p } = i.proposal; open({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
+    open({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first ?? ''), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
       date: i.date ?? new Date().toISOString(), symbol: i.symbol ?? '', amount: i.amount ?? 0, currency: i.currency ?? 'PLN',
       note: `korekta importu: ${i.file}, ${i.where}` })
   }
@@ -1208,12 +1224,13 @@ function Transactions({ m }: { m: Model }) {
         <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
         <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
           {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
-        <button className="primary" disabled={!first} title={first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Najpierw dodaj rachunek w zakładce Więcej'} onClick={() => setEdit(blank(first!))}>+ Dodaj</button>
+        <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w zakładce Więcej' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
       </div>
       <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
+      {acc && m.accounts.get(acc)?.archived && <p className="small warn">Rachunek „{m.accounts.get(acc)!.label}” jest w archiwum – nowy wpis {first ? `trafi na ${m.accounts.get(first)?.label}` : 'wymaga wyboru innego rachunku w formularzu'}.</p>}
       <div className="card list">
         {(pin !== null && !list.slice(0, 300).some(t => t.id === pin) ? [...list.filter(t => t.id === pin), ...list.slice(0, 300)] : list.slice(0, 300)).map(t => (
-          <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : undefined} className={'row tap' + (t.id === pin ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && setEdit(t)}>
+          <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : undefined} className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
             <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
             <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
