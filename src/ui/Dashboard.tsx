@@ -19,7 +19,7 @@ import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { zl, inCcy } from '../fmt'
 import { viewCurrency } from '../core/accounts'
-import { splitCashFields } from '../core/validate'
+import { SplitCashCard } from './SplitCash'
 import { reportState } from '../core/reports'
 
 export const BENCH = [
@@ -335,10 +335,6 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
       </div></div>),
   }
-  // #107: stare podziały z kwotą – trwała informacja przy wartości portfela, pełna lista bez limitu (lista ostrzeżeń w „Więcej” ucina po 15)
-  const oldSplits = m.tx.filter(t => keep(t.account) && t.type === 'SPLIT').sort((a, b) => a.date.localeCompare(b.date))
-  const splitRows = oldSplits.flatMap(t => splitCashFields(t as unknown as Record<string, unknown>).map(f => ({ account: t.account, date: (t.at ?? t.date).slice(0, 10), symbol: t.symbol ?? '—', label: f.label, value: f.value, currency: t.currency })))
-  const splitOps = oldSplits.filter(t => splitCashFields(t as unknown as Record<string, unknown>).length > 0).length
   // rachunek (albo zestaw rachunków) w jednej walucie obcej: wartość także w tej walucie, po dzisiejszym kursie użytym do wyceny
   const ccy = viewCurrency(m.accounts.values(), m.tx, keep)
   let ccyRate: number | null = null
@@ -355,13 +351,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
-      {splitRows.length > 0 && <div className="card warn" id="podzialy-z-kwota"><h3>Podziały z kwotą pominięte w wyliczeniach ({splitOps})</h3>
-        <p className="small">{splitOps === 1 ? 'Jedna operacja „Podział” ma' : `${splitOps} operacji „Podział” ma`} wpisaną kwotę, cenę albo prowizję. Podział zmienia tylko liczbę sztuk, więc te wartości nie wchodzą do salda gotówki, wartości portfela ani wyniku – dlatego liczby mogą różnić się od wcześniejszych. Oryginalny zapis zostaje bez zmian. Jeśli za tym stała prawdziwa operacja pieniężna (np. wypłata za ułamki akcji), dodaj ją osobno w Transakcjach; aplikacja nie tworzy jej sama.</p>
-        <details className="small"><summary>Pełna lista ({splitRows.length} {splitRows.length === 1 ? 'pole' : 'pól'})</summary>
-          <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th className="l">Data</th><th className="l">Walor</th><th className="l">Pole</th><th>Wartość</th><th className="l">Waluta</th></tr></thead><tbody>
-            {splitRows.map((r, i) => <tr key={i}><td className="l">{m.engine.label(r.account)}</td><td className="l">{dayPl(r.date)}</td><td className="l">{symLabel(r.symbol)}</td><td className="l">{r.label}</td><td className="r">{r.value.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td className="l">{r.currency}</td></tr>)}
-          </tbody></table></div></details>
-      </div>}
+      <SplitCashCard m={m} keep={keep} />
       {hints.length > 0 && <div className="card" id="mozliwy-podzial"><h3>Możliwy podział akcji</h3>
         <p className="small muted">Kurs zmienił się jednego dnia o okrągłą krotność, a w Twojej historii nie ma podziału. Bez niego liczba sztuk, wartość pozycji i podatek są liczone ze starej liczby akcji. Potwierdź tylko wtedy, gdy spółka faktycznie podzieliła albo scaliła akcje i broker nie zapisał tego w historii.</p>
         {hints.map(h => <div key={hintKey(h)} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
