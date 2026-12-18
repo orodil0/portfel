@@ -1,3 +1,4 @@
+import { symLabel } from '../core/assetId'
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
 import type { StaleRate } from '../core/fx'
@@ -43,7 +44,7 @@ export function MissingPrices({ holdings, title = 'Brakujące ceny' }: { holding
   if (!rows.length) return null
   const save = async (r: Missing) => {
     const p = num(val[r.symbol] ?? '')
-    if (p === null || p <= 0) { setErr(`${r.symbol}: wpisz cenę większą od zera.`); return }
+    if (p === null || p <= 0) { setErr(`${symLabel(r.symbol)}: wpisz cenę większą od zera.`); return }
     setErr(null)
     await saveManualPrice(r.symbol, p, cur[r.symbol] ?? r.currency)
   }
@@ -54,13 +55,13 @@ export function MissingPrices({ holdings, title = 'Brakujące ceny' }: { holding
       <p className="small">Bez ceny wartość tych pozycji nie wchodzi do sumy portfela ani wyniku. Wpisz cenę za jednostkę – zapisze się jako cena ręczna z dzisiejszą datą (nowsze notowanie z pliku ją zastąpi).</p>
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Nazwa</th><th className="l">Rachunek</th><th>Jednostki</th><th>Cena</th><th>Waluta</th><th></th></tr></thead><tbody>
         {rows.map(r => <tr key={r.symbol}>
-          <td className="l"><b>{r.symbol}</b></td>
+          <td className="l"><b>{symLabel(r.symbol)}</b></td>
           <td className="l">{r.name ?? ''}</td>
           <td className="l">{r.accounts.join(', ')}</td>
           <td className="r">{qty(r.quantity)}</td>
-          <td><input type="text" inputMode="decimal" aria-label={`Cena ${r.symbol}`} placeholder="cena" value={val[r.symbol] ?? ''}
+          <td><input type="text" inputMode="decimal" aria-label={`Cena ${symLabel(r.symbol)}`} placeholder="cena" value={val[r.symbol] ?? ''}
             onChange={e => setVal({ ...val, [r.symbol]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(r) }} style={{ width: 90 }} /></td>
-          <td><select aria-label={`Waluta ${r.symbol}`} value={cur[r.symbol] ?? r.currency} onChange={e => setCur({ ...cur, [r.symbol]: e.target.value })}>
+          <td><select aria-label={`Waluta ${symLabel(r.symbol)}`} value={cur[r.symbol] ?? r.currency} onChange={e => setCur({ ...cur, [r.symbol]: e.target.value })}>
             {[...new Set([r.currency, ...PRICE_CURRENCIES])].map(c => <option key={c}>{c}</option>)}</select></td>
           <td><button onClick={() => save(r)}>Zapisz</button></td>
         </tr>)}
@@ -87,7 +88,7 @@ export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Hol
   const k = (h: Holding) => costKey(h.account, h.symbol)
   const save = async (h: Holding) => {
     const p = num(val[k(h)] ?? '')
-    if (p === null || p <= 0) { setErr(`${h.symbol} (${h.label}): wpisz cenę większą od zera.`); return }
+    if (p === null || p <= 0) { setErr(`${symLabel(h.symbol)} (${h.label}): wpisz cenę większą od zera.`); return }
     setErr(null)
     await saveAccountPrice(h.account, h.symbol, { price: p, currency: cur[k(h)] ?? h.priceCurrency ?? guessCurrency(h.symbol) })
     setVal({ ...val, [k(h)]: '' })
@@ -98,14 +99,14 @@ export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Hol
       <p className="small">Pod tym samym symbolem są dane dwóch różnych instrumentów, a tabela cen ma jedną cenę na symbol. Żeby jedna pozycja nie dostała ceny drugiej, wspólna cena i notowania są dla tych symboli wstrzymane. Wpisz cenę osobno dla rachunku – pozycja z raportu bez wpisanej ceny zostaje przy wycenie z raportu.</p>
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Rachunek</th><th className="l">Powód</th><th>Jednostki</th><th>Cena rachunku</th><th>Nowa cena</th><th>Waluta</th><th></th></tr></thead><tbody>
         {rows.map(h => { const c = conflicts.get(h.symbol)!, pin = pinned[k(h)], ok = canPin(c, h.account), ccy = h.priceCurrency ?? guessCurrency(h.symbol); return (<tr key={k(h)}>
-          <td className="l"><b>{h.symbol}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
+          <td className="l"><b>{symLabel(h.symbol)}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
           <td className="l">{h.label}</td>
           <td className="l">{why(c)}{!ok && <div>Na tym rachunku pod jednym symbolem są dwa instrumenty – niepewne jest też rozliczenie partii (koszt, wynik, podatek). Popraw symbol w operacjach jednego z nich.</div>}</td>
           <td className="r">{qty(h.quantity)}</td>
           <td className="r">{pin && ok ? <>{n2(pin.price)} {pin.currency}<div className="muted">{date(pin.asOf)}</div></> : h.value === null ? 'brak' : 'z raportu'}</td>
-          <td>{ok && <input type="text" inputMode="decimal" aria-label={`Cena ${h.symbol} na rachunku ${h.label}`} placeholder="cena" value={val[k(h)] ?? ''}
+          <td>{ok && <input type="text" inputMode="decimal" aria-label={`Cena ${symLabel(h.symbol)} na rachunku ${h.label}`} placeholder="cena" value={val[k(h)] ?? ''}
             onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 90 }} />}</td>
-          <td>{ok && <select aria-label={`Waluta ${h.symbol} na rachunku ${h.label}`} value={cur[k(h)] ?? ccy} onChange={e => setCur({ ...cur, [k(h)]: e.target.value })}>
+          <td>{ok && <select aria-label={`Waluta ${symLabel(h.symbol)} na rachunku ${h.label}`} value={cur[k(h)] ?? ccy} onChange={e => setCur({ ...cur, [k(h)]: e.target.value })}>
             {[...new Set([ccy, ...PRICE_CURRENCIES])].map(x => <option key={x}>{x}</option>)}</select>}</td>
           <td>{ok && <><button onClick={() => save(h)}>Zapisz</button>{pin && <> <button onClick={() => saveAccountPrice(h.account, h.symbol, null)}>Usuń</button></>}</>}</td>
         </tr>) })}
@@ -125,9 +126,9 @@ export function SuspectPrices({ rows, label }: { rows: SuspectPrice[]; label: (a
       <p className="small">Ta cena ma ten sam symbol, dzień, kwotę i walutę co aktywo wyceniane kwotą (lokata, nieruchomość) na innym rachunku, a dziś wycenia papier liczony w sztukach. To możliwe źródło, nie pewność: starsza wersja aplikacji zapisywała kwotę aktywa jako cenę. Jeśli to kwota całego aktywa, a nie cena jednej sztuki, wartość portfela jest zawyżona. Wpisz właściwą cenę jednej sztuki albo potwierdź obecną.</p>
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Możliwe źródło</th><th className="l">Wycenia papier na</th><th>Obecna cena</th><th>Właściwa cena</th><th></th></tr></thead><tbody>
         {rows.map(r => <tr key={r.symbol}>
-          <td className="l"><b>{r.symbol}</b></td><td className="l">{label(r.from)}<div className="muted">{date(r.asOf)} · {n2(r.price)} {r.currency}</div></td><td className="l">{r.used.map(label).join(', ')}</td>
+          <td className="l"><b>{symLabel(r.symbol)}</b></td><td className="l">{label(r.from)}<div className="muted">{date(r.asOf)} · {n2(r.price)} {r.currency}</div></td><td className="l">{r.used.map(label).join(', ')}</td>
           <td className="r">{n2(r.price)} {r.currency}</td>
-          <td><input type="text" inputMode="decimal" aria-label={`Właściwa cena ${r.symbol}`} placeholder="cena 1 szt." value={val[r.symbol] ?? ''} onChange={e => setVal({ ...val, [r.symbol]: e.target.value })} style={{ width: 100 }} /></td>
+          <td><input type="text" inputMode="decimal" aria-label={`Właściwa cena ${symLabel(r.symbol)}`} placeholder="cena 1 szt." value={val[r.symbol] ?? ''} onChange={e => setVal({ ...val, [r.symbol]: e.target.value })} style={{ width: 100 }} /></td>
           <td><button onClick={() => save(r, num(val[r.symbol] ?? ''))}>Zapisz</button> <button onClick={() => save(r, r.price)}>Cena jest poprawna</button></td>
         </tr>)}
       </tbody></table></div>
@@ -164,8 +165,8 @@ export function PriceList({ prices }: { prices: Price[] }) {
         <input placeholder="szukaj symbolu" value={q} onChange={e => setQ(e.target.value)} />
         <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th>Cena</th><th>Waluta</th><th>Z dnia</th><th className="l">Źródło</th><th>Nowa cena</th><th></th></tr></thead><tbody>
           {shown.map(p => <tr key={p.symbol}>
-            <td className="l">{p.symbol}</td><td className="r">{n2(p.price)}</td><td>{p.currency}</td><td>{date(p.asOf)}</td><td className="l">{p.source}</td>
-            <td><input type="text" inputMode="decimal" aria-label={`Nowa cena ${p.symbol}`} value={edit[p.symbol] ?? ''} onChange={e => setEdit({ ...edit, [p.symbol]: e.target.value })}
+            <td className="l">{symLabel(p.symbol)}</td><td className="r">{n2(p.price)}</td><td>{p.currency}</td><td>{date(p.asOf)}</td><td className="l">{p.source}</td>
+            <td><input type="text" inputMode="decimal" aria-label={`Nowa cena ${symLabel(p.symbol)}`} value={edit[p.symbol] ?? ''} onChange={e => setEdit({ ...edit, [p.symbol]: e.target.value })}
               onKeyDown={e => { if (e.key === 'Enter') save(p) }} style={{ width: 90 }} /></td>
             <td><button onClick={() => save(p)}>Zapisz</button></td></tr>)}
         </tbody></table></div>
@@ -192,7 +193,7 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
   const k = (h: Holding) => costKey(h.account, h.symbol)
   const save = async (h: Holding) => {
     const v = num(val[k(h)] ?? '')
-    if (v === null || v < 0) { setErr(`${h.symbol}: wpisz koszt (0 lub więcej).`); return }
+    if (v === null || v < 0) { setErr(`${symLabel(h.symbol)}: wpisz koszt (0 lub więcej).`); return }
     setErr(null)
     await saveReportCost(h.account, h.symbol, (mode[k(h)] ?? 'total') === 'unit' ? v * h.quantity : v)
   }
@@ -204,13 +205,13 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
         {taxable && <p className="small">Na rachunku zwykłym do podatku lepiej dodać same zakupy (Transakcje › Dodaj) – z datą i ceną każdego zakupu. Koszt wpisany tutaj służy tylko do pokazania zysku.</p>}
         <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Rachunek</th><th>Jednostki</th><th>Wycena</th><th>Koszt w zł</th><th></th><th></th></tr></thead><tbody>
           {rows.map(h => <tr key={k(h)}>
-            <td className="l"><b>{h.symbol}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
+            <td className="l"><b>{symLabel(h.symbol)}</b>{h.name && h.name !== h.symbol && <div className="muted">{h.name}</div>}</td>
             <td className="l">{h.label} · {h.wrapper}</td>
             <td className="r">{qty(h.quantity)}</td>
             <td className="r">{zl(h.value)}</td>
-            <td><input type="text" inputMode="decimal" aria-label={`Koszt ${h.symbol}`} placeholder="koszt" value={val[k(h)] ?? ''}
+            <td><input type="text" inputMode="decimal" aria-label={`Koszt ${symLabel(h.symbol)}`} placeholder="koszt" value={val[k(h)] ?? ''}
               onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 90 }} /></td>
-            <td><select aria-label={`Rodzaj kosztu ${h.symbol}`} value={mode[k(h)] ?? 'total'} onChange={e => setMode({ ...mode, [k(h)]: e.target.value as 'total' | 'unit' })}>
+            <td><select aria-label={`Rodzaj kosztu ${symLabel(h.symbol)}`} value={mode[k(h)] ?? 'total'} onChange={e => setMode({ ...mode, [k(h)]: e.target.value as 'total' | 'unit' })}>
               <option value="total">łącznie</option><option value="unit">za sztukę</option></select></td>
             <td><button onClick={() => save(h)}>Zapisz</button></td>
           </tr>)}
@@ -218,7 +219,7 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
         {err && <p className="small">⚠ {err}</p>}
       </>}
       {manual.length > 0 && <details className="small"><summary>Koszty wpisane ręcznie ({manual.length})</summary>
-        {manual.map(h => <div key={k(h)} className="row"><span>{h.symbol} · {h.label}: {zl(h.cost)}</span><button onClick={() => saveReportCost(h.account, h.symbol, null)}>Usuń</button></div>)}
+        {manual.map(h => <div key={k(h)} className="row"><span>{symLabel(h.symbol)} · {h.label}: {zl(h.cost)}</span><button onClick={() => saveReportCost(h.account, h.symbol, null)}>Usuń</button></div>)}
       </details>}
     </div>
   )

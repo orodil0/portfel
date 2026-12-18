@@ -1,3 +1,5 @@
+import { isAssetId, symLabel } from './core/assetId'
+import { AssetIdsCard } from './ui/AssetIds'
 import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
@@ -289,7 +291,7 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
         {r.ambiguous > 0 && <li>Niejednoznaczne: {r.ambiguous} dotychczasowych wpisów nie ma dokładnego odpowiednika w pliku, ale suma z dnia się zgadza (możliwe inne pogrupowanie częściowych transakcji).</li>}
       </ul>
       {r.uncovered.length > 0 && <details><summary>Brakujące w pliku wpisy ({r.uncovered.length})</summary>
-        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {u.symbol}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {symLabel(u.symbol)}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
       <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
       <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
@@ -478,6 +480,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <StaleRates rows={m.fx.staleSummary()} />
+      <AssetIdsCard m={m} onBackup={async () => download(`portfel_przed_identyfikatorami_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
@@ -507,7 +510,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
               <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r">{zl(c.pln)}</td>
               <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>) }
-            const a = l.asset!, h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== h.symbol; return (
+            const a = l.asset!, h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
               <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
@@ -554,7 +557,7 @@ function PositionEditor({ m, parts, onDone }: { m: Model; parts: Holding[]; onDo
         const ccy = h.priceCurrency ?? m.accounts.get(h.account)?.currency ?? 'PLN'
         return (
           <div key={h.account + h.symbol} className="held">
-            <h4>{h.symbol}{h.name && h.name !== h.symbol ? ` · ${h.name}` : ''} <span className="muted small">{h.label} · {h.wrapper}</span></h4>
+            <h4>{symLabel(h.symbol)}{h.name && h.name !== h.symbol ? ` · ${h.name}` : ''} <span className="muted small">{h.label} · {h.wrapper}</span></h4>
             <p className="small">{qty(h.quantity)} szt. · koszt {h.gain === null && h.fromReport ? 'nieznany' : zl(h.cost)} · wartość {zl(h.value)}</p>
             {h.fromReport && <ReportPositionEdit h={h} />}
             {txs.length > 0 && <div className="scroll"><table className="t small edit"><thead><tr><th className="l">Typ</th><th className="l">Data</th><th>Jednostki</th><th>Cena</th><th>Prowizja</th><th className="l">Źródło</th><th></th></tr></thead><tbody>
@@ -651,7 +654,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
   const [all, setAll] = useState(false)
   const [year, setYear] = useState<number | 'all'>('all')
   const years = [...new Set(m.engine.sales.filter(s => keep(s.account)).map(s => s.year))].sort((a, b) => b - a)
-  const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${h.symbol}`)), year === 'all' ? undefined : year)
+  const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${symLabel(h.symbol)}`)), year === 'all' ? undefined : year)
   const shown = all ? rows : rows.slice(0, 15)
   const sum = (k: 'revenue' | 'cost' | 'income' | 'dividends') => rows.reduce((s, r) => s + r[k], 0)
   return (
@@ -664,7 +667,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         <div className="scroll"><table className="t">
           <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk w walucie</th><th className="r">Zysk zrealizowany (zł, PIT-38)</th><th className="r" title="Dywidendy netto przypadające na sprzedane sztuki">Dywidendy sprzedanej części</th></tr></thead>
           <tbody>{shown.map(r => (
-            <tr key={r.key}><td><b>{r.symbol}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
+            <tr key={r.key}><td><b>{symLabel(r.symbol)}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
               <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
               <td className="r">{qty(r.quantity)}<div className="muted small">{r.sales} {r.sales === 1 ? 'sprzedaż' : 'sprzedaży'}</div></td>
               <td className="r">{zl(r.revenue)}</td><td className="r">{zl(r.cost)}</td>
@@ -799,7 +802,7 @@ function TaxView({ m }: { m: Model }) {
   const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
   const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
-  const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${s.symbol}`, s => s.income).sort((a, b) => a[1] - b[1])
+  const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
   const dv = m.engine.dividends(y)
   return (
     <>
@@ -831,8 +834,8 @@ function TaxView({ m }: { m: Model }) {
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
           <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
         {dv.length > 0 && <table className="t small"><thead><tr><th>Symbol</th><th>Brutto</th><th>Pobrany</th><th>Źródło</th><th>Dopłata</th></tr></thead>
-          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{d.symbol}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
-            <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${d.symbol}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
+          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
+            <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
               <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
             <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table>}
@@ -868,11 +871,11 @@ function Optimize({ m }: { m: Model }) {
           (uwaga na prowizje i spread). Wycena po bieżących kursach.</p></div>
       <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
         <div className="list">{taxed.map(x => (
-          <div key={x.account + x.symbol} className="row"><div><b>{x.symbol}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
+          <div key={x.account + x.symbol} className="row"><div><b>{symLabel(x.symbol)}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
             <div className="right"><b className={sign(x.gain)}>{zl(x.gain)}</b><div className="small muted">podatek {zl(x.gain! * 0.19)}</div></div></div>))}</div></div>
       <div className="card"><h3>Co jeśli sprzedam?</h3>
         <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
-          {m.holdings.map((x, i) => <option key={i} value={i}>{x.symbol} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
+          {m.holdings.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
         <div className="two">
           <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} /></label>
           <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} /></label>
@@ -980,7 +983,7 @@ function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boole
     <div className="card"><h3>Co jeśli zainwestuję w opakowaniu?</h3>
       <label>Skąd pieniądze<select value={src} onChange={e => setSrc(+e.target.value)}>
         <option value={-1}>Nowa kwota</option>
-        {taxed.map((x, i) => <option key={i} value={i}>Przeniesienie: {x.symbol} – {x.label} ({zl(x.value)})</option>)}</select></label>
+        {taxed.map((x, i) => <option key={i} value={i}>Przeniesienie: {symLabel(x.symbol)} – {x.label} ({zl(x.value)})</option>)}</select></label>
       <div className="three"><label>Kwota dziś (zł){num(amount, setAmount, 100)}</label><label>Dopłata co rok (zł){num(yearly, setYearly, 100)}</label><label>Lata{num(years, setYears)}</label></div>
       <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
         <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
@@ -1030,7 +1033,7 @@ function OkiCard({ m }: { m: Model }) {
         <div className="kpi hl"><span title="Symulacja: bieżąca wartość zamiast średniej rocznej, stawka z 2027 r.">Podatek OKI rocznie – symulacja (obecne OKI)</span><b>{zl(t.tax)}</b></div>
       </div>
       <details className="small"><summary>Ustaw kwalifikację instrumentów ({syms.length})</summary>
-        {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{h.symbol} <span className="muted">{h.region} · {h.exposure}</span></span>
+        {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{symLabel(h.symbol)} <span className="muted">{h.region} · {h.exposure}</span></span>
           <select value={kind} onChange={e => setMeta('okiOverrides', { ...ov, [h.symbol]: e.target.value })}>{OKI_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>)}
       </details>
       <p className="small muted">Propozycja: polskie papiery w PLN = kwalifikowane, obligacje skarbowe = część bezpieczna. Ustawa wymaga spółki z kapitałem w PLN
@@ -1118,7 +1121,7 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
       {list.slice(0, 100).map(i => (
         <div key={i.id} className="issue small">
           <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
-          <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${i.symbol}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
+          <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${symLabel(i.symbol)}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
           <code className="raw">{i.raw}</code>
           {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {['BUY', 'SELL'].includes(i.proposal.type) ? <>{i.proposal.quantity ? `${qty(i.proposal.quantity)} × ` : ''}{i.proposal.symbol}{i.proposal.quantity ? ` po ${n2(i.proposal.price)} ${i.proposal.currency}` : ' (ilość i cena do uzupełnienia)'}</> : <>{n2(i.proposal.amount)} {i.proposal.currency}</>} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
           <div className="row">
@@ -1204,7 +1207,7 @@ function ClassCard({ m }: { m: Model }) {
       {fields.map(([k]) => <datalist key={k} id={'dl-' + k}>{opts(k).map(o => <option key={o} value={o} />)}</datalist>)}
       <div className="scroll"><table className="t small"><thead><tr><th>Walor</th>{fields.map(([k, l]) => <th key={k} className="l">{l}</th>)}<th></th></tr></thead>
         <tbody>{syms.map(h => { const auto = classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN'); return (
-          <tr key={h.symbol}><td><b>{h.symbol}</b></td>
+          <tr key={h.symbol}><td><b>{symLabel(h.symbol)}</b></td>
             {fields.map(([k]) => <td key={k} className="l"><input list={'dl-' + k} defaultValue={ov[h.symbol]?.[k] ?? ''} placeholder={auto[k] ?? ''}
               onBlur={e => set(h.symbol, k, e.target.value)} /></td>)}
             <td>{ov[h.symbol] && Object.keys(ov[h.symbol]).length > 0 && <button onClick={() => { const { [h.symbol]: _, ...rest } = ov; setMeta('classOverrides', rest) }}>Przywróć</button>}</td></tr>) })}</tbody></table></div>
@@ -1452,7 +1455,8 @@ function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => vo
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Rodzaj</th><th className="l">Symbol</th><th className="l">Nazwa</th><th>Jednostki</th><th>Cena / kwota</th><th>Waluta</th><th>Koszt (zł)</th><th></th></tr></thead><tbody>
         {rows.map((r, i) => <tr key={i}>
           <td className="l">{r.kind === 'amount' ? 'kwota' : 'jednostki'}</td>
-          <td><input value={r.symbol} onChange={e => upd(i, 'symbol', e.target.value)} placeholder={r.kind === 'amount' ? 'opcjonalnie' : 'np. CDR.PL'} /></td>
+          <td>{r.kind === 'amount' ? <span className="muted" title="Aktywo wyceniane kwotą ma własny identyfikator – nie łączy się z papierem o podobnej nazwie">{r.symbol && !isAssetId(r.symbol) ? r.symbol : '—'}</span>
+            : <input value={r.symbol} onChange={e => upd(i, 'symbol', e.target.value)} placeholder="np. CDR.PL" />}</td>
           <td><input value={r.name} onChange={e => upd(i, 'name', e.target.value)} placeholder={r.kind === 'amount' ? 'np. Lokata 6M' : ''} /></td>
           <td>{r.kind === 'units' ? <input type="number" value={r.quantity || ''} onChange={e => upd(i, 'quantity', +e.target.value)} /> : '—'}</td>
           <td><input type="number" value={r.price ?? ''} placeholder="brak ceny" onChange={e => upd(i, 'price', num(e.target.value))} /></td>

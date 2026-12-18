@@ -1,4 +1,5 @@
 import type { Account, Snapshot, SnapshotPos } from './types'
+import { isAssetId, newAssetId } from './assetId'
 
 /** Ręczny stan rachunku na dzień (plan B2, decyzja: ręczny raport stanu = ta sama ścieżka co raport brokera). */
 export interface ManualRow {
@@ -17,14 +18,18 @@ export interface ManualRow {
 const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9.]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)
 
 /** Sprawdza wiersze i buduje raport. Rzuca błąd z numerem wiersza. */
-export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], cash: number | null, previous?: Snapshot, today = new Date().toISOString().slice(0, 10)): Snapshot {
+export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], cash: number | null, previous?: Snapshot, today = new Date().toISOString().slice(0, 10), makeId: () => string = () => newAssetId()): Snapshot {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error('Podaj datę stanu.')
   if (asOf > today) throw new Error('Data stanu nie może być z przyszłości.')
   if (cash !== null && !Number.isFinite(cash)) throw new Error('Wolne środki: podaj liczbę albo zostaw puste.')
   const seen = new Map<string, { kind: ManualRow['kind']; currency: string; n: number }>()
   const positions: SnapshotPos[] = rows.map((r, i) => {
     const n = i + 1
-    const name = r.name.trim(), symbol = (r.symbol.trim() || slug(name)).toUpperCase()
+    const name = r.name.trim()
+    if (r.kind === 'amount' && !name && !r.symbol.trim()) throw new Error(`Wiersz ${n}: podaj nazwę aktywa.`)
+    // #106 B: nowe aktywo wyceniane kwotą dostaje własny identyfikator, niezależny od nazwy; zapisane wcześniej zachowuje swój
+    // (identyfikator albo stary symbol do czasu aktualizacji w karcie „Aktywa wyceniane kwotą”)
+    const symbol = r.kind === 'amount' ? (isAssetId(r.symbol) ? r.symbol : r.symbol.trim() ? r.symbol.trim().toUpperCase() : makeId()) : (r.symbol.trim() || slug(name)).toUpperCase()
     if (!symbol) throw new Error(`Wiersz ${n}: podaj symbol albo nazwę.`)
     // ten sam walor może wystąpić kilka razy jako osobne partie (np. obligacje kupione w dwóch terminach – tak podaje je raport brokera);
     // pulpit sumuje partie. Aktywo wyceniane kwotą musi być jedno, a partie jednego waloru – w tej samej walucie.
@@ -38,7 +43,7 @@ export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], c
     const quantity = r.kind === 'amount' ? 1 : r.quantity
     if (!(quantity > 0)) throw new Error(`Wiersz ${n}: liczba jednostek musi być większa od zera.`)
     const noPrice = r.price === null
-    return { symbol, name: name || symbol, quantity, price: r.price, currency: r.currency, value: noPrice ? 0 : +(quantity * r.price!).toFixed(2),
+    return { symbol, name: name || (isAssetId(symbol) ? 'Aktywo wyceniane kwotą' : symbol), quantity, price: r.price, currency: r.currency, value: noPrice ? 0 : +(quantity * r.price!).toFixed(2),
       valueCurrency: r.currency, cost: r.cost, category: r.kind === 'amount' ? 'Aktywo (kwota)' : undefined, ...(noPrice ? { noPrice: true } : {}) }
   })
   if (previous && previous.account !== a.key) throw new Error('Wczytany stan należy do innego rachunku – zamknij formularz i otwórz go ponownie.')
@@ -55,13 +60,15 @@ export function rowsFrom(s: Snapshot | undefined): ManualRow[] {
 /** #49: poprzedni stan zapisany pod rachunkiem, do którego nie należy (skutek dawnego błędu formularza). Nie da się go przywrócić. */
 export const foreignPrevious = (s: Snapshot | null | undefined) => !!s?.previous && s.previous.account !== s.account
 
-/** Ceny do tabeli cen ze stanu: jedna na walor (bez aktywów wycenianych kwotą). Przy kilku partiach – średnia ważona liczbą jednostek; walor z partią bez ceny pomijany. */
+/** Ceny do tabeli cen ze stanu: jedna na walor (bez aktywów wycenianych kwotą ze starym symbolem z nazwy). Przy kilku partiach – średnia ważona liczbą jednostek; walor z partią bez ceny pomijany. */
 export function snapshotPrices(s: Snapshot): { symbol: string; price: number; currency: string }[] {
   const by = new Map<string, { q: number; v: number; currency: string; ok: boolean }>()
   for (const p of s.positions) {
     // #106: aktywo wyceniane kwotą (lokata, nieruchomość) nie ma ceny jednostki – jego kwota nie trafia do wspólnej tabeli cen,
     // bo symbol powstały z nazwy mógłby nadać tę kwotę jako cenę papieru na innym rachunku
-    if (p.category === 'Aktywo (kwota)') continue
+    // #106 B: aktywo z własnym identyfikatorem ma symbol, którego nie nosi żaden papier – jego kwota może być ceną (1 jednostka),
+    // dzięki czemu rachunek liczony z operacji (po bilansie otwarcia) nadal wycenia to aktywo
+    if (p.category === 'Aktywo (kwota)' && !isAssetId(p.symbol)) continue
     const a = by.get(p.symbol) ?? { q: 0, v: 0, currency: p.currency, ok: true }
     if (p.noPrice || p.price === null || p.currency !== a.currency) a.ok = false
     else { a.q += p.quantity; a.v += p.quantity * p.price }

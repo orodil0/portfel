@@ -14,7 +14,8 @@ const engine = new TaxEngine([], new Map([[a.key, a]]), fx, new Map(), [])
 describe('ręczny stan rachunku (plan B2)', () => {
   it('papier wg jednostek, aktywo wg kwoty, gotówka', () => {
     const s = buildManualReport(a, '2026-12-01', [row({}), row({ kind: 'amount', symbol: '', name: 'Lokata 6M', price: 20000 })], 1500, undefined, '2026-12-16')
-    expect(s.positions.map(p => [p.symbol, p.quantity, p.value])).toEqual([['X', 10, 500], ['LOKATA-6M', 1, 20000]])
+    expect(s.positions.map(p => [p.symbol, p.quantity, p.value])).toEqual([['X', 10, 500], [expect.stringMatching(/^@/), 1, 20000]])
+    expect(s.positions[1].name).toBe('Lokata 6M')
     expect(s.cash).toBe(1500)
     expect(s.manual).toBe(true)
     expect(rowsFrom(s)[1]).toMatchObject({ kind: 'amount', price: 20000 })
@@ -61,7 +62,11 @@ describe('ręczny stan rachunku (plan B2)', () => {
 
   it('partie: aktywo wyceniane kwotą tylko raz, jedna waluta na walor, partia bez ceny nie trafia do tabeli cen', () => {
     const amount = row({ kind: 'amount', symbol: '', name: 'Lokata', price: 1000 })
-    expect(() => buildManualReport(a, '2026-12-01', [amount, amount], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: LOKATA występuje dwa razy/)
+    // #106 B: dwa nowe aktywa kwotowe o tej samej nazwie to dwa osobne aktywa (różne identyfikatory); ten sam identyfikator dwa razy – błąd
+    const two = buildManualReport(a, '2026-12-01', [amount, amount], null, undefined, '2026-12-16')
+    expect(new Set(two.positions.map(p => p.symbol)).size).toBe(2)
+    const same = { ...amount, symbol: two.positions[0].symbol }
+    expect(() => buildManualReport(a, '2026-12-01', [same, same], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: .* występuje dwa razy/)
     expect(() => buildManualReport(a, '2026-12-01', [row({}), row({ currency: 'EUR' })], null, undefined, '2026-12-16')).toThrow(/Wiersz 2: X ma inną walutę niż w wierszu 1/)
     const s = buildManualReport(a, '2026-12-01', [row({}), row({ price: null })], null, undefined, '2026-12-16')
     expect(snapshotPrices(s)).toEqual([])

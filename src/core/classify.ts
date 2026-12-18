@@ -1,3 +1,4 @@
+import { isAssetId } from './assetId'
 /** Klasyfikacja walorów: klasa, region, waluta ekspozycji, rynek/indeks i branża. Wszystko można nadpisać w ustawieniach. */
 export interface Cls { assetClass: string; region: string; exposure: string; market?: string; sector?: string }
 const BOND = /^(EDO|TOS|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$/
@@ -52,7 +53,9 @@ const root = (s: string) => s.toUpperCase().replace(/\.[A-Z]{2}$/, '')
 export function classify(symbol: string, broker: string, currency: string, overrides: Record<string, Partial<Cls>> = {}): Cls {
   let c: Cls
   const r = root(symbol)
-  if (BOND.test(symbol)) c = { assetClass: 'Obligacje skarbowe PL', region: 'Polska', exposure: 'PLN', market: 'Obligacje skarbowe PL', sector: 'Obligacje' }
+  // #106 B: aktywo z lokalnym identyfikatorem (lokata, nieruchomość) nie jest klasyfikowane po nazwie ani po brokerze
+  if (isAssetId(symbol)) c = { assetClass: 'Inne', region: '?', exposure: currency, market: 'Aktywo wyceniane kwotą', sector: 'Aktywo wyceniane kwotą' }
+  else if (BOND.test(symbol)) c = { assetClass: 'Obligacje skarbowe PL', region: 'Polska', exposure: 'PLN', market: 'Obligacje skarbowe PL', sector: 'Obligacje' }
   else if (symbol.endsWith('.PL') || symbol.endsWith('.WA') || ((broker === 'PKO' || broker === 'mBank') && currency === 'PLN')) {
     const etf = symbol.startsWith('ETF')
     c = { assetClass: etf ? 'ETF' : 'Akcje', region: 'Polska', exposure: 'PLN', market: etf ? 'GPW – ETF' : WIG20.has(r) ? 'WIG20' : 'GPW – poza WIG20' }
