@@ -165,6 +165,37 @@ describe('#71 B: sprzeczne przypisanie rachunku – import wstrzymany, odpowied�
     expect(await sums()).toMatchObject({ A: [500], B: [300], total: 800 })
   })
 
+  describe('audyt po #150: wpis na dawnym celu pochodzi ze starszej kopii z innej strefy czasowej (inna godzina, stary identyfikator)', () => {
+    beforeEach(async () => {
+      // wiersz „2026-03-10” (południe) zapisany kiedyś w Tokio: 03:00 UTC zamiast 11:00 UTC, bez znacznika czasu polskiego
+      await db.tx.toCollection().modify(t => { t.date = '2026-03-10T03:00:00.000Z'; t.extId = 'csv2:stary:1'; delete t.clock; t.batch = 'stara-kopia' })
+    })
+    it('karta pokazuje wiersz jako już zapisany na dawnym celu (z inną godziną); „osobno na B” daje 800 zł, nie 1300; ponowienie niczego nie dopisuje', async () => {
+      const before = await dump()
+      const held = await importFile(f(R500 + R300)).catch(x => x)
+      expect(held).toBeInstanceOf(ImportNeedsAccount)
+      expect(held.unknown[0].conflict.overlap).toMatchObject([{ row: 2, onBoth: false, shifted: true }])
+      expect(held.unknown[0].conflict.overlap[0].text).toMatch(/2026-03-10 DEPOSIT 500 PLN \(zapisany z inną godziną: 2026-03-10 03:00 UTC\)/)
+      expect(await dump()).toBe(before)
+      expect(await importFile(f(R500 + R300), { accounts: { [B.key]: B.key } })).toMatch(/1 nowych transakcji \(z 2\).*1 pominięto jako zapisane na innym rachunku/)
+      expect(await sums()).toMatchObject({ A: [500], B: [300], total: 800 })
+      expect(await importFile(f(R500 + R300))).toMatch(/0 nowych/)
+      expect(await sums()).toMatchObject({ A: [500], B: [300], total: 800 })
+      expect((await db.tx.get({ account: A.key }))!.date).toBe('2026-03-10T03:00:00.000Z') // stary wpis nie jest przesuwany
+    })
+    it('jawne potwierdzenie, że to odrębna operacja, zapisuje ją: 1300 zł tylko świadomie', async () => {
+      const held = await importFile(f(R500 + R300)).catch(x => x)
+      await importFile(f(R500 + R300), { accounts: { [B.key]: B.key }, distinct: [held.unknown[0].conflict.overlap[0].id] })
+      expect(await sums()).toMatchObject({ A: [500], B: [300, 500], total: 1300 })
+    })
+    it('wybór „dalej na A”: wiersz o innej godzinie nie jest dopisany drugi raz bez decyzji (800 zł), trafia do rejestru z propozycją', async () => {
+      const msg = await importFile(f(R500 + R300), { accounts: { [B.key]: A.key } })
+      expect(msg).toMatch(/1 nowych transakcji \(z 2\)/)
+      expect(msg).toMatch(/1 wstrzymano jako możliwe powtórzenie z inną godziną/)
+      expect(await sums()).toMatchObject({ A: [300, 500], B: [], total: 800 })
+    })
+  })
+
   it('„osobno na B” z jawnym potwierdzeniem zbieżnego wiersza jako odrębnej operacji: 1300 zł', async () => {
     const held = await importFile(f(R500 + R300)).catch(x => x)
     const id = held.unknown[0].conflict.overlap[0].id
