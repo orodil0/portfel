@@ -110,7 +110,7 @@ describe('#72: kontrola rachunku raz na rachunek z pliku', () => {
     expect(await importFile(csv(text, 'duzy.csv'))).toMatch(/0 nowych.*10000 już było/)
     expect(get.mock.calls.length).toBe(5)
     console.log(`#72 pomiar: import 10 000 wierszy / 5 rachunków: ${ms} ms, odczytów rachunku: 10 (przed zmianą 10 005)`)
-  }, 60_000)
+  }, 240_000) // baza testowa (fake-indexeddb) czyta 10 tys. wpisów przez indeks ok. 25 s na zapytanie; limit z zapasem na wolniejszą maszynę CI
 
   it('wiersze przekierowane na istniejący rachunek nie tworzą rachunku z pliku; rachunek w archiwum nadal odrzuca nowe operacje', async () => {
     await importFile(X(), { accounts: { 'X|1': A.key } })
