@@ -54,3 +54,24 @@ for (const width of [320, 390]) test(`${width} px: sześć zakładek z danymi mi
   }
   expect(wide, 'zakładki szersze niż ekran').toEqual([])
 })
+
+// Odbiór fali 1: przy 320 px tabela pod mapą rachunków mieści kolumnę „Zysk” bez przewijania w bok
+test('320 px: tabela mapy rachunków mieści się bez przewijania w bok', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  await start(page, DATA)
+  const box = page.locator('#mapa-rachunkow .scroll')
+  await expect(box.locator('tbody tr').first()).toBeVisible()
+  const m = await box.evaluate(e => ({ inner: e.scrollWidth, outer: e.clientWidth }))
+  expect(m.inner, `tabela ${m.inner} px w polu ${m.outer} px`).toBeLessThanOrEqual(m.outer)
+})
+
+// Odbiór fali 1: kafelek mapy rachunków działa z klawiatury tak jak kliknięcie – wyróżnia wiersz rachunku w tabeli
+test('mapa rachunków: kafelek wybierany klawiszem Enter wyróżnia wiersz w tabeli', async ({ page }) => {
+  await start(page, DATA)
+  const tile = page.locator('#mapa-rachunkow .tile').first()
+  await expect(tile).toHaveAttribute('role', 'button')
+  await expect(page.locator('#mapa-rachunkow tr.acc-hl')).toHaveCount(0)
+  await tile.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.locator('#mapa-rachunkow tr.acc-hl')).not.toHaveCount(0)
+})

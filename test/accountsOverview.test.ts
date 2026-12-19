@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountRows, mapTiles, type AccountRow } from '../src/core/accountsOverview'
+import { accountRows, mapTiles, tileWeights, type AccountRow } from '../src/core/accountsOverview'
 import { confirmCapital, type CapitalEntry, type CapitalFlows, type CapitalConfirmed } from '../src/core/capital'
 import { buildManualReport } from '../src/core/manualReport'
 import { reportHoldings } from '../src/core/reports'
@@ -150,5 +150,13 @@ describe('mapa rachunków: rachunki o udziale poniżej 3% jako „Pozostałe”'
     const { tiles, rest } = mapTiles([r('A', 9800, 10000), r('B', 100, 10000), r('C', 100, 10000), r('Pusty', 0, 10000)])
     expect(tiles.map(t => t.name)).toEqual(['A'])
     expect(rest!.accounts.map(t => t.name)).toEqual(['B', 'C'])
+  })
+})
+
+describe('mapa rachunków: czytelne minimum pola kafelka', () => {
+  it('kafelek poniżej 1,5% sumy jest rysowany jako 1,5%; pozostałe bez zmian', () => {
+    expect(tileWeights([9950, 50])).toEqual({ weights: [9950, 150], raised: true })
+    expect(tileWeights([6000, 4000])).toEqual({ weights: [6000, 4000], raised: false })
+    expect(tileWeights([])).toEqual({ weights: [], raised: false })
   })
 })
