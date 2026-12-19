@@ -172,6 +172,27 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
       expect((await db.tx.where('account').equals(B).toArray()).every(t => t.currency === 'EUR')).toBe(true)
     })
 
+    it('audyt po #150: powody ostrzeżenia zniknęły po zmianie danych w drugiej karcie – stara zgoda nie wystarcza, zapis dopiero po nowym potwierdzeniu', async () => {
+      await seedB()
+      const held = await importFile(partial(), { layout: { number: '22222222' } }).catch(x => x)
+      expect(held).toBeInstanceOf(ImportNeedsDecision)
+      expect(held.risk.reasons.length).toBeGreaterThan(0)
+      // druga karta usuwa starą historię: ostrzeżenie nie ma już powodów, ale zgoda dotyczyła innego stanu rachunku
+      await db.tx.where('account').equals(B).delete()
+      const before = await dump()
+      const again = await importFile(partial(), { force: held.consent, layout: held.layout, remember: held.remember }).catch(x => x)
+      expect(again).toBeInstanceOf(ImportNeedsDecision)
+      expect(again.risk.reasons).toEqual(['dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'])
+      expect(await dump()).toBe(before)
+      // potwierdzenie wystawione dla stanu PO zmianie zapisuje; komunikat nie mówi o wymuszeniu, bo ostrzeżenia już nie ma
+      const msg = await importFile(partial(), { force: again.consent, layout: again.layout, remember: again.remember })
+      expect(msg).not.toMatch(/mimo ostrzeżenia/)
+      expect(await db.tx.where('account').equals(B).count()).toBeGreaterThan(0)
+      // świeży import bez zgody i bez powodów przechodzi jak dotąd
+      await db.tx.where('account').equals(B).delete(); await db.raw.clear()
+      expect(await importFile(partial(), { layout: { number: '22222222' } })).toEqual(expect.any(String))
+    })
+
     it('bez zmian: jedno potwierdzenie wystarcza, także dla pliku rozpoznanego automatycznie; układ automatyczny nie staje się zapamiętanym mapowaniem', async () => {
       await seedLegacy()
       const held = await importFile(file(sh(emptyCash(), open.slice(0, 7)))).catch(x => x)

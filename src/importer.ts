@@ -275,8 +275,11 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
       const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
         sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
-      if (risk.reasons.length) {
-        if (!opt.force || !sameConsent(opt.force, consent)) {
+      // #50: przekazana zgoda jest sprawdzana ZAWSZE – także wtedy, gdy powody ostrzeżenia zniknęły, bo dane zmieniły się
+      // (np. w drugiej karcie) od chwili wyświetlenia karty. Świeży import bez zgody i bez powodów przechodzi jak dotąd.
+      const stale = !!opt.force && !sameConsent(opt.force, consent)
+      if (risk.reasons.length || stale) {
+        if (!opt.force || stale) {
           if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
             ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
             : !sameScope(opt.force, consent) ? 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'
@@ -286,7 +289,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           throw new ImportNeedsDecision(file, accountKey, label, risk, consent, res.layout, opt.layout ? opt.remember : false,
             { number: l.number, currency: l.currency, count: l.tx.length, sheet: res.layout.cash.sheet })
         }
-        forced = true
+        forced = risk.reasons.length > 0
       }
       regrouped = risk.ambiguous
       await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
