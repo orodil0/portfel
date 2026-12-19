@@ -7,7 +7,8 @@ import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { SignCheckCard } from './ui/SignCheck'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
-import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { db, exportAll, importAll, localCounts, markBackup, wipe, getMeta, setMeta } from './db'
+import { BackupInfo, BackupReminder, usePersist } from './ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
@@ -40,6 +41,12 @@ function download(name: string, text: string, type = 'text/plain') {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(new Blob([text], { type }))
   a.download = name; a.click(); URL.revokeObjectURL(a.href)
+}
+
+/** Plik kopii zapasowej; po zapisie zapamiętujemy datę i stan danych (A05). */
+async function downloadBackup(prefix = 'portfel') {
+  download(`${prefix}_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')
+  await markBackup()
 }
 
 /** Rachunki bez kursu waluty (#57): pokazujemy to, co wiemy, w walucie źródłowej – bez przeliczenia na zł. */
@@ -97,9 +104,11 @@ export default function App() {
   // bilans otwarcia uzgadniany z raportem na chwilę raportu po każdej zmianie danych (bez podwajania po imporcie historii)
   useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
 
+  const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
+  // A04: gdy są już dane (po pierwszym imporcie albo wpisie), prosimy przeglądarkę o trwałe przechowywanie
+  usePersist(!!model && !empty)
   if (accepted === undefined) return null
   if (!accepted) return <Welcome />
-  const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
 
   return (
     <div className={'app' + (newVersion ? ' has-update' : '')}>
@@ -111,6 +120,7 @@ export default function App() {
       <main>
         <ImportLog />
         <SettingsCheckBanner />
+        {model && !empty && <BackupReminder dep={model} onBackup={() => downloadBackup()} />}
         {model && <UnpricedCard m={model} />}
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
@@ -303,7 +313,7 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
         {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {symLabel(u.symbol)}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
       <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
-      <button onClick={async () => download(`portfel_przed_importem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj kopię danych</button>{' '}
+      <button onClick={async () => downloadBackup('portfel_przed_importem')}>Eksportuj kopię danych</button>{' '}
       {!sure ? <button className="danger" onClick={() => setSure(true)} disabled={busy}>Zastąp mimo to…</button>
         : <button className="danger" onClick={force} disabled={busy}>Tak, usuń {r.oldCount} starych operacji i zaimportuj plik</button>}
     </div>
@@ -489,7 +499,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <StaleRates rows={m.fx.staleSummary()} />
-      <AssetIdsCard m={m} onBackup={async () => download(`portfel_przed_identyfikatorami_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')} />
+      <AssetIdsCard m={m} onBackup={async () => downloadBackup('portfel_przed_identyfikatorami')} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
@@ -1265,7 +1275,8 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
       {restore && <RestorePreview r={restore} onClose={() => setRestore(null)} />}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
-        <button onClick={async () => download(`portfel_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj dane</button>{' '}
+        <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
+        <button onClick={async () => downloadBackup('portfel')}>Eksportuj dane</button>{' '}
         <label className="btn">Importuj kopię<input type="file" accept=".json" hidden onChange={async e => {
           const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
           let d: unknown
@@ -1317,7 +1328,7 @@ function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
       </>}
       <p className="small muted">Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
       {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
-      <button onClick={async () => download(`portfel_przed_przywroceniem_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')}>Eksportuj obecne dane</button>{' '}
+      <button onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Eksportuj obecne dane</button>{' '}
       <button className="danger" onClick={async () => { try { await importAll(r.data, { v1Settings: v1, missing: miss }); onClose() } catch (x: any) { setErr(x.message) } }}>Przywróć</button>{' '}
       <button onClick={onClose}>Anuluj</button>
     </div>
