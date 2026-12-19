@@ -242,12 +242,20 @@ export function valueLines(tracked: ValuePoint[], reported: ValuePoint[] | null,
 export const addSeries = (a: ValuePoint[], b: ValuePoint[]): ValuePoint[] =>
   a.map((p, i) => ({ date: p.date, value: p.value + (b[i]?.value ?? 0), flow: p.flow + (b[i]?.flow ?? 0), flows: [...(p.flows ?? []), ...(b[i]?.flows ?? [])] }))
 
-/** TWR: przepływ traktowany jak wniesiony na początku okresu. Zwraca skumulowany wynik w % dla każdej daty. */
+/**
+ * TWR: skumulowany wynik w % dla każdej daty. Wpłata netto pracuje od początku odcinka (podstawa = wartość poprzednia + wpłata),
+ * wypłata netto wychodzi na jego końcu (wynik odcinka = wartość końcowa + wypłata do wartości poprzedniej).
+ * Wypłata liczona od początku dnia zostawiała w podstawie tylko resztkę: sprzedaż z zyskiem i wypłata prawie całości
+ * dawały wynik odcinka rzędu setek procent (albo −100% przy stracie), a wypłata większa niż wczorajsza wycena gubiła odcinek.
+ */
 export function twr(points: ValuePoint[]): Point[] {
   const out: Point[] = []
   let acc = 1
   points.forEach((p, i) => {
-    if (i > 0) { const base = points[i - 1].value + p.flow; if (base > 1e-6 && p.value >= 0) acc *= p.value / base }
+    if (i > 0) {
+      const prev = points[i - 1].value, base = p.flow >= 0 ? prev + p.flow : prev, end = p.flow >= 0 ? p.value : p.value - p.flow
+      if (base > 1e-6 && end >= 0) acc *= end / base
+    }
     out.push({ date: p.date, value: (acc - 1) * 100 })
   })
   return out
