@@ -1,7 +1,7 @@
 /** Mapa rachunków: pole = wartość rachunku z gotówką, w nawiasie wpłaty netto i zysk do wpłat; pod mapą tabela z tymi samymi danymi. Zawsze „od początku”. */
 import { useMemo, useRef, useState } from 'react'
 import type { Model } from '../model'
-import { accountRows, type AccountRow } from '../core/accountsOverview'
+import { SMALL_SHARE, accountRows, mapTiles, type AccountRow, type RestTile } from '../core/accountsOverview'
 import { inCcy, zl, zl0 } from '../fmt'
 import { squarify } from './treemap'
 import { useSort } from './sort'
@@ -15,29 +15,35 @@ const unknownWhy = (r: AccountRow) => (r.gap.length ? 'wpłaty niepotwierdzone' 
 /** Treść nawiasu pod wartością: wpłaty i zysk do wpłat albo powód ich braku. */
 const bracket = (r: AccountRow) => r.status === 'unknown' ? unknownWhy(r) : r.status === 'incomplete' ? `bez ceny ${r.missingPrices} poz.` : `wpłaty ${zl0(r.netInvested)} · ${pc(r.profitPct)}`
 
+/** Nawias kafelka „Pozostałe”: wpłaty i zysk do wpłat, gdy wszystkie rachunki mają wynik; inaczej dla ilu są znane. */
+const restBracket = (x: RestTile) => x.covered === x.accounts.length ? `wpłaty ${zl0(x.netInvested)} · ${pc(x.profitPct)}` : x.covered ? `wpłaty znane dla ${x.covered} z ${x.accounts.length}` : 'wpłaty nieznane'
+const smallPct = `${Math.round(SMALL_SHARE * 100)}%`
+const accountsPl = (n: number) => `${n} ${n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'rachunki' : 'rachunków'}`
+
 export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolean }) {
   // liczone raz na model i zakres, nie przy każdym renderze pulpitu
   const scope = [...m.accounts.keys()].filter(keep).join('\n')
   const o = useMemo(() => accountRows({ ...m, accounts: m.accounts.values() }, keep), [m, scope])
   const [open, setOpen] = useState<string | null>(null)
-  const [hl, setHl] = useState<string | null>(null)
+  const [hl, setHl] = useState<string[]>([])
   const body = useRef<HTMLTableSectionElement>(null)
   const srt = useSort(o.rows, { rachunek: r => r.name, rodzaj: r => r.kind, wartosc: r => r.value, wplaty: r => r.netInvested, zysk: r => r.profit, pct: r => r.profitPct, xirr: r => r.xirr, udzial: r => r.share })
   if (o.rows.length < 2) return null
-  const tiles = o.rows.filter(r => r.value > 0.005)
-  const rects = squarify(tiles.map(r => r.value))
-  const show = (a: string) => { // przewinięcie raz, na kliknięcie – bez efektu zależnego od danych
-    setHl(a)
-    body.current?.querySelector(`#${CSS.escape(rowId(a))}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  // rachunki o udziale poniżej progu są na mapie jednym kafelkiem „Pozostałe”; tabela niżej pokazuje wszystkie
+  const { tiles, rest } = mapTiles(o.rows)
+  const rects = squarify([...tiles.map(r => r.value), ...(rest ? [rest.value] : [])])
+  const show = (accounts: string[]) => { // przewinięcie raz, na kliknięcie – bez efektu zależnego od danych
+    setHl(accounts)
+    body.current?.querySelector(`#${CSS.escape(rowId(accounts[0]))}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }
   const t = o.total, part = t.covered < t.count
-  const about = `Rachunki według wartości: ${tiles.map(r => `${r.name} ${zl0(r.value)} (${bracket(r)})`).join('; ')}.`
+  const about = `Rachunki według wartości: ${[...tiles.map(r => `${r.name} ${zl0(r.value)} (${bracket(r)})`), ...(rest ? [`Pozostałe, ${accountsPl(rest.accounts.length)} o udziale poniżej ${smallPct}: ${zl0(rest.value)} (${restBracket(rest)})`] : [])].join('; ')}.`
   return (
     <div className="card" id="mapa-rachunkow"><h3>Mapa rachunków</h3>
       <p className="small muted" style={{ marginTop: 0 }}>Wartość rachunku (z gotówką), od początku historii.</p>
-      {tiles.length > 0 && <div className="treemap acc" role="img" aria-label={about}>
+      {(tiles.length > 0 || rest) && <div className="treemap acc" role="img" aria-label={about}>
         {tiles.map((r, i) => { const q = rects[i], small = q.w * q.h < 600, k = r.profitPct === null ? 0 : Math.min(1, Math.abs(r.profitPct) / 50), c = r.status === 'ok' ? tone(r.profit) : 'none'; return (
-          <div key={r.account} data-account={r.name} className={`tile ${c}${k > 0.45 && c !== 'none' ? ' strong' : ''}`} onClick={() => show(r.account)}
+          <div key={r.account} data-account={r.name} className={`tile ${c}${k > 0.45 && c !== 'none' ? ' strong' : ''}`} onClick={() => show([r.account])}
             style={{ left: `${q.x}%`, top: `${q.y}%`, width: `${q.w}%`, height: `${q.h}%`, cursor: 'pointer', ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
             title={`${r.name}: ${r.missingPrices ? 'co najmniej ' : ''}${zl(r.value)} (${bracket(r)})${r.pending ? `, ${signed(r.pending, zl0)} czeka na nowszą wycenę` : ''}`}>
             <b>{r.name}</b>
@@ -49,6 +55,16 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
               {r.pending !== 0 && <span className="num small">{signed(r.pending, zl0)} czeka na nowszą wycenę</span>}
             </>}
           </div>) })}
+        {rest && (() => { const q = rects[tiles.length], small = q.w * q.h < 600, all = rest.covered === rest.accounts.length, c = all ? tone(rest.profit) : 'none', k = rest.profitPct === null ? 0 : Math.min(1, Math.abs(rest.profitPct) / 50); return (
+          <div key="pozostale" id="mapa-pozostale" data-account="Pozostałe" className={`tile ${c}${k > 0.45 && c !== 'none' ? ' strong' : ''}`} onClick={() => show(rest.accounts.map(r => r.account))}
+            style={{ left: `${q.x}%`, top: `${q.y}%`, width: `${q.w}%`, height: `${q.h}%`, cursor: 'pointer', ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
+            title={`Pozostałe (${accountsPl(rest.accounts.length)} o udziale poniżej ${smallPct}): ${rest.accounts.map(r => `${r.name} ${zl(r.value)}`).join(', ')}. Razem ${rest.missingPrices ? 'co najmniej ' : ''}${zl(rest.value)} (${restBracket(rest)})`}>
+            <b>Pozostałe ({rest.accounts.length})</b>
+            {!small && <>
+              <span className="num">{rest.missingPrices ? '≥ ' : ''}{zl0(rest.value)}</span>
+              <span className="num small">({restBracket(rest)})</span>
+            </>}
+          </div>) })()}
       </div>}
       <div className="scroll"><table className="t small acc-table"><thead><tr>
         {srt.th('rachunek', 'Rachunek', 'l')}{srt.th('rodzaj', 'Rodzaj', 'l wide')}{srt.th('wartosc', 'Wartość')}{srt.th('wplaty', 'Wpłaty netto')}{srt.th('zysk', 'Zysk')}{srt.th('pct', 'Zysk do wpłat', 'wide')}{srt.th('xirr', 'Stopa roczna (XIRR)', 'wide', 'Roczna stopa zwrotu z uwzględnieniem terminów wpłat')}{srt.th('udzial', 'Udział', 'wide')}</tr></thead>
@@ -56,7 +72,7 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
           const xirr = !ok ? '—' : r.xirr !== null ? pc(r.xirr * 100) : r.undated ? '— (brak dat)' : '—'
           const share = (r.share * 100).toFixed(1).replace('.', ',') + '%'
           return [
-            <tr key={r.account} id={rowId(r.account)} className={hl === r.account ? 'acc-hl' : ''}>
+            <tr key={r.account} id={rowId(r.account)} className={hl.includes(r.account) ? 'acc-hl' : ''}>
               <td className="l"><button type="button" className="acc-more" aria-expanded={on} onClick={() => setOpen(on ? null : r.account)}>{r.name}</button>
                 {r.status === 'unknown' && <div className="small muted">{unknownWhy(r)} · <a href="#wplaty-bez-historii">{r.gap.length ? 'potwierdź' : 'uzupełnij'} ›</a></div>}
                 {r.status === 'incomplete' && <div className="small muted"><a href="#brakujace-ceny">bez ceny {r.missingPrices} poz. ›</a></div>}
@@ -76,6 +92,6 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
           <th className={'r num ' + cls(t.covered ? t.profit : null)}>{t.covered ? signed(t.profit, zl) : '—'}{t.covered > 0 && <div className="small narrow">{pc(t.profitPct)}</div>}</th>
           <th className={'r num wide ' + cls(t.profitPct)}>{pc(t.profitPct)}</th><th className="r num wide">{t.covered && t.xirr !== null ? pc(t.xirr * 100) : '—'}</th><th className="r num wide">100%</th></tr></tfoot>
       </table></div>
-      <p className="small muted">Pole = wartość rachunku. W nawiasie wpłaty netto (wpłaty minus wypłaty) i zysk do wpłat = zysk ÷ wpłaty netto; to nie jest stopa roczna – tę pokazuje tylko XIRR w tabeli. Zielony zysk, czerwony strata, szary: brak wyniku (nieznane albo niepotwierdzone wpłaty, brak ceny).</p>
+      <p className="small muted">{rest && <>Rachunki o udziale poniżej {smallPct} są na mapie jednym kafelkiem „Pozostałe”; tabela pokazuje każdy osobno. </>}Pole = wartość rachunku. W nawiasie wpłaty netto (wpłaty minus wypłaty) i zysk do wpłat = zysk ÷ wpłaty netto; to nie jest stopa roczna – tę pokazuje tylko XIRR w tabeli. Zielony zysk, czerwony strata, szary: brak wyniku (nieznane albo niepotwierdzone wpłaty, brak ceny).</p>
     </div>)
 }

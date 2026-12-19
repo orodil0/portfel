@@ -76,3 +76,34 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
   return { rows, total: { value: all.endValue, missingPrices: all.missingPrices, netInvested: cov.netInvested, profit: cov.result,
     profitPct: covered.size && cov.netInvested > 0.005 ? (cov.result / cov.netInvested) * 100 : null, xirr: covered.size ? cov.xirr : null, covered: covered.size, count: rows.length } }
 }
+
+/** Próg udziału, poniżej którego rachunek nie dostaje własnego kafelka na mapie. */
+export const SMALL_SHARE = 0.03
+
+/** Kafelek zbiorczy „Pozostałe”: rachunki o małym udziale pokazane razem. */
+export interface RestTile {
+  accounts: AccountRow[]
+  value: number; share: number; missingPrices: number
+  /** Liczba rachunków z wynikiem; wpłaty i zysk dotyczą tylko ich. */
+  covered: number
+  netInvested: number; profit: number
+  /** Zysk do wpłat w %, tylko gdy wszystkie rachunki mają wynik i wpłaty netto > 0. */
+  profitPct: number | null
+}
+
+/**
+ * Podział mapy: rachunki o udziale co najmniej `min` mają własne kafelki, mniejsze trafiają do jednego kafelka „Pozostałe”.
+ * Pojedynczy mały rachunek zostaje pod własną nazwą (kafelek „Pozostałe” z jednym rachunkiem niczego by nie upraszczał).
+ * Rachunki o wartości 0 nie mają kafelka. Tabela pod mapą pokazuje zawsze wszystkie rachunki.
+ */
+export function mapTiles(rows: AccountRow[], min = SMALL_SHARE): { tiles: AccountRow[]; rest: RestTile | null } {
+  const shown = rows.filter(r => r.value > 0.005)
+  const small = shown.filter(r => r.share < min)
+  if (small.length < 2) return { tiles: shown, rest: null }
+  const ok = small.filter(r => r.status === 'ok')
+  const netInvested = ok.reduce((s, r) => s + r.netInvested!, 0), profit = ok.reduce((s, r) => s + r.profit!, 0)
+  return { tiles: shown.filter(r => r.share >= min), rest: {
+    accounts: small, value: small.reduce((s, r) => s + r.value, 0), share: small.reduce((s, r) => s + r.share, 0),
+    missingPrices: small.reduce((s, r) => s + r.missingPrices, 0), covered: ok.length, netInvested, profit,
+    profitPct: ok.length === small.length && netInvested > 0 ? profit / netInvested * 100 : null } }
+}
