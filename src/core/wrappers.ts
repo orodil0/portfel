@@ -8,6 +8,9 @@ import { RATE, type TaxEngine } from './tax'
 
 export const VERIFIED = '2026-12-15'
 export const SOURCES = [
+  ['Ministerstwo Finansów – ulga na IKZE (podatki.gov.pl)', 'https://podatki.gov.pl/ulgi-i-odliczenia/ulga-na-ikze-pit'],
+  ['Monitor Polski 2026 – limit IKE 2027', 'https://eli.gov.pl/api/acts/MP/2026/1081/text/O/M20261081.pdf'],
+  ['Monitor Polski 2026 – limit IKZE 2027', 'https://monitorpolski.gov.pl/M2026000106201.pdf'],
   ['Parkiet – limity IKZE 2027', 'https://www.parkiet.com/emerytura/art45429991-limit-ikze-2027'],
   ['finwire – limity IKE 2027', 'https://finwire.pl/artykuly/limit-ike-ikze-oipe-2027-30099-zl-12039-60-zl-wzrost-6-5-proc'],
   ['SII – limity 2024/2025', 'https://www.sii.org.pl/17810/analizy/newsroom/limity-wplat-2025-r-ike-ikze-oipe-ppe.html'],
