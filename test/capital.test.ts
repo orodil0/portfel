@@ -31,8 +31,11 @@ describe('#93: potwierdzone wpłaty na rachunku z raportów', () => {
     expect(p.xirr).toBeNull(); expect(p.xirrExcluded).toEqual([acc.key]) // bez dat nie ma XIRR
   })
   it('wariant roczny daje ten sam wynik końcowy', () => {
-    const p = run({ [acc.key]: [E('year', '2024', 1200), E('year', '2025', 800), E('year', '2026', -200)] })
+    const p = run({ [acc.key]: [E('year', '2024', 1200), E('year', '2025', 800), E('day', '2026-06-01', -200)] })
     expect([p.netInvested, p.result, p.endValue]).toEqual([1800, 250, 2050])
+    // #93 etap 1: kwota za rok bieżący nie jest pokryta wyceną z 1 grudnia – rachunek wraca poza wynik, zamiast tworzyć wynik z niepełnego roku
+    const q = run({ [acc.key]: [E('year', '2024', 1200), E('year', '2025', 800), E('year', '2026', -200)] })
+    expect(q.capitalAccounts).toEqual([]); expect(q.untracked).toBe(1050); expect(q.capitalGaps).toMatchObject([{ account: acc.key, asOf: '2026-12-01' }])
   })
   it('+100 zł potwierdzonych wpłat zmniejsza wynik o 100 zł i nie zmienia wyceny', () => {
     const p = run({ [acc.key]: [E('upto', '2026-11-30', 2100), E('day', '2026-12-01', -200)] })

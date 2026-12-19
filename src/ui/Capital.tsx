@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { getMeta, setMeta } from '../db'
 import { date, zl } from '../fmt'
 import type { Model } from '../model'
-import { capitalConflicts, capitalOf, entryLabel, type CapitalEntry, type CapitalFlows } from '../core/capital'
+import { capitalConflicts, capitalOf, coverage, entryLabel, type CapitalEntry, type CapitalFlows } from '../core/capital'
 import { limitFor, WRAPPED, type ManualPaid } from '../core/wrappers'
 import type { Wrapper } from '../core/types'
 import { performance } from '../core/performance'
@@ -32,7 +32,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
       <p className="small muted">Rachunek znany tylko z raportów brokera ma wycenę, ale nie ma wpłat – dlatego nie wchodzi do wyniku. Wpisz tu, ile na niego wpłaciłeś i wypłaciłeś.
         Wpis zmienia tylko kapitał, od którego liczę wynik; wycena i gotówka z raportu zostają bez zmian. Suma albo kwoty roczne wystarczą do wyniku w złotych; stopa zwrotu w czasie i XIRR wymagają operacji z datami.</p>
       {reports.map(r => {
-        const a = r.account, entries = order(m.capital[a] ?? []), c = capitalOf(entries)
+        const a = r.account, entries = order(m.capital[a] ?? []), cov = coverage(entries, r.asOf), c = cov.capital
         const f = form[a] ?? { mode: 'year' as const, when: String(new Date().getFullYear()), amount: '', out: false }
         const set = (x: Partial<typeof f>) => { setForm({ ...form, [a]: { ...f, ...x } }); setErr({ ...err, [a]: '' }) }
         const w = m.engine.wrapper(a) as Wrapper
@@ -63,6 +63,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
             {c ? <p className="small">Wpłaty minus wypłaty: <b>{zl(c.net)}</b> · wynik rachunku: <b className={p.incomplete ? '' : p.result >= 0 ? 'pos' : 'neg'}>{p.incomplete ? '— (pozycja bez ceny)' : zl(p.result)}</b>
               {!c.dated && <span className="muted"> · bez dat operacji: wynik w złotych tak, stopa zwrotu w czasie i XIRR nie</span>}
               {c.through < r.asOf.slice(0, 10) && c.dated === false && <span className="muted"> · wpisy sięgają {c.through.split('-').reverse().join('.')} – późniejsze wpłaty dopisz osobno</span>}</p>
+              : cov.missing.length ? <p className="small warn" data-gap={a}><b>Rachunek poza wynikiem</b> – wycena ({zl(p.endValue)}) wchodzi do wartości portfela, ale nie liczę z niej zysku ani straty: {cov.missing.join('; ')}.</p>
               : <p className="small warn">Brak wpisów – rachunek jest poza wynikiem.</p>}
             {p.pendingCapital.length > 0 && <p className="small warn">Ostatnia wycena tego rachunku jest z {date(r.asOf)}, a {p.pendingCapital.length === 1 ? 'wpis' : 'wpisy'} z {p.pendingCapital.map(f => `${date(f.date)} (${f.amount > 0 ? 'wpłata' : 'wypłata'} ${zl(Math.abs(f.amount))})`).join(', ')} {p.pendingCapital.length === 1 ? 'jest późniejszy' : 'są późniejsze'}. Wycena jeszcze {p.pendingCapital.length === 1 ? 'go' : 'ich'} nie obejmuje, więc do czasu nowszego stanu rachunku nie {p.pendingCapital.length === 1 ? 'wchodzi' : 'wchodzą'} do wyniku ani stopy zwrotu.</p>}
             <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
