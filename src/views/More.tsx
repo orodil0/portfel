@@ -173,6 +173,18 @@ export function SettingsCheckBanner() {
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 
 /** Rachunki: ręczne dodanie, zmiana nazwy i opakowania, archiwum (plan B1). */
+/** Nazwa własna rachunku: tylko do wyświetlania (klucz rachunku i dopasowanie importu się nie zmieniają); zapis przy opuszczeniu pola, pusta nazwa wraca do poprzedniej. */
+function AccountName({ a }: { a: Account }) {
+  const [v, setV] = useState(a.label)
+  useEffect(() => setV(a.label), [a.label])
+  const save = async () => { const t = v.trim(); if (!t) { setV(a.label); return } if (t !== a.label) await db.accounts.update(a.key, { label: t }) }
+  return (
+    <label className="grow" title={`Nazwa wyświetlana wszędzie w aplikacji. Rachunek w imporcie: ${a.broker}${a.number ? ' ' + a.number : ''}`}>
+      <input value={v} aria-label={`Nazwa rachunku ${a.broker} ${a.number}`.trim()} placeholder="Nazwa rachunku" onChange={e => setV(e.target.value)} onBlur={save} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+      <div className="small muted">{a.broker}{a.number ? ` · ${a.number}` : ''}</div>
+    </label>)
+}
+
 function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null }) {
   // #74: wejście z pierwszego widoku („Dodaj rachunek ręcznie”) otwiera formularz od razu i przewija do niego
   const [adding, setAdding] = useState(() => { const v = accountFormRequest.open; accountFormRequest.open = false; return v })
@@ -207,7 +219,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
     <div className="card" id="rachunki" ref={card}><h3>Rachunki</h3>
       {active.map(a => (
         <div key={a.key} className="row">
-          <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
+          <AccountName a={a} />
           <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
           <button onClick={() => openState(stateFor === a.key ? null : a.key)} title="Wpisz papiery, aktywa i gotówkę na wybrany dzień">Stan na dzień</button>
           <button disabled={!m} onClick={() => archive(a)} title="Przenieś do archiwum – historia zostaje">Archiwizuj</button>
