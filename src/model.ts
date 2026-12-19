@@ -16,6 +16,7 @@ import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
 import { snapshotPrices } from './core/manualReport'
 import { performance } from './core/performance'
+import { isinSplitPreview, type SplitPreview } from './core/isinSplit'
 import { gapsBefore, needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
@@ -281,6 +282,12 @@ export async function undoAmountIds(): Promise<number> {
 export async function amountUndoStatus(): Promise<{ rename: AssetRename; conflicts: string[] }[]> {
   const done = await getMeta<AssetRename[]>('amountIdUndo', []), data = await assetData()
   return done.filter(r => canUndoIds(data.snapshots, [r])).map(rename => ({ rename, conflicts: undoConflicts(data, rename) }))
+}
+/** #68 B etap 1: podgląd rozdziału symboli z dwoma ISIN. Tylko odczyt – te same operacje (po korektach) i konflikty co w modelu. */
+export async function loadIsinSplit(): Promise<{ previews: SplitPreview[]; labels: Record<string, string> }> {
+  const [tx, snapshots, prices, accs] = await Promise.all([editedTx(), db.snapshots.toArray(), db.prices.toArray(), db.accounts.toArray()])
+  const previews = isinSplitPreview(tx, snapshots, symbolConflicts(tx, snapshots), prices, await getMeta<AccountPrices>('accountPrices', {}))
+  return { previews, labels: Object.fromEntries(accs.map(a => [a.key, a.label])) }
 }
 /** Kontrola wykonanych nadań: operacje papierów (ISIN albo import) zapisane pod identyfikatorem aktywa kwotowego. */
 export async function misplacedAmountOps(): Promise<MisplacedOps[]> { return misplacedOps(await db.tx.toArray(), await getMeta<AssetRename[]>('amountIdUndo', []), (await assetData()).meta, await db.prices.toArray()) }
