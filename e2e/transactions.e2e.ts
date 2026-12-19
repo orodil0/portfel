@@ -21,7 +21,7 @@ test('po „Pokaż wpis” zmiana danych w drugiej karcie nie przewija listy z p
   // dane zmieniają się w drugiej karcie (zmiana nazwy rachunku) – pierwsza karta przelicza model
   const other = await context.newPage()
   await other.goto('./'); await tab(other, /Więcej/)
-  await other.locator('#rachunki input[value="Alfa"]').fill('Beta')
+  await other.locator('#rachunki input[value="Alfa"]').fill('Beta'); await other.locator('#rachunki input[value="Beta"]').press('Enter')
   await page.bringToFront()
   await expect(page.locator('main')).toContainText('Beta')
   await page.waitForTimeout(800)
