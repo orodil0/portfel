@@ -164,8 +164,11 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   // gotówka nie jest pozycją: jeden wiersz „Wolne środki” na końcu tabeli, ze szczegółami per rachunek i waluta na żądanie
   const cashTotal = cash.reduce((s, c) => s + c.pln, 0)
   const [cashOpen, setCashOpen] = useState(false)
+  // udział w wartości wybranego portfela (pozycje + wolne środki)
+  const whole = tot.value + cashTotal
+  const share = (v: number | null) => v === null || !(whole > 0.005) ? '—' : pc1((v / whole) * 100)
   const srt = useSort(rows, { walor: a => a.name, rachunek: a => a.labels.join(', '), ilosc: a => a.symbols.length > 1 ? null : a.quantity, kurs: a => a.symbols.length > 1 ? null : a.parts[0].price,
-    koszt: a => a.gain === null && a.parts[0].fromReport ? null : a.cost, wartosc: a => a.value, zysk: a => a.gain, zyskpc: a => a.gain === null ? null : a.gainPct, dywidendy: a => { const b = back.get(a.key); return b && b.pct !== null && Math.abs(b.net) > 0.005 ? b.pct : null } })
+    koszt: a => a.gain === null && a.parts[0].fromReport ? null : a.cost, wartosc: a => a.value, udzial: a => a.value, zysk: a => a.gain, zyskpc: a => a.gain === null ? null : a.gainPct, dywidendy: a => { const b = back.get(a.key); return b && b.pct !== null && Math.abs(b.net) > 0.005 ? b.pct : null } })
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
   if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
@@ -174,7 +177,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
       <div className="scroll"><table className="t">
-        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', '% zwrotu kosztu akcji w dywidendach', 'r', 'Dywidendy faktycznie otrzymane od zakupu (po podatku zapisanym w operacjach) ÷ koszt zakupu pozycji')}</tr></thead>
+        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', '% zwrotu kosztu akcji w dywidendach', 'r', 'Dywidendy faktycznie otrzymane od zakupu (po podatku zapisanym w operacjach) ÷ koszt zakupu pozycji')}</tr></thead>
         <tbody>
           {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
@@ -183,26 +186,26 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
-              <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
+              <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td><td className="r" data-col="udzial">{share(a.value)}</td>
               <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td>
               <td className={'r ' + sign(a.gain)} data-col="zysk-pc">{a.gain === null ? <span className="muted">—</span> : <>{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
               {(() => { const b = back.get(a.key)!; return <td className="r" data-col="zwrot-dywidendy">{b.pct === null || Math.abs(b.net) < 0.005 ? <span className="muted">—</span>
                 : <>{pc1(b.pct)}<div className="muted small">{b.pct >= 100 ? 'koszt odzyskany · ' : ''}{zl(b.net)}</div></>}</td> })()}</tr>) })}
           {cash.length > 0 && <tr id="wolne-srodki"><td><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</td>
             <td className="small l">{cash.length === 1 ? `${m.engine.label(cash[0].account)} · ${m.engine.wrapper(cash[0].account)}` : `${new Set(cash.map(c => c.account)).size} ${new Set(cash.map(c => c.account)).size === 1 ? 'rachunek' : 'rachunki'}`}</td>
-            <td className="r">{cash.length === 1 && cash[0].currency !== 'PLN' ? `${n2(cash[0].amount)} ${cash[0].currency}` : ''}</td><td></td><td></td><td className="r">{zl(cashTotal)}</td>
+            <td className="r">{cash.length === 1 && cash[0].currency !== 'PLN' ? `${n2(cash[0].amount)} ${cash[0].currency}` : ''}</td><td></td><td></td><td className="r">{zl(cashTotal)}</td><td className="r" data-col="udzial">{share(cashTotal)}</td>
             <td className="r">{cash.length === 1 && <CashEdit account={cash[0].account} currency={cash[0].currency} amount={cash[0].amount} />}</td><td></td><td></td></tr>}
           {cash.length > 1 && cashOpen && cash.map(c => (
             <tr key={c.account + c.currency} className="sub"><td className="small">{c.currency}{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
               <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r small">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r small">{zl(c.pln)}</td>
+              <td className="r small">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r small">{zl(c.pln)}</td><td className="r small">{share(c.pln)}</td>
               <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td><td></td><td></td></tr>))}
         </tbody>
-        <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cashTotal)}</th>
+        <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cashTotal)}</th><th className="r" data-col="udzial">{whole > 0.005 ? '100%' : '—'}</th>
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}</th><th className={'r ' + sign(tot.gain)}>{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</th>
           <th className="r" data-col="zwrot-dywidendy">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
       </table></div>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „% zwrotu kosztu akcji w dywidendach” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji ÷ koszt zakupu; pod procentem kwota w zł. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Pojawi się w wyniku dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „% zwrotu kosztu akcji w dywidendach” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji ÷ koszt zakupu; pod procentem kwota w zł. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
     </div>)
 }
 

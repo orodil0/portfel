@@ -264,7 +264,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', '), annual: a.parts.every(isBond) ? a.annualPct : null })),
     ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '', annual: null as number | null } })()] : [])]
   // gotówka nie ma stopy zwrotu, więc nie jest kaflem mapy wyników (decyzja właściciela 18.12) – widać ją w tabeli pozycji i w podsumowaniu
-  const rects = squarify(tiles.map(t => t.value))
+  const rects = squarify(tiles.map(t => t.value), 100, 100, restList.length ? tiles.length - 1 : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
   // data ostatniej aktualizacji wycen: najnowsza i najstarsza cena użyta w wycenie
