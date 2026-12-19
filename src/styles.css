@@ -98,3 +98,6 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .undobar button { flex: none; background: none; border: 1px solid rgba(255,255,255,.5); color: #fff; min-height: 36px; padding: 4px 14px }
 @media (min-width: 900px) { .undobar { bottom: 20px } }
 .row .push { margin-right: auto }
+/* zalecenie 01: potwierdzenie zapisu i wyróżnienie pokazanego wpisu */
+.card.saved { border-color: var(--accent); flex-wrap: wrap }
+.list .row.pinned { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px }
