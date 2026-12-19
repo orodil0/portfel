@@ -5,7 +5,7 @@
  * XIRR = roczna stopa zwrotu z uwzględnieniem terminów wpłat („mój wynik”).
  * TWR (do porównań z benchmarkiem) wymaga historii wycen – etap 3.
  */
-import { capitalOf, type Capital, type CapitalFlows, settled } from './capital'
+import { coverage, type Capital, type CapitalFlows } from './capital'
 import type { Snapshot, Tx } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
@@ -50,6 +50,8 @@ export interface Performance {
   untrackedAccounts: string[]
   /** #93: rachunki z raportów, których wpłaty potwierdził użytkownik – cała ich wartość wchodzi do wyniku. */
   capitalAccounts: string[]
+  /** #93 etap 1: rachunki z wpisami, których ostatnia wycena nie pokrywa – poza wynikiem, z opisem brakującego zakresu. */
+  capitalGaps: { account: string; asOf: string; missing: string[] }[]
   /** #93: z nich te bez dat wpłat (kwoty roczne albo suma) – w wyniku kwotowym tak, w XIRR nie. */
   xirrExcluded: string[]
   /** #64: przelewy własne bez pary; `preliminary` = wynik i XIRR wstępne do wyjaśnienia drugiej strony. */
@@ -94,11 +96,14 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   const rep = reports.filter(r => keep(r.account))
   const cap = new Map<string, Capital>()
   const pendingCapital: Performance['pendingCapital'] = []
+  const capitalGaps: Performance['capitalGaps'] = []
   for (const r of rep) {
-    const c = capitalOf(capital[r.account]); if (!c) continue
-    // #93: przepływ późniejszy niż ostatnia wycena czeka na nowszy stan (saldo go jeszcze nie obejmuje)
-    const st = settled(c, r.asOf); cap.set(r.account, st)
-    for (const f of st.pending) pendingCapital.push({ account: r.account, date: f.date, amount: f.amount, asOf: r.asOf.slice(0, 10) })
+    // #93: wspólna reguła pokrycia – rachunek wchodzi do wyniku tylko wtedy, gdy ostatnia wycena obejmuje cały zakres wpisów
+    const cov = coverage(capital[r.account], r.asOf)
+    // przepływ późniejszy niż ostatnia wycena czeka na nowszy stan (saldo go jeszcze nie obejmuje)
+    for (const f of cov.pending) pendingCapital.push({ account: r.account, date: f.date, amount: f.amount, asOf: r.asOf.slice(0, 10) })
+    if (cov.capital) cap.set(r.account, cov.capital)
+    else if (cov.missing.length) capitalGaps.push({ account: r.account, asOf: r.asOf.slice(0, 10), missing: cov.missing })
   }
   for (const c of cap.values()) {
     deposits += c.deposits; withdrawals -= c.withdrawals
@@ -136,6 +141,6 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
     result, resultPct: paidIn > 0 && !incomplete ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete ? null : xirr(flows), incomplete, parts, cash, pendingCapital,
-    untracked, untrackedAccounts: [...new Set(rep.filter(r => !cap.has(r.account)).map(r => r.account))], capitalAccounts: [...cap.keys()], xirrExcluded: [...undated],
+    untracked, untrackedAccounts: [...new Set(rep.filter(r => !cap.has(r.account)).map(r => r.account))], capitalAccounts: [...cap.keys()], capitalGaps, xirrExcluded: [...undated],
     transfers: checkTransfers(engine.cash.filter(e => e.type === 'TRANSFER'), keep) }
 }

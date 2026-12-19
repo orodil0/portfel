@@ -775,6 +775,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted">XIRR: uwzględnia, kiedy wpłacałeś</span></div>
       </div>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
+      {p.capitalGaps.map(g => <p key={g.account} className="small warn">{m.engine.label(g.account)} – wpisane wpłaty nie wchodzą jeszcze do wyniku: {g.missing.join('; ')}. <a href="#wplaty-bez-historii">Wpłaty na rachunki bez historii</a></p>)}
       {p.xirrExcluded.length > 0 && <p className="small muted">XIRR nie obejmuje: {p.xirrExcluded.map(a => m.engine.label(a)).join(', ')} – wpłaty na te rachunki są wpisane bez dat operacji. Wynik w złotych je obejmuje.</p>}
       {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wpłacono</th><th>Wypłacono</th><th>Wpłaty netto</th><th>Wartość</th><th>Zysk</th><th>Stopa roczna</th></tr></thead><tbody>
         {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>

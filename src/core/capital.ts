@@ -73,3 +73,38 @@ export function settled(c: Capital, asOf: string): Capital & { pending: { date: 
   const out = pending.reduce((s, f) => s + Math.max(0, f.amount), 0), back = pending.reduce((s, f) => s + Math.max(0, -f.amount), 0)
   return { ...c, deposits: c.deposits - out, withdrawals: c.withdrawals - back, net: c.net - out + back, flows: c.flows.filter(f => f.date <= day), pending }
 }
+
+const pl = (d: string) => d.slice(0, 10).split('-').reverse().join('.')
+export interface Coverage {
+  /** Rachunek z raportów może wejść do wyniku: wpisy są w całości pokryte ostatnią wyceną i co najmniej jeden jest potwierdzony. */
+  ok: boolean
+  /** Kapitał potwierdzony na dzień wyceny (bez operacji oczekujących) – tylko gdy `ok`. */
+  capital: (Capital & { pending: { date: string; amount: number }[] }) | null
+  /** Operacje z datą późniejszą niż wycena – czekają na nowszy stan (także gdy rachunek jest poza wynikiem). */
+  pending: { date: string; amount: number }[]
+  /** Czego brakuje, żeby rachunek wszedł do wyniku – z zakresem dat. Puste przy `ok` i przy braku wpisów. */
+  missing: string[]
+}
+/**
+ * #93 „B etapami”, etap 1 (3/4 audytora, 19.12): JEDNA reguła dla kafla wyniku, karty wpłat i wykresu.
+ * Wycena z raportu obejmuje przepływy tylko do swojego dnia, więc do wyniku wolno wziąć rachunek dopiero wtedy, gdy wycena
+ * pokrywa cały zakres wpisów:
+ *  – operacja z datą późniejszą niż wycena czeka (jak dotąd); jeśli po jej odliczeniu nie zostaje żaden potwierdzony wpis, rachunek jest poza wynikiem,
+ *  – kwota za rok obejmuje okres do 31 grudnia włącznie: pokrywa ją dopiero wycena z 31.12 albo późniejsza – bez tolerancji dni i bez dzielenia proporcjonalnego,
+ *  – suma „do dnia” jest pokryta, gdy ten dzień nie jest późniejszy niż wycena.
+ * Poza wynikiem rachunek zachowuje się jak bez wpisów: wartość jest w portfelu, ale nie tworzy zysku ani straty.
+ */
+export function coverage(entries: CapitalEntry[] | undefined, asOf: string): Coverage {
+  const c = capitalOf(entries)
+  if (!c) return { ok: false, capital: null, pending: [], missing: [] }
+  const day = asOf.slice(0, 10), st = settled(c, asOf), missing: string[] = []
+  for (const e of (entries ?? []).filter(validEntry)) {
+    const end = span(e)[1]
+    if (e.mode === 'year' && end > day) missing.push(`kwota za rok ${e.when} obejmuje okres do ${pl(end)}, a ostatnia wycena jest z ${pl(day)} – potrzebna wycena z ${pl(end)} albo późniejsza, albo zamiast kwoty rocznej suma do dnia wyceny`)
+    if (e.mode === 'upto' && end > day) missing.push(`suma do ${pl(end)} obejmuje dni po ostatniej wycenie (${pl(day)}) – potrzebna wycena z ${pl(end)} albo późniejsza, albo suma do dnia wyceny`)
+  }
+  const confirmed = (entries ?? []).filter(validEntry).some(e => span(e)[1] <= day)
+  if (!missing.length && !confirmed) missing.push(`wszystkie wpisane operacje są późniejsze niż ostatnia wycena (${pl(day)}) – potrzebna nowsza wycena rachunku albo wpłaty sprzed ${pl(day)}`)
+  const ok = missing.length === 0
+  return { ok, capital: ok ? st : null, pending: st.pending, missing }
+}
