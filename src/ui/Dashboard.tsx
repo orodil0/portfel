@@ -17,6 +17,7 @@ import { loadInflation, loadSeries, seriesFor } from '../feedData'
 import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
+import { AccountsMap } from './AccountsMap'
 import { zl, inCcy } from '../fmt'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
@@ -322,7 +323,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           {repPts && ` Rachunki znane tylko z raportów brokera (${reportedNames.join(', ')}) wchodzą według ostatniej wyceny z raportu (bez wygładzania między raportami). Ich wpłaty są nieznane, więc zmiany ich wyceny nie zaliczam ani do wyniku, ani do wpłat – linia odniesienia zawiera ich bieżącą wycenę, a różnica między liniami to wynik pozostałych rachunków.`}
           {vsPts.length > 1 && Math.abs(perf.endValue - vsPts.at(-1)!.value) > 1 && <> Różnica wobec wartości portfela: {zl(perf.endValue - vsPts.at(-1)!.value)} – pozycje bez ceny albo liczone po koszcie.</>}</p>
       </div>),
-    map: tiles.length > 0 && (<div key="map" className="card"><h3>Mapa wyników</h3>
+    // mapa rachunków stoi tuż przed mapą wyników, w tej samej sekcji układu pulpitu
+    map: (<Fragment key="map"><AccountsMap m={m} keep={keep} />{tiles.length > 0 && <div className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">
           <button className={mapMode === 'buy' ? 'on' : ''} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
           <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Wynik w okresie {periodLabel}</button>
@@ -335,7 +337,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
               title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
               <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
         </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>),
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>}</Fragment>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Liderzy i maruderzy</h3><div className="list">
         {rows.map(r => { const rel = bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
