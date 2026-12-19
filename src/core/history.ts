@@ -3,7 +3,7 @@
  * Pozycje bez notowań wyceniane są po koszcie zakupu (płasko) – liczba takich pozycji trafia do wyniku.
  */
 import type { Tx } from './types'
-import { addLot, lotKey, LOT_EPS, takeLots, txOrder, type LotBook, splitLots } from './lots'
+import { addLot, lotIdOf, lotKey, LOT_EPS, takeLots, txOrder, type LotBook, splitLots } from './lots'
 import type { FX } from './fx'
 import type { Point } from './sources/types'
 
@@ -126,10 +126,10 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
       const t = sorted[i], s = t.symbol ?? '?', r = rate(t.currency, day(t.date))
       if (t.type === 'BUY') {
         const v = (t.quantity * t.price + t.fee) * r
-        if (t.quantity > LOT_EPS) addLot(book, lotKey(t.account, s), { date: day(t.date), qty: t.quantity, unitPln: v / t.quantity, unitCcy: (t.quantity * t.price + t.fee) / t.quantity, currency: t.currency })
+        if (t.quantity > LOT_EPS) addLot(book, lotKey(t.account, s), { date: day(t.date), qty: t.quantity, unitPln: v / t.quantity, unitCcy: (t.quantity * t.price + t.fee) / t.quantity, currency: t.currency, id: lotIdOf(t) })
         if (t.source === 'opening') ext(day(t.date), v); else add(cash, t.currency, -(t.quantity * t.price + t.fee))
       } else if (t.type === 'SELL') {
-        takeLots(book, lotKey(t.account, s), t.quantity); add(cash, t.currency, t.quantity * t.price - t.fee)
+        takeLots(book, lotKey(t.account, s), t.quantity, lotIdOf(t)); add(cash, t.currency, t.quantity * t.price - t.fee)
       } else if (t.type === 'SPLIT') {
         splitLots(book, lotKey(t.account, s), t.quantity)
       } else {
