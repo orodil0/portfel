@@ -11,7 +11,7 @@ header { display:flex; align-items:baseline; gap:12px } h1 { font-size: 26px; ma
 .kpis { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px,1fr)); gap: 10px; margin: 10px 0 }
 .kpi { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 12px } .kpi span { display:block; color: var(--muted); font-size: 13px } .kpi b { font-size: 22px; font-weight: 600 }
 .kpi.hl { border-color: var(--accent) }
-.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(320px,1fr)); gap: 0 10px }
+.grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%),1fr)); gap: 0 10px }
 .bar { display:grid; grid-template-columns: 38% 1fr 52px; align-items:center; gap: 8px; margin: 6px 0; font-size: 13px }
 .bl { overflow:hidden; text-overflow: ellipsis; white-space: nowrap } .bv { text-align:right; color: var(--muted) }
 .bt { height: 14px; } .bt span { display:block; height:100%; background: var(--accent); border-radius: 0 4px 4px 0 }
