@@ -1,9 +1,30 @@
 import { useState } from 'react'
 import { db, getMeta } from '../db'
-import { amountIdPreview, applyAmountIds, undoAmountIds, useLive, type Model } from '../model'
-import { canUndoIds, type AssetRename } from '../core/assetId'
+import { amountIdPreview, applyAmountIds, misplacedAmountOps, restoreMisplaced, undoAmountIds, useLive, type Model } from '../model'
+import { canUndoIds, symLabel, type AssetOp, type AssetRename, type MisplacedOps } from '../core/assetId'
 
 const n2 = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+const TYPE_PL: Record<string, string> = { BUY: 'kupno', SELL: 'sprzedaż', DIVIDEND: 'dywidenda', INTEREST: 'odsetki', FEE: 'opłata', WHT: 'podatek u źródła', INTEREST_TAX: 'podatek od odsetek', DEPOSIT: 'wpłata', WITHDRAWAL: 'wypłata', TRANSFER: 'przelew', SPLIT: 'podział' }
+const SOURCE_PL: Record<string, string> = { xtb: 'import XTB', mbank: 'import mBank', csv: 'import CSV', manual: 'wpis ręczny', opening: 'bilans otwarcia' }
+const opText = (o: AssetOp) => `${o.date.slice(0, 10)} · ${TYPE_PL[o.type] ?? o.type}${o.quantity ? ` ${o.quantity.toLocaleString('pl-PL')} szt.` : ''} · ${o.isin ? `ISIN ${o.isin}` : 'bez ISIN'} · ${SOURCE_PL[o.source] ?? o.source}`
+
+/** Kontrola wykonanych nadań: papier przepisany pod identyfikator aktywa przez wcześniejszą wersję – z przywróceniem symbolu. */
+function Misplaced({ g, m, busy, run }: { g: MisplacedOps; m: Model; busy: boolean; run: (f: () => Promise<number>, text: (n: number) => string) => Promise<void> }) {
+  const [symbol, setSymbol] = useState(g.symbol ?? '')
+  const sym = symbol.trim().toUpperCase()
+  return (
+    <div className="small" style={{ marginBottom: 8 }}>
+      <b>{m.engine.label(g.account)}</b>: {g.ops.length === 1 ? 'operacja zapisana' : 'operacje zapisane'} pod aktywem „{symLabel(g.id)}”, a {g.ops.length === 1 ? 'wygląda' : 'wyglądają'} na papier wartościowy:
+      <ul>{g.ops.map(o => <li key={o.id}>{opText(o)}</li>)}</ul>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <label>Symbol papieru <input value={symbol} onChange={e => setSymbol(e.target.value)} placeholder="np. ABC" size={10} aria-label={`Symbol papieru dla operacji na rachunku ${m.engine.label(g.account)}`} /></label>
+        <button disabled={busy || !sym || sym.startsWith('@')} onClick={() => run(() => restoreMisplaced(g, sym), n => `Przywrócono symbol ${sym}: ${n} ${n === 1 ? 'operacja' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'operacje' : 'operacji'}.`)}>Przywróć symbol papieru</button>
+      </div>
+      {!g.symbol && <p className="small">To urządzenie nie pamięta symbolu sprzed zmiany – wpisz ticker papieru z wyciągu brokera.</p>}
+    </div>
+  )
+}
 
 /**
  * #106 B: aktywa wyceniane kwotą zapisane pod symbolem z nazwy dostają własne identyfikatory.
@@ -14,11 +35,13 @@ export function AssetIdsCard({ m, onBackup }: { m: Model; onBackup: () => Promis
   const items = useLive(async () => { await db.tx.count(); return amountIdPreview() })
   const done = useLive(() => getMeta<AssetRename[]>('amountIdUndo', [])) ?? []
   const snaps = useLive(() => db.snapshots.toArray()) ?? []
+  const misplaced = useLive(async () => { await db.meta.get('amountIdUndo'); return misplacedAmountOps() }) ?? []
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const undoable = canUndoIds(snaps, done)
-  if (!items?.length && !undoable) return null
+  if (!items?.length && !undoable && !misplaced.length) return null
+  const kept = (items ?? []).filter(i => i.kept.length)
   const run = async (f: () => Promise<number>, text: (n: number) => string) => { setBusy(true); setMsg(null); try { setMsg(text(await f())) } catch (e: any) { setMsg(`Nie zapisano: ${String(e?.message ?? e)}`) } setBusy(false) }
   return (
     <div className="card warn" id="aktywa-kwotowe"><h3>Aktywa wyceniane kwotą – własne identyfikatory{items?.length ? ` (${items.length})` : ''}</h3>
@@ -28,12 +51,20 @@ export function AssetIdsCard({ m, onBackup }: { m: Model; onBackup: () => Promis
           {items.map(i => <tr key={i.account + '§' + i.old}><td className="l">{m.engine.label(i.account)}</td><td className="l">{i.name}</td><td className="l">{i.old}</td>
             <td className="r">{i.value === null ? 'brak wyceny' : `${n2(i.value)} ${i.currency}`}</td><td className="l">{i.moves.length ? i.moves.join(', ') : 'tylko wpis w stanie rachunku'}</td></tr>)}
         </tbody></table></div>
-        <p className="small">Zmienią się: stan rachunku (bieżący i poprzedni), ustawienia przypisane do aktywa i jego operacje na tym rachunku. Wspólna tabela cen i papiery o tym samym symbolu zostają nietknięte. Starsze kopie zapasowe nadal dadzą się wczytać – po przywróceniu ta karta pojawi się ponownie.</p>
+        {kept.map(i => <div className="small kept-ops" key={i.account + "§" + i.old}>
+          <b>{m.engine.label(i.account)}</b>: pod symbolem {i.old} są też operacje – <b>zostają przy papierze</b> ({i.kept.length}), razem z kosztem, datą zakupu i ceną przypisaną do rachunku:
+          <ul>{i.kept.slice(0, 20).map(o => <li key={o.id}>{opText(o)}</li>)}{i.kept.length > 20 && <li>… i {i.kept.length - 20} kolejnych</li>}</ul>
+        </div>)}
+        <p className="small">Zmienią się: stan rachunku (bieżący i poprzedni) oraz wpis bilansu otwarcia aktywa. Ustawienia rachunku (koszt, data zakupu, cena) przechodzą tylko wtedy, gdy pod tym symbolem nie ma żadnej innej operacji. Zakupy, sprzedaże i pozostałe operacje zapisane pod tym symbolem nie są zmieniane. Wspólna tabela cen i papiery o tym samym symbolu zostają nietknięte. Starsze kopie zapasowe nadal dadzą się wczytać – po przywróceniu ta karta pojawi się ponownie.</p>
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <button onClick={async () => { await onBackup(); setSaved(true) }} disabled={busy}>1. Pobierz kopię danych</button>
           <button className="primary" disabled={!saved || busy} title={saved ? undefined : 'Najpierw pobierz kopię danych'} onClick={() => run(() => applyAmountIds(items), n => `Nadano identyfikatory: ${n}.`)}>2. Nadaj identyfikatory</button>
         </div>
       </>}
+      {!!misplaced.length && <div id="operacje-pod-aktywem">
+        <p className="small"><b>Do sprawdzenia po wcześniejszym nadaniu identyfikatorów.</b> Wcześniejsza wersja przenosiła pod aktywo wszystkie operacje rachunku o tym samym symbolu, także zakup papieru. Przywrócenie symbolu zmienia tylko wymienione operacje; aktywo zostaje pod swoim identyfikatorem. Koszt, data zakupu i cena przypisana do rachunku zostały przy aktywie – sprawdź je po przywróceniu.</p>
+        {misplaced.map(g => <Misplaced key={g.account + '§' + g.id} g={g} m={m} busy={busy} run={run} />)}
+      </div>}
       {undoable && <p className="small">Identyfikatory nadane na tym urządzeniu: {done.length}. <button className="small" disabled={busy} onClick={() => run(undoAmountIds, n => `Cofnięto: ${n}. Aktywa wróciły pod dotychczasowe symbole.`)}>Cofnij aktualizację</button> Cofnięcie przywraca dotychczasowe symbole i przypisane do nich ustawienia; zmiany kwot i nazw zrobione po aktualizacji zostają.</p>}
       {msg && <p className="small">{msg}</p>}
     </div>
