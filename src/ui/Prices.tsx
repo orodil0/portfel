@@ -8,6 +8,7 @@ import type { Holding } from '../core/tax'
 import type { Price } from '../core/types'
 import { canPin, type AccountPrices, type SymbolConflict, type SuspectPrice } from '../core/identity'
 import { date, n2, qty, zl } from '../fmt'
+import { IsinSplitPreview } from './IsinSplit'
 
 export const PRICE_CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 const num = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
@@ -84,7 +85,9 @@ export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Hol
   const [val, setVal] = useState<Record<string, string>>({})
   const [cur, setCur] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
-  if (!rows.length) return null
+  const split = [...conflicts.values()].some(c => c.isins.length > 1)
+  // podgląd rozdziału (#68 B) jest potrzebny także po sprzedaży pozycji – dotyczy kosztu sprzedaży
+  if (!rows.length) return split ? <IsinSplitPreview /> : null
   const k = (h: Holding) => costKey(h.account, h.symbol)
   const save = async (h: Holding) => {
     const p = num(val[k(h)] ?? '')
@@ -94,7 +97,7 @@ export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Hol
     setVal({ ...val, [k(h)]: '' })
   }
   const why = (c: SymbolConflict) => c.isins.length > 1 ? `różne ISIN: ${c.isins.join(', ')}` : `różne waluty ceny w raportach: ${c.currencies.join(', ')}`
-  return (
+  return (<>
     <div className="card warn" id="niejednoznaczne-ceny"><h3>Cena niejednoznaczna ({rows.length})</h3>
       <p className="small">Pod tym samym symbolem są dane dwóch różnych instrumentów, a tabela cen ma jedną cenę na symbol. Żeby jedna pozycja nie dostała ceny drugiej, wspólna cena i notowania są dla tych symboli wstrzymane. Wpisz cenę osobno dla rachunku – pozycja z raportu bez wpisanej ceny zostaje przy wycenie z raportu.</p>
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th className="l">Rachunek</th><th className="l">Powód</th><th>Jednostki</th><th>Cena rachunku</th><th>Nowa cena</th><th>Waluta</th><th></th></tr></thead><tbody>
@@ -113,7 +116,8 @@ export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Hol
       </tbody></table></div>
       {err && <p className="small">⚠ {err}</p>}
     </div>
-  )
+    {split && <IsinSplitPreview />}
+  </>)
 }
 
 /** #106: cena, która wygląda na kwotę aktywa z innego rachunku – użytkownik potwierdza ją albo poprawia; nic nie znika samo. */
