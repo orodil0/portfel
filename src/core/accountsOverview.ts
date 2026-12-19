@@ -107,3 +107,13 @@ export function mapTiles(rows: AccountRow[], min = SMALL_SHARE): { tiles: Accoun
     missingPrices: small.reduce((s, r) => s + r.missingPrices, 0), covered: ok.length, netInvested, profit,
     profitPct: ok.length === small.length && netInvested > 0 ? profit / netInvested * 100 : null } }
 }
+
+/** Najmniejszy udział pola kafelka w mapie: mniejsze wartości są rysowane w tym minimum, żeby dało się je odczytać i kliknąć. */
+export const MIN_TILE_SHARE = 0.015
+
+/** Wagi pól mapy: wartości, a dla najmniejszych kafelków co najmniej `floor` sumy. `raised` mówi, czy któryś kafelek powiększono. */
+export function tileWeights(values: number[], floor = MIN_TILE_SHARE): { weights: number[]; raised: boolean } {
+  const min = values.reduce((s, v) => s + v, 0) * floor
+  const weights = values.map(v => Math.max(v, min))
+  return { weights, raised: weights.some((w, i) => w > values[i] + 1e-9) }
+}
