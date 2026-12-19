@@ -14,6 +14,7 @@ import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, rep
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
+import { trendRange } from '../core/trendRange'
 import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
@@ -129,14 +130,10 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const bonds = useMemo(() => reportBondLots(m.holdings, new Set(repAcc.filter(r => !capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).ok).map(r => r.account)), today), [m.holdings, m.reports, m.capital, m.capitalConfirmed, keep, today])
   const seriesTx = useMemo(() => bonds.length ? [...m.tx, ...bondTx(bonds)] : m.tx, [m.tx, bonds])
   const firstBond = bonds.map(l => l.bought).sort()[0]
-  if (data && (coverage || firstRep)) {
-    const cov = coverage ?? today
-    const txEarliest = !hasTx ? today : firstTx > cov ? firstTx : cov
-    // wycen z raportów nie cofamy przed zasięg notowań, gdy są tam już operacje (te byłyby liczone po koszcie)
-    const repEarliest = firstRep === undefined ? today : hasTx && firstTx < cov && firstRep < cov ? cov : firstRep
-    // sam rachunek z raportów: okres może sięgać zakupu najstarszej obligacji (jej wartość w czasie znamy z modelu)
-    const known = repEarliest < txEarliest ? repEarliest : txEarliest
-    const earliest = !hasTx && firstBond && firstBond < known ? firstBond : known
+  // #93: sama gotówka (operacje bez papierów) nie potrzebuje notowań – jej historia liczy się od pierwszej operacji
+  const needQuotes = useMemo(() => m.tx.some(t => keep(t.account) && !!t.symbol && (t.type === 'BUY' || t.type === 'SELL')), [m.tx, keep])
+  if (data && (coverage || firstRep || (hasTx && !needQuotes))) {
+    const { earliest, cov } = trendRange({ today, firstTx: hasTx ? firstTx : undefined, priced: needQuotes, coverage, firstRep, firstBond })
     const days = PERIODS.find(p => p[0] === period)![1]
     want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : earliest)
     from = want < earliest ? earliest : want
@@ -146,7 +143,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
     const capDays = repAcc.flatMap(r => { const c = capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).capital; return c?.dated ? c.flows.map(f => f.date) : [] })
-    const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays])
+    // dni wycen i stanów z raportów też są w próbkach – rzadszy krok (co 3 albo 7 dni) ich nie gubi (#93)
+    const repDays = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))]
+    const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays, ...repDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
     // #68: klucz rachunek§symbol – ta sama reguła co wycena w podsumowaniu (cena rachunku przed wspólną, w konflikcie bez wspólnej)
