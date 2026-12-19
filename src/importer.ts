@@ -152,10 +152,12 @@ async function decodeText(file: File) {
 export class ImportNeedsDecision extends Error {
   /**
    * @param consent dokładny zakres, na który użytkownik się godzi (#50): rachunek, identyfikatory usuwanych wpisów, liczba wierszy źródłowych.
-   * @param layout układ pliku uzgodniony na ekranie mapowania – ponowienie importu używa tego samego układu, nie zgaduje od nowa.
+   * @param layout pełny układ pliku użyty przy ostrzeżeniu (zamrożony) – ponowienie importu używa tego samego układu, nie zgaduje od nowa i nie czyta ponownie zapamiętanego mapowania.
    */
   constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
-    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
+    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '', plan: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean,
+    /** Jak plik został odczytany w chwili ostrzeżenia – pokazywane na karcie, objęte zgodą. */
+    public read?: ImportRead) {
     super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
   }
 }
@@ -207,8 +209,13 @@ const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
 
 /** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
 /** `sig` – skrót TREŚCI usuwanych wpisów i wierszy źródłowych: zmiana kwoty lub daty pod tym samym identyfikatorem też unieważnia zgodę (#50). */
-export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string }
-const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** `plan` – skrót tego, co zostanie ZAPISANE w zamian: pełny rozwiązany układ pliku (arkusze, kolumny, numer, waluta) i treść nowej księgi.
+ *  Zmiana waluty, mapowania kolumn albo treści pliku między ostrzeżeniem a potwierdzeniem unieważnia zgodę (#50, wariant A). */
+export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string; plan: string }
+const sameScope = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => sameScope(a, b) && !!a.plan && a.plan === b.plan
+/** To, co widzi użytkownik na karcie ostrzeżenia: jak plik został odczytany. */
+export interface ImportRead { number: string; currency: string; count: number; sheet: string }
 /** Zapis wiersza niezależny od kolejności pól. */
 const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map(k => `${k}:${stable((v as any)[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(stable).join(',')}]` : JSON.stringify(v) ?? 'undefined'
@@ -253,14 +260,21 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const rawRows = await db.raw.where('account').equals(accountKey).toArray()
       rawCount = rawRows.length
       const risk = xtbReplaceRisk(old, rawCount, l, r)
+      // #50: plan = układ użyty do odczytu + wszystko, co z pliku trafi do bazy (data raportu tylko, gdy pochodzi z pliku, a nie z zegara)
+      const { asOf: _asOf, ...content } = l
+      const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
       const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
-        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())) }
+        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
       if (risk.reasons.length) {
         if (!opt.force || !sameConsent(opt.force, consent)) {
           if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
             ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
-            : 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia')
-          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, opt.layout, opt.remember)
+            : !sameScope(opt.force, consent) ? 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'
+            : 'plik albo sposób jego odczytu (waluta, kolumny) zmienił się od chwili wyświetlenia ostrzeżenia – zgoda dotyczyła innej treści')
+          // wariant B: karta dostaje pełny rozwiązany układ – ponowienie nie czyta mapowania kolumn drugi raz;
+          // układ rozpoznany automatycznie nie jest przy tym zapamiętywany jako ręczne mapowanie
+          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, res.layout, opt.layout ? opt.remember : false,
+            { number: l.number, currency: l.currency, count: l.tx.length, sheet: res.layout.cash.sheet })
         }
         forced = true
       }

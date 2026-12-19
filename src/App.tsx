@@ -324,6 +324,7 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
       <ul>
         <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
         <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
+        {h.read && <li data-read>Odczyt pliku, którego dotyczy zgoda: rachunek {h.read.number}, waluta <b>{h.read.currency}</b>, {h.read.count} operacji z arkusza „{h.read.sheet}”. Zmiana waluty, kolumn albo treści pliku wymaga nowego potwierdzenia.</li>}
         {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
         {r.ambiguous > 0 && <li>Niejednoznaczne: {r.ambiguous} dotychczasowych wpisów nie ma dokładnego odpowiednika w pliku, ale suma z dnia się zgadza (możliwe inne pogrupowanie częściowych transakcji).</li>}
       </ul>

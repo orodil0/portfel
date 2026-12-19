@@ -117,7 +117,7 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
     const heldB = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { layout: { number: '22222222' } }).catch(x => x)
     expect(heldB).toBeInstanceOf(ImportNeedsDecision)
     expect(heldB.account).toBe(B)
-    expect(heldB.layout).toEqual({ number: '22222222' })
+    expect(heldB.layout).toMatchObject({ number: '22222222', currency: 'PLN', cash: { sheet: 'Cash Operations' } }) // pełny układ zamrożony na karcie
     // ponowienie bez układu trafia w A: zgoda dla B nie wystarcza, nic nie zapisano
     const again = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: heldB.consent }).catch(x => x)
     expect(again).toBeInstanceOf(ImportNeedsDecision)
@@ -145,4 +145,78 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
     expect(await db.meta.get('columnAliases')).toBeUndefined()
     expect(await db.accounts.count()).toBe(0)
   })
+
+  // #50, wariant A: zgoda obejmuje także to, co zostanie zapisane – układ z walutą i treść nowej księgi.
+  describe('#50: zgoda związana z planem importu', () => {
+    const B = 'XTB|22222222'
+    const dump = async () => JSON.stringify({ tx: await db.tx.toArray(), raw: await db.raw.toArray(), accounts: await db.accounts.toArray(), meta: await db.meta.toArray(), snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), issues: await db.issues.toArray() })
+    const seedB = async () => {
+      await db.accounts.put({ key: B, broker: 'XTB', number: '22222222', label: 'XTB B', wrapper: 'Zwykły' } as any)
+      await db.tx.add({ ...legacy('2026-01-05T10:00:00', 'BUY', 5), account: B, extId: 'xtb:XTB|22222222:old' } as any)
+    }
+    const partial = () => file(sh(cash, open)) // pełna księga z próbki: 5 operacji, stara historia B jej nie pokrywa
+
+    for (const remember of [true, false]) it(`próba audytora: zgoda dla PLN, ponowienie z walutą EUR – bez zapisu do nowego potwierdzenia (zapamiętaj: ${remember})`, async () => {
+      await seedB()
+      const held = await importFile(partial(), { layout: { number: '22222222' }, remember }).catch(x => x)
+      expect(held).toBeInstanceOf(ImportNeedsDecision)
+      expect(held.read).toMatchObject({ number: '22222222', currency: 'PLN' })
+      const before = await dump()
+      const again = await importFile(partial(), { force: held.consent, layout: { ...held.layout, currency: 'EUR' }, remember }).catch(x => x)
+      expect(again).toBeInstanceOf(ImportNeedsDecision)
+      expect(again.risk.reasons[0]).toMatch(/sposób jego odczytu \(waluta, kolumny\) zmienił się/)
+      expect(again.read.currency).toBe('EUR')
+      expect(await dump()).toBe(before)
+      // nowa zgoda, wystawiona dla EUR, działa – i zapisuje operacje w EUR świadomie
+      await importFile(partial(), { force: again.consent, layout: again.layout, remember })
+      expect((await db.tx.where('account').equals(B).toArray()).every(t => t.currency === 'EUR')).toBe(true)
+    })
+
+    it('bez zmian: jedno potwierdzenie wystarcza, także dla pliku rozpoznanego automatycznie; układ automatyczny nie staje się zapamiętanym mapowaniem', async () => {
+      await seedLegacy()
+      const held = await importFile(file(sh(emptyCash(), open.slice(0, 7)))).catch(x => x)
+      expect(held).toBeInstanceOf(ImportNeedsDecision)
+      expect(held.remember).toBe(false)
+      expect(await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: held.consent, layout: held.layout, remember: held.remember })).toMatch(/zastąpiono 2 operacji/)
+      expect(await db.meta.get('columnAliases')).toBeUndefined()
+    })
+
+    it('zmiana zapamiętanego mapowania kolumn między ostrzeżeniem a potwierdzeniem: karta używa zamrożonego układu, a ponowienie bez niego wymaga nowej zgody', async () => {
+      await seedLegacy()
+      const held = await importFile(file(sh(emptyCash(), open.slice(0, 7)))).catch(x => x)
+      const before = await dump()
+      // inna karta zapamiętała w międzyczasie inne mapowanie kolumn dla tego formatu
+      const col = Object.keys(held.layout.cash.cols)[0]
+      const moved = { ...held.layout, cash: { ...held.layout.cash, cols: { ...held.layout.cash.cols, [col]: held.layout.cash.cols[col] + 1 } } }
+      const other = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: held.consent, layout: moved }).catch(x => x)
+      expect(other).toBeInstanceOf(ImportNeedsDecision)
+      expect(other.risk.reasons[0]).toMatch(/sposób jego odczytu/)
+      expect(await dump()).toBe(before)
+      // ta sama karta, zamrożony układ: przechodzi jednym potwierdzeniem
+      expect(await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: held.consent, layout: held.layout, remember: held.remember })).toMatch(/zastąpiono 2 operacji/)
+    })
+
+    it('podmiana treści pliku przy tej samej nazwie: zgoda nieważna, pełny stan bez różnic', async () => {
+      await seedB()
+      const held = await importFile(partial(), { layout: { number: '22222222' } }).catch(x => x)
+      expect(held).toBeInstanceOf(ImportNeedsDecision)
+      const before = await dump()
+      const changed = cash.map(r => [...r]); const last = changed[changed.length - 1]
+      const k = last.findIndex(c => typeof c === 'number'); last[k] = (last[k] as number) + 1
+      const again = await importFile(file(sh(changed, open)), { force: held.consent, layout: held.layout }).catch(x => x)
+      expect(again).toBeInstanceOf(ImportNeedsDecision)
+      expect(again.risk.reasons[0]).toMatch(/zgoda dotyczyła innej treści/)
+      expect(await dump()).toBe(before)
+    })
+
+    it('zgoda bez skrótu planu (np. z karty otwartej przed aktualizacją) nie wystarcza', async () => {
+      await seedLegacy()
+      const held = await importFile(file(sh(emptyCash(), open.slice(0, 7)))).catch(x => x)
+      const { plan: _p, ...old } = held.consent
+      const e = await importFile(file(sh(emptyCash(), open.slice(0, 7))), { force: old as any, layout: held.layout }).catch(x => x)
+      expect(e).toBeInstanceOf(ImportNeedsDecision)
+      expect(await counts()).toEqual({ tx: 2, legacy: 2, raw: 1 })
+    })
+  })
 })
+
