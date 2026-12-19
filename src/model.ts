@@ -3,7 +3,7 @@ import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
-import { db, getMeta, setMeta } from './db'
+import { db, getMeta, setMeta, type PortfelDB } from './db'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
@@ -99,9 +99,10 @@ export async function modelInputs() {
   await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
 }
 
-/** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
-export async function buildModel(): Promise<Model> {
-  const [rawTx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
+/** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. `src` – baza do odczytu (domyślnie aktywna; próbne odtworzenie kopii podaje bazę tymczasową, #20). */
+export async function buildModel(src: PortfelDB = db): Promise<Model> {
+  const getMeta = async <T,>(key: string, def: T): Promise<T> => ((await src.meta.get(key))?.value as T) ?? def
+  const [rawTx, accs, prices, losses, snapshots] = await Promise.all([src.tx.toArray(), src.accounts.toArray(), src.prices.toArray(), src.losses.toArray(), src.snapshots.toArray()])
   const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
   const reportDates = await getMeta<Record<string, string>>('reportDates', {})
@@ -119,7 +120,7 @@ export async function buildModel(): Promise<Model> {
   for (const p of Object.values(await getMeta<AccountPrices>('accountPrices', {}))) if (p?.currency) add(p.currency, today)
   // A03: pamięć kursów zapisujemy tylko wtedy, gdy doszły nowe kursy – nie przy każdym przeliczeniu
   let fxSaved = JSON.stringify(cache)
-  const saveFx = async () => { const now = JSON.stringify(fx.cache); if (now !== fxSaved) { await setMeta('fx', fx.cache); fxSaved = now } }
+  const saveFx = async () => { const now = JSON.stringify(fx.cache); if (now !== fxSaved) { await src.meta.put({ key: 'fx', value: fx.cache }); fxSaved = now } }
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
   await saveFx()
   const accounts = new Map(accs.map(a => [a.key, a]))

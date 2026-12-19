@@ -8,7 +8,8 @@ import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { SignCheckCard } from './ui/SignCheck'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
-import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { db, exportAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { cleanupTrials, restoreBackup } from './restore'
 import { useSort } from './ui/sort'
 import { BackupInfo, BackupOutcome, BackupReminder, runBackup, usePersist } from './ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
@@ -87,6 +88,8 @@ export default function App() {
   // przelicz przy każdej zmianie danych
   const stamp = useLive(async () => { await modelInputs(); return Math.random() })
   const hadModel = useRef(false)
+  // #20: pozostałości po przerwanym próbnym odtworzeniu kopii (zamknięta karta) usuwamy przy starcie
+  useEffect(() => { void cleanupTrials() }, [])
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
@@ -124,17 +127,17 @@ export default function App() {
         {model && !empty && <BackupReminder dep={model} onBackup={async () => { await downloadBackup() }} />}
         <BackupOutcome />
         {model && <UnpricedCard m={model} />}
-        {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
+        {tab === 'wiecej' ? null : empty ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} topbar={topbar} />}
             {tab === 'podatek' && <TaxView m={model} />}
             {tab === 'optymalizacja' && <Optimize m={model} />}
             {tab === 'opakowania' && <Wrappers m={model} />}
             {tab === 'transakcje' && <Transactions m={model} />}
-            {tab === 'wiecej' && <More m={model} newVersion={newVersion} />}
           </>
         )}
-        {tab === 'wiecej' && !model && <More m={null} newVersion={newVersion} />}
+        {/* jedno stałe miejsce w drzewie: zakładka nie jest montowana od nowa, gdy model skończy się liczyć (podgląd kopii i wpisane pola zostają) */}
+        {tab === 'wiecej' && <More m={model ?? null} newVersion={newVersion} />}
       </main>
       <UndoBar />
       <nav className="tabbar">
@@ -1335,6 +1338,7 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
   const prices = useLive(() => db.prices.toArray()) ?? []
   const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
   const [restore, setRestore] = useState<Restore | null>(null)
+  const [restored, setRestored] = useState<string[] | null>(null)
   return (
     <>
       <VersionCard next={newVersion} />
@@ -1358,7 +1362,10 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
-      {restore && <RestorePreview r={restore} onClose={() => setRestore(null)} />}
+      {restore && <RestorePreview r={restore} onClose={notes => { setRestore(null); setRestored(notes ?? null) }} />}
+      {restored && <div className="card" id="kopia-przywrocona" role="status"><b>Kopia przywrócona.</b> Przed zapisem została odtworzona i przeliczona na osobnych danych.
+        {restored.length > 0 && <><p className="small">Uwagi, które nie są wadą pliku:</p><ul className="small">{restored.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
+        <button className="small" onClick={() => setRestored(null)}>Zamknij</button></div>}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
@@ -1385,12 +1392,13 @@ const TABLE_LABEL: Record<TableName, string> = {
 interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
 
 /** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
-function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
+function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: string[]) => void }) {
   const { check: c, local } = r
   const current = useLive(async () => Object.fromEntries((await db.meta.bulkGet(SETTINGS_KEYS)).filter(Boolean).map(m => [m!.key, m!.value])))
   const [v1, setV1] = useState<'keep' | 'defaults'>('keep')
   const [miss, setMiss] = useState<'clear' | 'keep'>('clear')
   const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const lostMissing = c.missing.filter(t => local[t] > 0)
   const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
   return (
@@ -1412,11 +1420,18 @@ function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
         <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
         <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
       </>}
-      <p className="small muted">Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
+      {c.orphanEdits.length > 0 && <div className="small" id="osierocone-korekty">
+        <p className="small">⚠ <b>Korekty bez wpisu w kopii: {c.orphanEdits.length}.</b> Kopia zawiera poprawki wpisów z importu, ale nie zawiera samych wpisów, których dotyczą. Korekty zostaną zachowane i nic nie zmienią, dopóki nie zaimportujesz ponownie pliku źródłowego z tymi wpisami.</p>
+        <details><summary>Identyfikatory wpisów</summary>{c.orphanEdits.slice(0, 50).map(id => <div key={id}>{id}</div>)}{c.orphanEdits.length > 50 && <div>… i {c.orphanEdits.length - 50} kolejnych</div>}</details>
+      </div>}
+      <p className="small muted">Po kliknięciu „Przywróć” kopia jest najpierw odtwarzana i przeliczana na osobnych, tymczasowych danych. Dopiero gdy to się uda, zastępuje dane na urządzeniu. Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
       {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
       <button onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Eksportuj obecne dane</button>{' '}
-      <button className="danger" onClick={async () => { try { await importAll(r.data, { v1Settings: v1, missing: miss }); onClose() } catch (x: any) { setErr(x.message) } }}>Przywróć</button>{' '}
-      <button onClick={onClose}>Anuluj</button>
+      <button className="danger" disabled={busy} onClick={async () => {
+        setBusy(true); setErr(null)
+        try { const t = await restoreBackup(r.data, { v1Settings: v1, missing: miss }); onClose(t.notes) } catch (x: any) { setErr(x.message); setBusy(false) }
+      }}>{busy ? 'Sprawdzam kopię na osobnych danych…' : 'Przywróć'}</button>{' '}
+      <button disabled={busy} onClick={() => onClose()}>Anuluj</button>
     </div>
   )
 }

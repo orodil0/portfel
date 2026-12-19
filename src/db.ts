@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type TableName } from './core/backup'
+import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
@@ -8,7 +8,7 @@ import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCas
 export interface RawXtb { key: string; account: string; kind: 'closed' | 'cash' | 'lot'; asOf: string; data: XtbClosed | XtbCash | XtbLot }
 export interface Meta { key: string; value: any }
 
-class PortfelDB extends Dexie {
+export class PortfelDB extends Dexie {
   tx!: Table<Tx, number>
   accounts!: Table<Account, string>
   raw!: Table<RawXtb, string>
@@ -18,8 +18,8 @@ class PortfelDB extends Dexie {
   meta!: Table<Meta, string>
   issues!: Table<ImportIssue, number>
   valuations!: Table<Valuation, [string, string]>
-  constructor() {
-    super('portfel')
+  constructor(name = 'portfel') {
+    super(name)
     this.version(1).stores({
       tx: '++id, account, date, type, symbol, source, &extId',
       accounts: 'key',
@@ -115,26 +115,33 @@ export interface RestoreOptions {
   missing?: 'clear' | 'keep'
 }
 
-/** Przywraca kopię. Najpierw pełna walidacja, potem jedna transakcja na dane i ustawienia – błąd niczego nie zmienia. */
-export async function importAll(d: unknown, opt: RestoreOptions = {}) {
-  const chk = checkBackup(d)
-  const f = d as Record<string, any>
-  const tables = TABLES.map(t => (db as any)[t] as Table<any, any>)
-  await db.transaction('rw', [...tables, db.meta], async () => {
+/** Zapis kopii do wskazanej bazy w JEDNEJ transakcji (dane i ustawienia) – ta sama reguła dla bazy aktywnej i próbnej. */
+export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record<string, any>, opt: RestoreOptions = {}) {
+  const tables = TABLES.map(t => (target as any)[t] as Table<any, any>)
+  await target.transaction('rw', [...tables, target.meta], async () => {
     for (const t of TABLES) {
       const absent = chk.missing.includes(t)
       if (absent && opt.missing === 'keep') continue
-      await (db as any)[t].clear()
-      if (!absent) await ((db as any)[t] as Table<any, any>).bulkPut(f[t])
+      await (target as any)[t].clear()
+      if (!absent) await ((target as any)[t] as Table<any, any>).bulkPut(f[t])
     }
     if (chk.settings) {
-      await db.meta.bulkDelete(SETTINGS_KEYS)
-      await db.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))
+      await target.meta.bulkDelete(SETTINGS_KEYS)
+      await target.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))
     } else {
-      if (opt.v1Settings === 'defaults') await db.meta.bulkDelete(SETTINGS_KEYS)
-      await db.meta.put({ key: 'settingsUnconfirmed', value: true })
+      if (opt.v1Settings === 'defaults') await target.meta.bulkDelete(SETTINGS_KEYS)
+      await target.meta.put({ key: 'settingsUnconfirmed', value: true })
     }
   })
+}
+
+/**
+ * Przywraca kopię do aktywnej bazy. Najpierw pełna walidacja, potem jedna transakcja na dane i ustawienia – błąd niczego nie zmienia.
+ * Interfejs woła `restoreBackup` (src/restore.ts), które przed tym zapisem robi próbne odtworzenie na odizolowanych danych (#20).
+ */
+export async function importAll(d: unknown, opt: RestoreOptions = {}) {
+  const chk = checkBackup(d)
+  await writeBackup(db, chk, d as Record<string, any>, opt)
   // A05: po przywróceniu dane na urządzeniu są takie jak w pliku – kopia istnieje, z datą jej wykonania
   // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
   if (chk.settings && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
