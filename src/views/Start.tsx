@@ -1,0 +1,269 @@
+import { symLabel } from '../core/assetId'
+import { useState, useSyncExternalStore } from 'react'
+import { setMeta } from '../db'
+import { createOpening } from '../model'
+import { TEMPLATE } from '../core/parsers/csv'
+import { TX_PL, type TxType } from '../core/types'
+import { zl, date } from '../fmt'
+import { reloadForNewVersion } from '../reload'
+import { ColumnMappingCard, type MappingHeld } from '../ui/ColumnMapping'
+import { download, downloadBackup } from './shared'
+
+/* ------------------------------------------------------------------ start */
+export function Welcome() {
+  return (
+    <div className="app center">
+      <div className="card welcome">
+        <h1>Portfel</h1>
+        <p>Łączy rachunki maklerskie (XTB, PKO BP, mBank i inne) w jeden widok i szacuje podatek Belki (PIT-38).</p>
+        <ul>
+          <li id="prywatnosc"><b>Twoje dane zostają na tym urządzeniu.</b> Operacje, kwoty, numery rachunków i pliki nie są nigdzie wysyłane. Aplikacja pobiera tylko dane publiczne, ale samo pytanie o nie coś zdradza:
+            <ul>
+              <li><b>notowania</b> – z serwera aplikacji: lista instrumentów i osobny plik dla każdego Twojego symbolu, więc serwer widzi, o które instrumenty pytasz;</li>
+              <li><b>kursy walut</b> – z NBP (api.nbp.pl): waluty i zakres dat Twoich operacji;</li>
+              <li><b>inflacja</b> – z Eurostatu: dane dla Polski od miesiąca, w którym zaczyna się Twoja historia.</li>
+            </ul>
+            Każdy z tych serwerów widzi też Twój adres IP. Bez internetu aplikacja działa na ostatnio pobranych danych.</li>
+          <li>Wyniki to <b>szacunek</b>, nie doradztwo podatkowe ani inwestycyjne. Zawsze sprawdź PIT-8C od brokera.</li>
+          <li>Zrób kopię zapasową (Więcej → Eksport), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
+        </ul>
+        <button className="primary" onClick={() => setMeta('accepted', true)}>Rozumiem, zaczynamy</button>
+      </div>
+    </div>
+  )
+}
+
+/** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
+ *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
+type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld
+const importLog = (() => {
+  let lines: string[] = [], busy = false, held: Held[] = []
+  const subs = new Set<() => void>()
+  let snap = { lines, busy, held }
+  const emit = () => { snap = { lines, busy, held }; subs.forEach(f => f()) }
+  return {
+    subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f) } },
+    get: () => snap,
+    set: (l: string[], b = busy) => { lines = l; busy = b; if (!l.length) held = []; emit() },
+    hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
+    release: (h: Held, line: string) => { held = held.filter(x => x !== h); lines = [...lines, line]; emit() },
+  }
+})()
+const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
+
+async function importFiles(picked: File[]) {
+  // najpierw raporty stanu (PDF), potem historie – wtedy już pierwszy import porównuje historię z raportem,
+  // a wynik nie zależy od kolejności wybrania plików
+  const files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
+  const out: string[] = []
+  importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
+  let imp: typeof import('../importer')
+  try { imp = await import('../importer') } catch (e: any) {
+    // Po wdrożeniu nowej wersji stara karta nie znajdzie modułu importu – przeładuj i poproś o ponowienie.
+    importLog.set(['⟳ Wczytuję nową wersję aplikacji… Po przeładowaniu wybierz pliki jeszcze raz.'], false)
+    if (!reloadForNewVersion()) importLog.set([`⚠ Nie udało się wczytać modułu importu (${String(e?.message ?? e)}). Odśwież stronę albo zamknij i otwórz aplikację.`], false)
+    return
+  }
+  for (const [i, f] of files.entries()) {
+    importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
+    try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+      if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
+      if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
+      if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
+      const msg = String(e?.message ?? e)
+      await imp.recordFileFailure(f, msg).catch(() => {})
+      out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
+    }
+  }
+  const bad = out.filter(l => l.startsWith('⚠') || l.includes('do sprawdzenia')).length
+  const held = out.filter(l => l.startsWith('⏸')).length
+  importLog.set([...out, `Gotowe: ${files.length - out.filter(l => l.startsWith('⚠') || l.startsWith('⏸')).length} z ${files.length} plików zaimportowanych${held ? `, ${held} wstrzymanych do Twojej decyzji` : ''}${bad ? `, ${bad} z uwagami – szczegóły w Transakcje › Do poprawy` : ''}.`], false)
+}
+
+/** Wynik ostatniego importu – widoczny na każdej zakładce, dopóki użytkownik go nie zamknie. */
+export function ImportLog() {
+  const { lines, busy, held } = useImportLog()
+  if (!lines.length) return null
+  return (
+    <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
+      <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
+      {lines.map((l, i) => <div key={i}>{l}</div>)}
+      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={h.file.name + h.file.size} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
+    </div>
+  )
+}
+
+/** Nieznany lub niepewny układ pliku: użytkownik wskazuje format i kolumny, potem import z tym układem. */
+function MappingImport({ h }: { h: MappingHeld }) {
+  const submit = async (layout: import('../core/parsers/xtbLedger').XtbLayout, remember: boolean) => {
+    const imp = await import('../importer')
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { layout, remember }))) }
+    catch (e: any) {
+      if (e instanceof imp.ImportNeedsDecision) { importLog.release(h, `⏸ ${h.file.name}: układ przyjęty, import wstrzymany – wybierz, co zrobić (poniżej)`); importLog.hold(e); return }
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`)
+    }
+  }
+  const skip = async () => {
+    const imp = await import('../importer')
+    await imp.recordFileFailure(h.file, h.need.recognized ? 'nietypowy układ kolumn – pominięty przez użytkownika' : 'nierozpoznany format pliku').catch(() => {})
+    importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (wpis w Transakcje › Do poprawy)`)
+  }
+  return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
+}
+
+/** #71 (etap C): plik wskazuje rachunek, którego nie ma w aplikacji, a są rachunki dodane ręcznie – użytkownik wybiera cel. Nic nie zapisano. */
+function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccount }) {
+  const [pick, setPick] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  /** Plik bez numeru rachunku (historia zleceń) jest z natury niepełny: resztę stanu (obligacje, gotówka) uzupełnia bilans otwarcia z raportu – za zgodą na tej karcie. */
+  const [fill, setFill] = useState(true)
+  /** #71 B: wiersze zbieżne z dawnym celem, które użytkownik jawnie uznał za odrębne – domyślnie żaden. */
+  const [distinct, setDistinct] = useState<string[]>([])
+  const run = async () => {
+    setBusy(true)
+    const imp = await import('../importer')
+    const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.suggest ?? u.key]))
+    try {
+      let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen })
+      const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
+      if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
+      importLog.release(h, '✓ ' + msg)
+    }
+    catch (e: any) {
+      if (e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: rachunki zmieniły się od wyświetlenia pytania – wybierz jeszcze raz`); importLog.hold(e); return }
+      const msg = String(e?.message ?? e)
+      await imp.recordFileFailure(h.file, msg).catch(() => {})
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
+    }
+  }
+  return (
+    <div className="held">
+      {h.unknown.some(u => u.noNumber)
+        ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – wskaż, którego rachunku dotyczy. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
+        : h.unknown.every(u => u.conflict) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Operacje z tego pliku były wcześniej dopisywane do innego rachunku, a rachunek wskazany w pliku też istnieje. Wybierz, gdzie zapisać operacje – inaczej te same operacje mogłyby policzyć się dwa razy.</p>
+        : <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>}
+      {h.unknown.map(u => { const to = h.manual.find(m => m.key === (pick[u.key] ?? u.suggest)); return (
+        <div key={u.key} style={{ marginBottom: 8 }}>
+          <label>{u.broker} {u.number} · {u.rows} {u.rows === 1 ? 'wiersz' : u.rows % 10 >= 2 && u.rows % 10 <= 4 && (u.rows % 100 < 12 || u.rows % 100 > 14) ? 'wiersze' : 'wierszy'}{u.symbols.length > 0 && ` · ${u.symbols.slice(0, 5).join(', ')}${u.symbols.length > 5 ? '…' : ''}`}
+            <select aria-label={`Rachunek docelowy dla ${u.broker} ${u.number}`} value={pick[u.key] ?? u.suggest ?? u.key} onChange={e => setPick({ ...pick, [u.key]: e.target.value })} disabled={busy}>
+              <option value={u.key}>{u.conflict ? `Osobno na rachunku: ${u.conflict.ownLabel}` : u.noNumber ? 'Nowy, osobny rachunek PKO' : `Nowy, osobny rachunek (${u.broker} ${u.number})`}</option>
+              {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (${u.noNumber ? 'stan' : 'stan ręczny'} z ${date(m.stateAsOf)})` : ''}{u.suggest === m.key ? (u.conflict ? ' – tam trafiał dotąd' : ' – pasuje do stanu papierów') : ''}</option>)}
+            </select></label>
+          {u.conflict && (() => { const c = u.conflict, separate = (pick[u.key] ?? u.suggest ?? u.key) === u.key; return (<div className="small" data-conflict={u.key}>
+            <p className="small warn">Ten plik był wcześniej dopisywany do „{c.label}” (operacji: {c.ops}){c.archived ? `, który jest w archiwum od ${date(c.archived)}` : ''}. Rachunek „{c.ownLabel}” ma operacji: {c.own}. {c.overlap.length > 0
+              ? `Wierszy pliku zapisanych już na „${c.label}”: ${c.overlap.length}${c.overlap.some(o => o.onBoth) ? ` (z tego ${c.overlap.filter(o => o.onBoth).length} także na „${c.ownLabel}” – możliwe wcześniejsze podwojenie do sprawdzenia)` : ''}.` : `Żaden wiersz pliku nie jest jeszcze zapisany na „${c.label}”.`}
+              {c.archived ? ' Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>
+            {c.overlap.length > 0 && (separate
+              ? <><p className="small">Wiersze już zapisane na „{c.label}” <b>nie zostaną dopisane</b> na „{c.ownLabel}”. Zaznacz tylko te, które są odrębnymi operacjami – zostaną zapisane drugi raz. Pominięcie zostanie zapamiętane, więc ponowny import ich nie dopisze.</p>
+                {c.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>
+              : <p className="small">Wiersze już zapisane na „{c.label}” zostaną rozpoznane i nie dopiszą się drugi raz.</p>)}
+          </div>) })()}
+          {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
+          {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}
+          {!u.noNumber && to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
+        </div>) })}
+      <p className="muted">{h.unknown.some(u => u.noNumber) ? 'Ponowny import tych samych zleceń trafi na ten sam rachunek bez pytania; nowy plik zapyta ponownie.' : 'Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.'}</p>
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button className="primary" onClick={run} disabled={busy}>Zaimportuj</button>
+    </div>
+  )
+}
+
+/** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
+function HeldImport({ h }: { h: import('../importer').ImportNeedsDecision }) {
+  const r = h.risk
+  const [busy, setBusy] = useState(false)
+  const [sure, setSure] = useState(false)
+  const force = async () => {
+    setBusy(true)
+    const imp = await import('../importer')
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { force: h.consent, layout: h.layout, remember: h.remember }))) }
+    catch (e: any) {
+      // zakres zmienił się od wyświetlenia ostrzeżenia: zgoda nieważna, pokaż nowe ostrzeżenie
+      if (e instanceof imp.ImportNeedsDecision) { importLog.release(h, `⏸ ${h.file.name}: zakres zastąpienia się zmienił – sprawdź ostrzeżenie jeszcze raz`); importLog.hold(e); return }
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
+  }
+  return (
+    <div className="held">
+      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Zastąpienie mogłoby usunąć dotychczasową historię rachunku <b>{h.label}</b>.</p>
+      <ul>
+        <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
+        <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
+        {h.read && <li data-read>Odczyt pliku, którego dotyczy zgoda: rachunek {h.read.number}, waluta <b>{h.read.currency}</b>, {h.read.count} operacji z arkusza „{h.read.sheet}”. Zmiana waluty, kolumn albo treści pliku wymaga nowego potwierdzenia.</li>}
+        {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
+        {r.ambiguous > 0 && <li>Niejednoznaczne: {r.ambiguous} dotychczasowych wpisów nie ma dokładnego odpowiednika w pliku, ale suma z dnia się zgadza (możliwe inne pogrupowanie częściowych transakcji).</li>}
+      </ul>
+      {r.uncovered.length > 0 && <details><summary>Brakujące w pliku wpisy ({r.uncovered.length})</summary>
+        {r.uncovered.slice(0, 50).map((u, i) => <div key={i}>{u.date} {TX_PL[u.type as TxType] ?? u.type} {symLabel(u.symbol)}{u.quantity !== undefined ? ` × ${u.quantity}` : ` ${zl(u.amount!)}`}</div>)}</details>}
+      <p className="muted">Najbezpieczniej: anuluj i wybierz pełny eksport historii z XTB (od założenia rachunku). Przed wymuszeniem zrób kopię – to droga powrotu.</p>
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button onClick={async () => downloadBackup('portfel_przed_importem')}>Eksportuj kopię danych</button>{' '}
+      {!sure ? <button className="danger" onClick={() => setSure(true)} disabled={busy}>Zastąp mimo to…</button>
+        : <button className="danger" onClick={force} disabled={busy}>Tak, usuń {r.oldCount} starych operacji i zaimportuj plik</button>}
+    </div>
+  )
+}
+
+type Staged = { file: File; label?: string; ok?: boolean }
+
+/** Wybór plików → lista z rozpoznanym formatem → import dopiero po kliknięciu „Zaimportuj”. */
+export function ImportBox() {
+  const { busy } = useImportLog()
+  const [staged, setStaged] = useState<Staged[]>([])
+  const onFiles = async (input: HTMLInputElement) => {
+    const picked = Array.from(input.files ?? [])
+    input.value = ''  // ten sam plik można wybrać ponownie
+    const fresh = picked.filter(f => !staged.some(s => s.file.name === f.name && s.file.size === f.size))
+    if (!fresh.length) return
+    setStaged(prev => [...prev, ...fresh.map(file => ({ file }))])
+    let imp: typeof import('../importer')
+    try { imp = await import('../importer') } catch { return }
+    for (const f of fresh) {
+      const d = await imp.describeFile(f)
+      setStaged(prev => prev.map(s => s.file === f ? { ...s, ...d } : s))
+    }
+  }
+  const run = async () => {
+    const files = staged.map(s => s.file)
+    setStaged([])
+    await importFiles(files)
+  }
+  const bad = staged.filter(s => s.ok === false).length
+  return (
+    <div className="card">
+      <h3>Import plików</h3>
+      <label className="drop">
+        <input type="file" multiple accept=".xlsx,.pdf,.csv" disabled={busy} onChange={e => onFiles(e.target)} />
+        Wybierz pliki: XTB (.xlsx), mBank eMakler (.csv, .pdf), PKO Supermakler (.pdf, historia zleceń .csv), inne (.csv wg szablonu)
+      </label>
+      {staged.length > 0 && <div className="staged">
+        {staged.map(s => (
+          <div key={s.file.name + s.file.size} className="row small">
+            <span><b>{s.file.name}</b><br /><span className={s.ok === false ? 'warn' : 'muted'}>{s.label ?? 'rozpoznaję…'}</span></span>
+            <button aria-label={`Usuń ${s.file.name} z listy`} onClick={() => setStaged(staged.filter(x => x !== s))}>✕</button>
+          </div>))}
+        {bad > 0 && <p className="small warn">{bad} {bad === 1 ? 'plik nie zostanie rozpoznany' : 'pliki nie zostaną rozpoznane'} – trafią do rejestru „Do poprawy” jako niezaimportowane.</p>}
+        <div className="row">
+          <button onClick={() => setStaged([])} disabled={busy}>Wyczyść</button>
+          <button className="primary" onClick={run} disabled={busy || staged.some(s => s.label === undefined)}>Zaimportuj ({staged.length})</button>
+        </div>
+      </div>}
+      <details className="small">
+        <summary>Skąd wziąć pliki?</summary>
+        <p><b>XTB:</b> xStation → Moje konto → Historia → Eksport do Excel (każdy rachunek osobno, najdłuższy okres).</p>
+        <p><b>mBank eMakler:</b> Historia → Historia transakcji oraz Historia finansowa → eksport CSV (rok po roku). Opcjonalnie Portfel → Drukuj (PDF) do sprawdzenia stanu.</p>
+        <p><b>PKO BP Supermakler:</b> Wycena na dzień (PDF) – pozycje; Raport wyceny portfela (PDF) – wartość dzień po dniu.</p>
+        <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '\ufeff' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
+        <p id="regula-czasu"><b>Daty w CSV według szablonu</b> są czytane jako czas polski, niezależnie od strefy czasowej urządzenia; data bez godziny oznacza południe. Dzień i rok operacji (a z nim kurs NBP i rok podatkowy) są więc takie same na każdym urządzeniu. Operacje zaimportowane wcześniej nie są przesuwane; jeśli plik wraca z inną godziną tej samej operacji, aplikacja nie dopisze jej drugi raz bez Twojej decyzji (rejestr importu).</p>
+        <p>Raporty PDF zawierają dane osobowe – aplikacja odczytuje z nich tylko numer rachunku, daty i kwoty, i niczego nie wysyła.</p>
+      </details>
+    </div>
+  )
+}
+
+/** Pierwszy widok bez danych: import plików albo od razu ręczne założenie rachunku (#74). */
+export function Onboarding({ onManual }: { onManual: () => void }) {
+  return (<><p>Zacznij od zaimportowania plików od brokerów.</p><ImportBox />
+    <div className="card" id="start-recznie"><p><b>Nie masz pliku od brokera?</b> Załóż rachunek ręcznie i wpisz jego stan (papiery, aktywa, gotówkę) na wybrany dzień.</p>
+      <button onClick={onManual}>+ Dodaj rachunek ręcznie</button></div></>)
+}

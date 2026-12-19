@@ -1,0 +1,67 @@
+import { csvFile } from '../core/csvOut'
+import { symLabel } from '../core/assetId'
+import { useState } from 'react'
+import { getMeta, setMeta } from '../db'
+import { useSort } from '../ui/sort'
+import { useLive, type Model } from '../model'
+import { zl, n2, date, sign } from '../fmt'
+import { StaleRates } from '../ui/Prices'
+import { YEAR, download, groupSum } from './shared'
+
+/* ------------------------------------------------------------------ podatek */
+export function TaxView({ m }: { m: Model }) {
+  const years = m.engine.taxYears(YEAR)
+  const [sel, setY] = useState(YEAR)
+  const y = years.includes(sel) ? sel : YEAR // po przywróceniu kopii albo usunięciu danych wybrany rok może zniknąć
+  const p = m.engine.pit38(y)
+  const issues = m.engine.dividendIssues(y)
+  const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
+  const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
+  const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
+  const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
+  const dv = m.engine.dividends(y)
+  const brokers = m.engine.byBroker(y)
+  const brSort = useSort(brokers, { broker: b => b.broker, przychod: b => b.revenue, koszt: b => b.cost, dochod: b => b.income })
+  const dvSort = useSort(dv, { symbol: d => symLabel(d.symbol), brutto: d => d.gross, pobrany: d => d.wht, doplata: d => d.due })
+  return (
+    <>
+      <div className="card row"><span>Rok podatkowy</span>
+        <select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
+      <StaleRates rows={m.fx.staleSummary()} />
+      <div className="kpis">
+        <div className="kpi"><span>Przychód</span><b>{zl(p.revenue)}</b></div>
+        <div className="kpi"><span>Koszty</span><b>{zl(p.cost)}</b></div>
+        <div className="kpi"><span>Dochód</span><b className={sign(p.income)}>{zl(p.income)}</b></div>
+        <div className="kpi hl"><span>Podatek</span><b>{zl(p.taxTotal)}</b></div>
+      </div>
+      <div className="card small">
+        <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
+        <div className="row"><span>Podstawa opodatkowania</span><b>{zl(p.base)}</b></div>
+        <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
+        <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
+        {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach</span><b>{zl(p.lossToCarry)}</b></div>}
+        <p className="muted">FIFO w ramach rachunku, kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
+          PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
+      </div>
+      <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
+        <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
+          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div></div>
+      <div className="card"><h3>Wynik wg instrumentu</h3>
+        <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
+          <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
+      {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
+        {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
+          <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
+        {dv.length > 0 && <div className="scroll"><table className="t small"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
+          <tbody>{dvSort.rows.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
+            <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
+              <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
+              <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
+            <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table></div>}
+        <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
+          Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
+      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln'],
+        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)])), 'text/csv')}>Pobierz zestawienie CSV</button>
+    </>
+  )
+}
