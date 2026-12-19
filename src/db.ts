@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
+import { matchesPending, type PendingBackup } from './core/backupSave'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
 
 /** Wszystkie dane leżą wyłącznie w IndexedDB tej przeglądarki. */
@@ -60,6 +61,33 @@ export async function markBackup(at = new Date().toISOString()) {
   const mark: BackupMark = { at, ...print }
   await db.meta.bulkPut([{ key: 'lastBackup', value: mark }, { key: 'backupSnooze', value: null }])
   return mark
+}
+/** #135: eksport i odcisk z tej samej chwili (jedna transakcja odczytu) – znacznik kopii opisuje dokładnie wyeksportowane dane. */
+export async function exportWithMark(): Promise<{ data: Awaited<ReturnType<typeof exportAll>>; text: string; mark: BackupMark }> {
+  return db.transaction('r', db.tables, async () => {
+    const data = await exportAll()
+    const { ids: _ids, ...print } = await dataPrint()
+    return { data, text: JSON.stringify(data), mark: { at: data.exportedAt, ...print } }
+  })
+}
+/** Potwierdzony zapis kopii: dopiero teraz zmienia się data ostatniej kopii; oczekująca kopia przestaje czekać. */
+export async function confirmBackup(mark: BackupMark) {
+  await db.meta.bulkPut([{ key: 'lastBackup', value: mark }, { key: 'backupSnooze', value: null }, { key: 'backupPending', value: null }])
+}
+/** Wynik nieznany: zapamiętujemy, który plik czeka na wskazanie. Daty kopii, przypomnienia i uprawnień to nie zmienia. */
+export async function holdBackup(p: PendingBackup) { await setMeta('backupPending', p) }
+/** Użytkownik wskazał zapisany plik: zgodny z oczekującą kopią potwierdza ją; inny niczego nie zmienia. */
+export async function verifyBackupFile(text: string): Promise<'confirmed' | 'mismatch' | 'none'> {
+  const p = await getMeta<PendingBackup | null>('backupPending', null)
+  if (!p) return 'none'
+  if (!matchesPending(p, text)) return 'mismatch'
+  await confirmBackup(p.mark)
+  return 'confirmed'
+}
+/** Czy istnieje potwierdzona kopia zgodna z bieżącymi danymi (warunek zmian nieodwracalnych bez kopii, np. nadania identyfikatorów). */
+export async function backupCurrent(): Promise<boolean> {
+  const [mark, print] = await Promise.all([getMeta<BackupMark | null>('lastBackup', null), dataPrint()])
+  return !!mark && mark.digest === print.digest
 }
 export async function getBackupStatus(today = new Date()): Promise<BackupStatus & { at: string | null }> {
   const [mark, snooze, print] = await Promise.all([getMeta<BackupMark | null>('lastBackup', null), getMeta<string | null>('backupSnooze', null), dataPrint()])

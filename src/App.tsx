@@ -8,8 +8,8 @@ import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { SignCheckCard } from './ui/SignCheck'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
-import { db, exportAll, importAll, localCounts, markBackup, wipe, getMeta, setMeta } from './db'
-import { BackupInfo, BackupReminder, usePersist } from './ui/Backup'
+import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { BackupInfo, BackupOutcome, BackupReminder, runBackup, usePersist } from './ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
 import { TEMPLATE } from './core/parsers/csv'
@@ -46,11 +46,8 @@ function download(name: string, text: string, type = 'text/plain') {
   a.download = name; a.click(); URL.revokeObjectURL(a.href)
 }
 
-/** Plik kopii zapasowej; po zapisie zapamiętujemy datę i stan danych (A05). */
-async function downloadBackup(prefix = 'portfel') {
-  download(`${prefix}_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(await exportAll()), 'application/json')
-  await markBackup()
-}
+/** Plik kopii zapasowej; datę i stan danych zapamiętujemy dopiero po potwierdzonym zapisie (A05, #135). */
+const downloadBackup = (prefix = 'portfel') => runBackup(prefix)
 
 /** Rachunki bez kursu waluty (#57): pokazujemy to, co wiemy, w walucie źródłowej – bez przeliczenia na zł. */
 function UnpricedCard({ m }: { m: Model }) {
@@ -123,7 +120,8 @@ export default function App() {
       <main>
         <ImportLog />
         <SettingsCheckBanner />
-        {model && !empty && <BackupReminder dep={model} onBackup={() => downloadBackup()} />}
+        {model && !empty && <BackupReminder dep={model} onBackup={async () => { await downloadBackup() }} />}
+        <BackupOutcome />
         {model && <UnpricedCard m={model} />}
         {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
@@ -515,7 +513,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
       <MissingCosts holdings={hs} />
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <StaleRates rows={m.fx.staleSummary()} />
-      <AssetIdsCard m={m} onBackup={async () => downloadBackup('portfel_przed_identyfikatorami')} />
+      <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
