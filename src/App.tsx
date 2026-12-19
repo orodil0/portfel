@@ -9,6 +9,7 @@ import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields,
 import { SignCheckCard } from './ui/SignCheck'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
 import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { useSort } from './ui/sort'
 import { BackupInfo, BackupOutcome, BackupReminder, runBackup, usePersist } from './ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
 import { buildModel, modelInputs, createOpening, reconcile, reconIssues, syncOpenings, useLive, type Model, type ReconRow, type TxEdit } from './model'
@@ -526,8 +527,11 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   const rows = assets(hs, !bondsApart, true)
   const known = rows.filter(a => a.gain !== null)
   const tot = { value: rows.reduce((s, a) => s + (a.value ?? 0), 0), cost: known.reduce((s, a) => s + a.cost, 0), gain: known.reduce((s, a) => s + a.gain!, 0) }
-  // gotówka między walorami według wartości (a nie na końcu tabeli) – ta sama lista co w wartości portfela
-  const lines = [...rows.map(a => ({ asset: a as typeof rows[number] | null, cash: null as Performance['cash'][number] | null, v: a.value ?? 0 })), ...cash.map(c => ({ asset: null, cash: c, v: c.pln }))].sort((x, y) => y.v - x.v)
+  // gotówka nie jest pozycją: jeden wiersz „Wolne środki” na końcu tabeli, ze szczegółami per rachunek i waluta na żądanie
+  const cashTotal = cash.reduce((s, c) => s + c.pln, 0)
+  const [cashOpen, setCashOpen] = useState(false)
+  const srt = useSort(rows, { walor: a => a.name, rachunek: a => a.labels.join(', '), ilosc: a => a.symbols.length > 1 ? null : a.quantity, kurs: a => a.symbols.length > 1 ? null : a.parts[0].price,
+    koszt: a => a.gain === null && a.parts[0].fromReport ? null : a.cost, wartosc: a => a.value, zysk: a => a.gain })
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
   if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
@@ -536,14 +540,9 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
       <div className="scroll"><table className="t">
-        <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="r">Ilość</th><th className="r">Kurs</th><th className="r">Koszt</th><th className="r">Wartość</th><th className="r">Zysk potencjalny</th></tr></thead>
+        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('zysk', 'Zysk potencjalny', 'r')}</tr></thead>
         <tbody>
-          {lines.map(l => { if (l.cash) { const c = l.cash; return (
-            <tr key={c.account + c.currency}><td><b>Gotówka {c.currency}</b><div className="muted small">wolne środki</div>{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
-              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r">{zl(c.pln)}</td>
-              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>) }
-            const a = l.asset!, h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
+          {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
               <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
@@ -552,11 +551,20 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td>
               <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}<div className="small">{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <> · śr. {pct(a.annualPct)}/rok</>}</div>{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td></tr>) })}
+          {cash.length > 0 && <tr id="wolne-srodki"><td><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</td>
+            <td className="small l">{cash.length === 1 ? `${m.engine.label(cash[0].account)} · ${m.engine.wrapper(cash[0].account)}` : `${new Set(cash.map(c => c.account)).size} ${new Set(cash.map(c => c.account)).size === 1 ? 'rachunek' : 'rachunki'}`}</td>
+            <td className="r">{cash.length === 1 && cash[0].currency !== 'PLN' ? `${n2(cash[0].amount)} ${cash[0].currency}` : ''}</td><td></td><td></td><td className="r">{zl(cashTotal)}</td>
+            <td className="r">{cash.length === 1 && <CashEdit account={cash[0].account} currency={cash[0].currency} amount={cash[0].amount} />}</td></tr>}
+          {cash.length > 1 && cashOpen && cash.map(c => (
+            <tr key={c.account + c.currency} className="sub"><td className="small">{c.currency}{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
+              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
+              <td className="r small">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r small">{zl(c.pln)}</td>
+              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td></tr>))}
         </tbody>
-        <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cash.reduce((s, c) => s + c.pln, 0))}</th>
+        <tfoot><tr><th>Razem</th><th></th><th></th><th></th><th className="r">{zl(tot.cost)}</th><th className="r">{zl(tot.value + cashTotal)}</th>
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}<div className="small">{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</div></th></tr></tfoot>
       </table></div>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Gotówka (wolne środki na rachunkach) jest w tabeli według wartości, bez kosztu i zysku.</p>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem). Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
     </div>)
 }
 
@@ -688,7 +696,9 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
   const [year, setYear] = useState<number | 'all'>('all')
   const years = [...new Set(m.engine.sales.filter(s => keep(s.account)).map(s => s.year))].sort((a, b) => b - a)
   const rows = closedPositions(m.engine, keep, new Set(hs.map(h => `${h.account}§${symLabel(h.symbol)}`)), year === 'all' ? undefined : year)
-  const shown = all ? rows : rows.slice(0, 15)
+  const srt = useSort(rows, { walor: r => symLabel(r.symbol), rachunek: r => r.label, okres: r => r.first, sprzedano: r => r.quantity, przychod: r => r.revenue, koszt: r => r.cost,
+    waluta: r => r.currency && r.currency !== 'PLN' ? r.incomeCcy : null, zysk: r => r.income, dyw: r => r.dividends })
+  const shown = all ? srt.rows : srt.rows.slice(0, 15)
   const sum = (k: 'revenue' | 'cost' | 'income' | 'dividends') => rows.reduce((s, r) => s + r[k], 0)
   return (
     <div className="card">
@@ -698,7 +708,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
         {years.map(y => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}</button>)}</div>}
       {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
-          <thead><tr><th>Walor</th><th className="l">Rachunek</th><th className="l">Okres</th><th className="r">Sprzedano</th><th className="r">Przychód</th><th className="r">Koszt</th><th className="r">Zysk w walucie</th><th className="r">Zysk zrealizowany (zł, PIT-38)</th><th className="r" title="Dywidendy netto przypadające na sprzedane sztuki">Dywidendy sprzedanej części</th></tr></thead>
+          <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('okres', 'Okres', 'l')}{srt.th('sprzedano', 'Sprzedano', 'r')}{srt.th('przychod', 'Przychód', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('waluta', 'Zysk w walucie', 'r')}{srt.th('zysk', 'Zysk zrealizowany (zł, PIT-38)', 'r')}{srt.th('dyw', 'Dywidendy sprzedanej części', 'r', 'Dywidendy netto przypadające na sprzedane sztuki')}</tr></thead>
           <tbody>{shown.map(r => (
             <tr key={r.key}><td><b>{symLabel(r.symbol)}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
               <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
@@ -725,6 +735,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
 function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean; cash: Performance['cash'] }) {
   const [shock, setShock] = useState(-10)
   const rows = currencyExposure(m.engine, m.holdings, cash, m.fx, keep)
+  const srt = useSort(rows, { waluta: r => r.currency, wartosc: r => r.value, udzial: r => r.share, szok: r => r.currency === 'PLN' ? null : r.value * shock / 100, od: r => r.sinceBuy })
   const foreign = rows.filter(r => r.currency !== 'PLN')
   const total = rows.reduce((s, r) => s + r.value, 0)
   const hit = foreign.reduce((s, r) => s + r.value * shock / 100, 0)
@@ -733,8 +744,8 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
     <div className="card">
       <h3>Waluty i wpływ kursów</h3>
       <div className="scroll"><table className="t">
-        <thead><tr><th>Waluta</th><th className="r">Wartość</th><th className="r">Udział</th><th className="r">Gdy kurs zmieni się o {shock > 0 ? '+' : ''}{shock}%</th><th className="r">Wpływ kursu od zakupu</th></tr></thead>
-        <tbody>{rows.map(r => (
+        <thead><tr>{srt.th('waluta', 'Waluta')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział', 'r')}{srt.th('szok', <>Gdy kurs zmieni się o {shock > 0 ? '+' : ''}{shock}%</>, 'r')}{srt.th('od', 'Wpływ kursu od zakupu', 'r')}</tr></thead>
+        <tbody>{srt.rows.map(r => (
           <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
             <td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td>
             <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
@@ -759,6 +770,8 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
   const accs = [...m.accounts.keys()].filter(keep)
   const ccy = viewCurrency(m.accounts.values(), m.tx, keep), ccyRate = ccy ? rateNow(m, ccy) : null
   const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital, m.capitalConfirmed) })) : []
+  const perSort = useSort(per, { rachunek: x => m.engine.label(x.a), wplacono: x => x.p.paidIn, wyplacono: x => paidOut(x.p), netto: x => x.p.netInvested, wartosc: x => x.p.endValue - x.p.untracked,
+    zysk: x => x.p.incomplete || !(x.p.paidIn > 0) ? null : x.p.result, stopa: x => x.p.xirr })
   if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji albo wpisz wpłaty w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>
@@ -775,8 +788,8 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
       {p.capitalGaps.map(g => <p key={g.account} className="small warn">{m.engine.label(g.account)} – wpisane wpłaty nie wchodzą jeszcze do wyniku: {g.missing.join('; ')}. <a href="#wplaty-bez-historii">Wpłaty na rachunki bez historii</a></p>)}
       {p.xirrExcluded.length > 0 && <p className="small muted">XIRR nie obejmuje: {p.xirrExcluded.map(a => m.engine.label(a)).join(', ')} – wpłaty na te rachunki są wpisane bez dat operacji. Wynik w złotych je obejmuje.</p>}
-      {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th>Wpłacono</th><th>Wypłacono</th><th>Wpłaty netto</th><th>Wartość</th><th>Zysk</th><th>Stopa roczna</th></tr></thead><tbody>
-        {per.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
+      {per.length > 0 && <div className="scroll"><table className="t small"><thead><tr>{perSort.th('rachunek', 'Rachunek', 'l')}{perSort.th('wplacono', 'Wpłacono')}{perSort.th('wyplacono', 'Wypłacono')}{perSort.th('netto', 'Wpłaty netto')}{perSort.th('wartosc', 'Wartość')}{perSort.th('zysk', 'Zysk')}{perSort.th('stopa', 'Stopa roczna')}</tr></thead><tbody>
+        {perSort.rows.map(({ a, p: q }) => { const tr = q.endValue - q.untracked; return <tr key={a}>
           <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(paidOut(q))}</td><td className="r">{zl(q.netInvested)}</td>
           <td className="r">{zl(tr)}{(() => { const c = accountCurrency(m.accounts.get(a), m.tx), r = c && c !== 'PLN' ? rateNow(m, c) : null; return r ? <div className="muted">{inCcy(tr / r, c!)}</div> : null })()}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
           <td className={'r ' + (q.incomplete ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.paidIn > 0 ? zl(q.result) : '—'}</td>
@@ -838,6 +851,9 @@ function TaxView({ m }: { m: Model }) {
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
   const dv = m.engine.dividends(y)
+  const brokers = m.engine.byBroker(y)
+  const brSort = useSort(brokers, { broker: b => b.broker, przychod: b => b.revenue, koszt: b => b.cost, dochod: b => b.income })
+  const dvSort = useSort(dv, { symbol: d => symLabel(d.symbol), brutto: d => d.gross, pobrany: d => d.wht, doplata: d => d.due })
   return (
     <>
       <div className="card row"><span>Rok podatkowy</span>
@@ -859,16 +875,16 @@ function TaxView({ m }: { m: Model }) {
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
-        <table className="t"><thead><tr><th>Broker</th><th>Przychód</th><th>Koszty</th><th>Dochód</th></tr></thead>
-          <tbody>{m.engine.byBroker(y).map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div>
+        <table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
+          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div>
       <div className="card"><h3>Wynik wg instrumentu</h3>
         <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
           <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
       {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
           <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
-        {dv.length > 0 && <table className="t small"><thead><tr><th>Symbol</th><th>Brutto</th><th>Pobrany</th><th>Źródło</th><th>Dopłata</th></tr></thead>
-          <tbody>{dv.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
+        {dv.length > 0 && <table className="t small"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
+          <tbody>{dvSort.rows.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
             <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
               <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
@@ -928,6 +944,13 @@ function Optimize({ m }: { m: Model }) {
 }
 
 /* ------------------------------------------------------------------ opakowania */
+/** Oszczędność z opakowań rok po roku – osobny komponent, bo sortowanie ma własny stan. */
+function SavingsYears({ years }: { years: ReturnType<typeof savings>['years'] }) {
+  const svSort = useSort([...years].reverse(), { rok: r => r.year, sprzedaze: r => r.sales, dochod: r => r.income, ikze: r => r.ikzeRefund, razem: r => r.total })
+  return (<table className="t small"><thead><tr>{svSort.th('rok', 'Rok')}{svSort.th('sprzedaze', 'Sprzedaże')}{svSort.th('dochod', 'Dywidendy PL i odsetki')}{svSort.th('ikze', 'Zwrot IKZE')}{svSort.th('razem', 'Razem')}</tr></thead>
+          <tbody>{svSort.rows.map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table>)
+}
+
 function Wrappers({ m }: { m: Model }) {
   const jdg = useLive(() => getMeta('jdg', false))
   const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
@@ -957,8 +980,7 @@ function Wrappers({ m }: { m: Model }) {
           <div className="kpi"><span>Belka, której nie zapłacisz od obecnych zysków IKE/OKI</span><b>{zl(sv.unrealized)}</b></div>
           <div className="kpi"><span>Minus {IKZE_EXIT * 100}% przy wypłacie z IKZE</span><b className="neg">{zl(-sv.ikzeExit)}</b></div>
         </div>
-        {sv.years.length > 0 && <table className="t small"><thead><tr><th>Rok</th><th>Sprzedaże</th><th>Dywidendy PL i odsetki</th><th>Zwrot IKZE</th><th>Razem</th></tr></thead>
-          <tbody>{[...sv.years].reverse().map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table>}
+        {sv.years.length > 0 && <SavingsYears years={sv.years} />}
         <p className="small muted">Porównanie z sytuacją, w której te same transakcje byłyby na zwykłym rachunku: FIFO, kursy NBP, 19%.
           Zwrot z IKZE liczony po Twojej stawce podatku (niżej), tylko od wpłat do rocznego limitu i przy założeniu, że masz dochód do odliczenia – to górna granica, nie pewna kwota.
           {sv.years.some(r => r.ikzePaid > r.ikzeDeductible + 0.005) && <b> Wpłaty ponad limit ({sv.years.filter(r => r.ikzePaid > r.ikzeDeductible + 0.005).map(r => r.year).join(', ')}) nie dają odliczenia.</b>}
@@ -1580,11 +1602,12 @@ function ReportStates({ m, keep, perf }: { m: Model; keep: (a: string) => boolea
     const now = hs.reduce((t, h) => t + (h.value ?? 0), 0) + perf.cash.filter(c => c.account === s.account).reduce((t, c) => t + c.pln, 0)
     return { s, r, now, missing: hs.filter(h => h.value === null).length }
   })
+  const srt = useSort(rows, { rachunek: x => m.engine.label(x.s.account), raport: x => x.s.asOf, papiery: x => x.r.securities ?? x.r.securitiesKnown, gotowka: x => x.r.cash, razem: x => x.r.total, teraz: x => x.now })
   if (!rows.length) return null
   return (
     <details className="card"><summary><b>Stan z ostatnich raportów</b> <span className="small muted">– do porównania z bieżącą wyceną, nie dodaje się do sumy</span></summary>
-      <div className="scroll"><table className="t small"><thead><tr><th className="l">Rachunek</th><th className="l">Raport</th><th>Papiery</th><th>Gotówka</th><th>Razem z raportu</th><th>Wycena bieżąca</th></tr></thead>
-        <tbody>{rows.map(({ s, r, now, missing }) => <tr key={s.account}>
+      <div className="scroll"><table className="t small"><thead><tr>{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('raport', 'Raport', 'l')}{srt.th('papiery', 'Papiery')}{srt.th('gotowka', 'Gotówka')}{srt.th('razem', 'Razem z raportu')}{srt.th('teraz', 'Wycena bieżąca')}</tr></thead>
+        <tbody>{srt.rows.map(({ s, r, now, missing }) => <tr key={s.account}>
           <td className="l">{m.engine.label(s.account)}</td>
           <td className="l">{s.manual ? 'stan ręczny' : s.broker} · {date(s.asOf)}</td>
           <td className="r">{r.securities === null ? `${zl(r.securitiesKnown)} + brak ceny` : zl(r.securities)}</td>

@@ -1,4 +1,5 @@
 import { symLabel } from '../core/assetId'
+import { useSort } from './sort'
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
 import type { StaleRate } from '../core/fx'
@@ -157,6 +158,7 @@ export function PriceList({ prices }: { prices: Price[] }) {
   const [ns, setNs] = useState(''), [np, setNp] = useState(''), [nc, setNc] = useState('PLN')
   const [q, setQ] = useState('')
   const shown = prices.filter(p => !q || p.symbol.toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.symbol.localeCompare(b.symbol))
+  const srt = useSort(shown, { symbol: p => symLabel(p.symbol), cena: p => p.price, waluta: p => p.currency, dzien: p => p.asOf, zrodlo: p => p.source })
   const save = async (p: Price) => { const v = num(edit[p.symbol] ?? ''); if (v !== null && v > 0) { await saveManualPrice(p.symbol, v, p.currency); setEdit({ ...edit, [p.symbol]: '' }) } }
   const add = async () => { const v = num(np); if (ns.trim() && v !== null && v > 0) { await saveManualPrice(ns, v, nc); setNs(''); setNp('') } }
   return (
@@ -167,8 +169,8 @@ export function PriceList({ prices }: { prices: Price[] }) {
       <button onClick={add}>Dodaj / ustaw cenę</button>
       <details className="small"><summary>Wszystkie ceny ({prices.length}) – popraw w wierszu</summary>
         <input placeholder="szukaj symbolu" value={q} onChange={e => setQ(e.target.value)} />
-        <div className="scroll"><table className="t small"><thead><tr><th className="l">Symbol</th><th>Cena</th><th>Waluta</th><th>Z dnia</th><th className="l">Źródło</th><th>Nowa cena</th><th></th></tr></thead><tbody>
-          {shown.map(p => <tr key={p.symbol}>
+        <div className="scroll"><table className="t small"><thead><tr>{srt.th('symbol', 'Symbol', 'l')}{srt.th('cena', 'Cena')}{srt.th('waluta', 'Waluta')}{srt.th('dzien', 'Z dnia')}{srt.th('zrodlo', 'Źródło', 'l')}<th>Nowa cena</th><th></th></tr></thead><tbody>
+          {srt.rows.map(p => <tr key={p.symbol}>
             <td className="l">{symLabel(p.symbol)}</td><td className="r">{n2(p.price)}</td><td>{p.currency}</td><td>{date(p.asOf)}</td><td className="l">{p.source}</td>
             <td><input type="text" inputMode="decimal" aria-label={`Nowa cena ${symLabel(p.symbol)}`} value={edit[p.symbol] ?? ''} onChange={e => setEdit({ ...edit, [p.symbol]: e.target.value })}
               onKeyDown={e => { if (e.key === 'Enter') save(p) }} style={{ width: 90 }} /></td>

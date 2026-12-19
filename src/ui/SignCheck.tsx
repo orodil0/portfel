@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useSort } from './sort'
 import { db, getMeta, setMeta } from '../db'
 import { date as dayPl } from '../fmt'
 import { useLive, type Model, type TxEdit } from '../model'
@@ -27,6 +28,7 @@ export function SignCheckNote({ m, keep }: { m: Model; keep: (account: string) =
 export function SignCheckCard({ m, keep }: { m: Model; keep: (account: string) => boolean }) {
   const rows = useSuspects(m, keep)
   const [msg, setMsg] = useState<string | null>(null)
+  const srt = useSort(rows, { data: t => t.at ?? t.date, rachunek: t => m.engine.label(t.account), rodzaj: t => TX_PL[t.type], kwota: t => t.amount, zrodlo: t => SOURCE_PL[t.source] ?? t.source })
   if (!rows?.length) return null
   const leave = async (t: Tx) => setMeta('signOk', [...new Set([...(await getMeta<string[]>('signOk', [])), signKey(t)])])
   const flip = async (t: Tx) => {
@@ -40,8 +42,8 @@ export function SignCheckCard({ m, keep }: { m: Model; keep: (account: string) =
   return (
     <div className="card warn" id="znak-kwoty"><h3>Operacje o nietypowym znaku ({rows.length})</h3>
       <p className="small">Wypłata, opłata i podatek zmniejszają gotówkę, więc zwykle mają kwotę ujemną; wpłata, dywidenda i odsetki dodatnią. Poniższe wpisy mają znak odwrotny i są liczone tak, jak zostały zapisane – np. wypłata na plus zwiększa gotówkę i wpłaty netto. Odwróć znak albo zostaw wpis, jeśli to zwrot lub korekta.</p>
-      <div className="scroll"><table className="t small"><thead><tr><th className="l">Data</th><th className="l">Rachunek</th><th className="l">Rodzaj</th><th>Kwota</th><th className="l">Źródło</th><th></th></tr></thead><tbody>
-        {rows.map(t => { const day = dayPl((t.at ?? t.date).slice(0, 10)), what = `${TX_PL[t.type]} z ${day}`; return (
+      <div className="scroll"><table className="t small"><thead><tr>{srt.th('data', 'Data', 'l')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('rodzaj', 'Rodzaj', 'l')}{srt.th('kwota', 'Kwota')}{srt.th('zrodlo', 'Źródło', 'l')}<th></th></tr></thead><tbody>
+        {srt.rows.map(t => { const day = dayPl((t.at ?? t.date).slice(0, 10)), what = `${TX_PL[t.type]} z ${day}`; return (
           <tr key={t.id}><td className="l">{day}</td><td className="l">{m.engine.label(t.account)}</td><td className="l">{TX_PL[t.type]}{t.symbol ? ` ${t.symbol}` : ''}{t.note && <div className="muted">{t.note}</div>}</td>
             <td className="r">{n2(t.amount)} {t.currency}</td><td className="l">{SOURCE_PL[t.source] ?? t.source}</td>
             <td><button className="small primary" aria-label={`Odwróć znak: ${what}`} title={`Po zmianie: ${n2(-t.amount)} ${t.currency}`} onClick={() => flip(t)}>Odwróć znak</button>{' '}

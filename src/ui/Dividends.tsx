@@ -1,5 +1,6 @@
 /** Karta „Dywidendy”: suma wypłat w wybranym okresie, udział walorów (wykres kołowy + lista) i wypłaty per rok. */
 import { useState } from 'react'
+import { useSort } from './sort'
 import type { Model } from '../model'
 import { dividendSummary, dividendYears } from '../core/dividends'
 import { zl } from '../fmt'
@@ -24,6 +25,7 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
   const y12 = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
   const [f, t] = range === 'all' ? ['', ''] : range === '12m' ? [y12, today] : range === 'custom' ? [from, to] : [`${range}-01-01`, `${range}-12-31`]
   const s = dividendSummary(m.engine.cash, m.engine.names, a => m.engine.label(a), keep, f || undefined, t || undefined)
+  const srt = useSort(s.assets, { walor: a => a.name, rachunek: a => a.accounts.join(', '), wyplat: a => a.payments, ostatnia: a => a.last, brutto: a => a.gross, podatek: a => a.wht, netto: a => a.net })
 
   if (!years.length) return (<div className="card"><h3>Dywidendy</h3><p className="small muted">Brak wypłaconych dywidend w tym widoku.</p></div>)
 
@@ -70,8 +72,8 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
         <div className="row"><b>Razem netto w okresie</b><b className="num">{zl(s.net)}</b></div>
       </div>}
       {s.assets.length > 0 && <details><summary className="small">Wszystkie walory ({s.assets.length})</summary>
-        <div className="scroll"><table className="t"><thead><tr><th>Walor</th><th>Rachunek</th><th className="r">Wypłat</th><th>Ostatnia</th><th className="r">Brutto</th><th className="r">Podatek u źródła</th><th className="r">Netto</th></tr></thead>
-          <tbody>{s.assets.map(a => <tr key={a.symbol}><td>{a.name}{a.name !== a.symbol && <span className="muted small"> {a.symbol}</span>}</td><td className="small">{a.accounts.join(', ')}</td>
+        <div className="scroll"><table className="t"><thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek')}{srt.th('wyplat', 'Wypłat', 'r')}{srt.th('ostatnia', 'Ostatnia')}{srt.th('brutto', 'Brutto', 'r')}{srt.th('podatek', 'Podatek u źródła', 'r')}{srt.th('netto', 'Netto', 'r')}</tr></thead>
+          <tbody>{srt.rows.map(a => <tr key={a.symbol}><td>{a.name}{a.name !== a.symbol && <span className="muted small"> {a.symbol}</span>}</td><td className="small">{a.accounts.join(', ')}</td>
             <td className="r">{a.payments}</td><td>{a.last}</td><td className="r">{zl(a.gross)}</td><td className="r">{a.wht ? zl(a.wht) : ''}</td><td className="r">{zl(a.net)}</td></tr>)}</tbody></table></div></details>}
       {s.years.length > 1 && <><h4 className="small" style={{ marginBottom: 0 }}>Netto per rok</h4>
         {s.years.map(y => <div key={y.year} className="bar" style={{ gridTemplateColumns: '52px 1fr 110px' }} title={`${y.year}: brutto ${zl(y.gross)}, podatek ${zl(y.wht)}, netto ${zl(y.net)}`}>
