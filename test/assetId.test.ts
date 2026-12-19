@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildManualReport, snapshotPrices, type ManualRow } from '../src/core/manualReport'
-import { canUndoIds, isAssetId, legacyAmountAssets, misplacedOps, newAssetId, renameAssets, restoreOps, setAssetNames, symLabel, type AssetData } from '../src/core/assetId'
+import { canUndoIds, isAssetId, legacyAmountAssets, misplacedOps, newAssetId, renameAssets, restoreOps, undoConflicts, setAssetNames, symLabel, type AssetData } from '../src/core/assetId'
 import { classify } from '../src/core/classify'
 import { checkRows } from '../src/core/backup'
 import type { Account, Tx } from '../src/core/types'
@@ -11,8 +11,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 
 const { db, getMeta, setMeta } = await import('../src/db')
-const { buildModel, amountIdPreview, applyAmountIds, undoAmountIds, createOpening, syncOpenings, misplacedAmountOps, restoreMisplaced } = await import('../src/model')
-const { exportAll } = await import('../src/db')
+const { buildModel, amountIdPreview, applyAmountIds, undoAmountIds, createOpening, syncOpenings, misplacedAmountOps, restoreMisplaced, amountUndoStatus } = await import('../src/model')
+const { exportAll, importAll } = await import('../src/db')
 const { importFile } = await import('../src/importer')
 const { performance } = await import('../src/core/performance')
 
@@ -94,12 +94,16 @@ describe('#106 B: nadanie identyfikatorów starym danym (czysta logika)', () => 
 
   it('rachunek, który pod tym samym symbolem ma też papier w sztukach: ustawienia i operacje zostają przy papierze', () => {
     const both = state(B, [amount('ABC', 'ABC lokata')], state(B, [row({ symbol: 'ABC', quantity: 3, price: 100 })], undefined, '2026-11-01'))
-    const d: AssetData = { snapshots: [both], tx: [tx[0]], meta: { reportCosts: { 'B|1§ABC': 250 } } }
+    const d: AssetData = { snapshots: [both], tx: [{ ...tx[1], account: 'B|1' }], meta: { reportCosts: { 'B|1§ABC': 250 } } }
     const ch = renameAssets(d, [{ account: 'B|1', from: 'ABC', to: '@ID1' }])
     expect(ch.snapshots[0].positions.map(p => p.symbol)).toEqual(['@ID1'])
     expect(ch.snapshots[0].previous!.positions.map(p => p.symbol)).toEqual(['ABC'])
     expect(ch.meta).toEqual({}); expect(ch.tx).toEqual([])
-    expect(legacyAmountAssets(d, () => '@ID1')[0]).toMatchObject({ moves: [], kept: [{ id: 7, source: 'opening' }] })
+    expect(legacyAmountAssets(d, () => '@ID1')[0]).toMatchObject({ moves: [], kept: [{ id: 8, source: 'manual' }] })
+    // z bilansem otwarcia pod tym symbolem nie wiadomo, czyje sztuki pokrywa – pozycja jest pomijana w całości
+    const withOpening: AssetData = { ...d, tx: [tx[0]] }
+    expect(renameAssets(withOpening, [{ account: 'B|1', from: 'ABC', to: '@ID1' }])).toMatchObject({ snapshots: [], tx: [], meta: {}, done: [] })
+    expect(legacyAmountAssets(withOpening, () => '@ID1')[0].skip).toMatch(/bilans otwarcia/)
   })
 
   it('kopia danych: stan z identyfikatorem i stan ze starym symbolem przechodzą kontrolę wierszy', () => {
@@ -123,7 +127,7 @@ describe('#106 B: operacje papieru pod symbolem aktywa kwotowego zostają przy p
     const ch = renameAssets(d([buy]), R)
     expect(ch.tx).toEqual([]); expect(ch.meta).toEqual({})
     expect(ch.snapshots[0].positions[0].symbol).toBe('@ABC123')
-    expect(ch.done).toEqual([{ ...R[0], tx: [] }])
+    expect(ch.done).toEqual([{ ...R[0], tx: [], keys: [] }])
     const item = legacyAmountAssets(d([buy]), () => '@ABC123')[0]
     expect(item.moves).toEqual([])
     expect(item.kept).toEqual([{ id: 17, date: '2026-01-02', type: 'BUY', isin: 'PLABC0000017', source: 'csv', quantity: 2 }])
@@ -133,21 +137,37 @@ describe('#106 B: operacje papieru pod symbolem aktywa kwotowego zostają przy p
     const ch = renameAssets(d([opening]), R)
     expect(ch.tx).toEqual([{ id: 1, changes: { symbol: '@ABC123', extId: 'opening:B|1:@ABC123' } }])
     expect(ch.meta).toEqual({ reportCosts: { 'B|1§@ABC123': 180 }, accountPrices: { 'B|1§@ABC123': { price: 100 } } })
-    expect(ch.done).toEqual([{ ...R[0], tx: [1] }])
+    expect(ch.done).toEqual([{ ...R[0], tx: [1], keys: ['reportCosts', 'accountPrices'] }])
     expect(legacyAmountAssets(d([opening]), () => '@ABC123')[0]).toMatchObject({ moves: ['koszt zakupu', 'cena przypisana do rachunku', 'wpis bilansu otwarcia'], kept: [] })
   })
 
-  it('3. bilans, zakup i sprzedaż z ISIN: przechodzi tylko bilans; zakup, sprzedaż i ustawienia zostają', () => {
+  it('3. bilans, zakup i sprzedaż z ISIN: pochodzenie bilansu niejasne – pozycja pominięta z podaniem powodu, nic się nie zmienia', () => {
     const data = d([opening, buy, sell]), ch = renameAssets(data, R)
-    expect(ch.tx).toEqual([{ id: 1, changes: { symbol: '@ABC123', extId: 'opening:B|1:@ABC123' } }])
-    expect(ch.meta).toEqual({})
-    expect(legacyAmountAssets(data, () => '@ABC123')[0]).toMatchObject({ moves: ['wpis bilansu otwarcia'], kept: [{ id: 17 }, { id: 18 }] })
-    // cofnięcie: wraca tylko to, co przeszło; operacja dopisana pod identyfikator po nadaniu nie jest ruszana
-    const later: Tx = { ...buy, id: 30, symbol: '@ABC123', isin: undefined, source: 'manual', extId: undefined }
-    const mid = after(data, ch); mid.tx.push(later)
-    const back = renameAssets(mid, ch.done.map(r => ({ ...r, from: r.to, to: r.from })))
+    expect(ch).toEqual({ snapshots: [], tx: [], meta: {}, done: [] })
+    const item = legacyAmountAssets(data, () => '@ABC123')[0]
+    expect(item.skip).toMatch(/może dotyczyć także papieru/); expect(item.moves).toEqual([])
+    expect(item.kept.map(o => o.id)).toEqual([1, 17, 18])
+  })
+
+  it('cofnięcie: tylko wpisy i ustawienia zmienione przy nadaniu; późniejsze zmiany pod identyfikatorem wstrzymują je z podaniem powodu', () => {
+    const data = d([opening]), ch = renameAssets(data, R), rec = ch.done[0]
+    const mid = after(data, ch)
+    expect(undoConflicts(mid, rec)).toEqual([])
+    const back = renameAssets(mid, [{ ...rec, from: rec.to, to: rec.from }])
     expect(back.tx).toEqual([{ id: 1, changes: { symbol: 'ABC', extId: 'opening:B|1:ABC' } }])
     expect(back.snapshots).toEqual([snap]); expect({ ...mid.meta, ...back.meta }).toEqual(meta)
+    // trzecia operacja dopisana pod identyfikator po nadaniu (przykład z 3/4 audytora)
+    const later: Tx = { ...buy, id: 30, symbol: '@ABC123', isin: undefined, source: 'manual', extId: undefined }
+    const edited: AssetData = { ...mid, tx: [...mid.tx, later] }
+    expect(undoConflicts(edited, rec)).toEqual(['po nadaniu pod identyfikator trafiła 1 nowa operacja'])
+    expect(renameAssets(edited, [{ ...rec, from: rec.to, to: rec.from }]).tx.map(x => x.id)).toEqual([1]) // nawet wtedy późniejsza operacja nie jest przepisywana
+    // ustawienie wpisane po nadaniu i ustawienie, które wróciło pod stary symbol
+    const rec2 = { ...rec, keys: ['accountPrices'] }
+    expect(undoConflicts(mid, rec2)).toEqual(['koszt zakupu aktywa wpisano po nadaniu'])
+    expect(undoConflicts({ ...mid, meta: { ...mid.meta, reportCosts: { 'B|1§@ABC123': 180, 'B|1§ABC': 90 } } }, rec)).toEqual(['koszt zakupu: pod dotychczasowym symbolem jest już inne ustawienie'])
+    expect(undoConflicts({ ...mid, meta: { ...mid.meta, classOverrides: { '@ABC123': {} } } }, rec)).toEqual(['klasyfikacja aktywa ustawiono po nadaniu'])
+    // operacja przeniesiona przy nadaniu, potem poprawiona ręcznie
+    expect(undoConflicts({ ...mid, tx: mid.tx.map(x => ({ ...x, symbol: 'XYZ' })) }, rec)).toEqual(['1 operacja przeniesiona przy nadaniu ma dziś inny symbol albo rachunek'])
   })
 
   it('4. kontrola: papier ABC także w stanie ręcznym – nic poza wpisem aktywa w stanie się nie zmienia', () => {
@@ -169,16 +189,22 @@ describe('#106 B: operacje papieru pod symbolem aktywa kwotowego zostają przy p
     expect(legacyAmountAssets(data, () => '@ABC123')[0].kept.map(o => o.id)).toEqual([1, 18])
   })
 
-  it('nadanie sprzed poprawki (bez listy operacji): cofnięcie zabiera spod identyfikatora wszystko, także przepisany papier', () => {
+  it('nadanie sprzed poprawki (bez listy operacji): sama zmiana odwrotna zabrałaby spod identyfikatora wszystko – dlatego jest wstrzymana', () => {
     const wrong = d([{ ...opening, symbol: '@ABC123', extId: 'opening:B|1:@ABC123' }, { ...buy, symbol: '@ABC123' }], [{ ...snap, positions: snap.positions.map(p => ({ ...p, symbol: '@ABC123' })) }])
     const back = renameAssets(wrong, [{ account: 'B|1', from: '@ABC123', to: 'ABC' }])
     expect(back.tx).toEqual([{ id: 1, changes: { symbol: 'ABC', extId: 'opening:B|1:ABC' } }, { id: 17, changes: { symbol: 'ABC' } }])
+    // …ale wywołujący do tego nie dopuszcza: nie wiadomo, co przeniesiono, więc cofnięcie jest wstrzymane do sprawdzenia operacji
+    expect(undoConflicts(wrong, { account: 'B|1', from: 'ABC', to: '@ABC123' })).toEqual([expect.stringMatching(/wcześniejsza wersja.*jest 1 operacja poza bilansem otwarcia/)])
+    expect(undoConflicts({ ...wrong, tx: [wrong.tx[0]] }, { account: 'B|1', from: 'ABC', to: '@ABC123' })).toEqual([])
   })
 
   it('kontrola wykonanych nadań: operacje z ISIN albo z importu pod identyfikatorem; przywrócenie zmienia tylko je', () => {
     const tx: Tx[] = [{ ...opening, symbol: '@ABC123', extId: 'opening:B|1:@ABC123' }, { ...buy, symbol: '@ABC123' }, { ...sell, symbol: '@ABC123', isin: undefined },
       { ...buy, id: 50, symbol: '@ABC123', isin: undefined, source: 'manual' }, { ...buy, id: 51, account: 'A|1', symbol: 'ABC' }]
-    expect(misplacedOps(tx, [{ account: 'B|1', from: 'ABC', to: '@ABC123' }])).toEqual([{ account: 'B|1', id: '@ABC123', symbol: 'ABC', ops: [expect.objectContaining({ id: 17, isin: 'PLABC0000017' }), expect.objectContaining({ id: 18, source: 'csv' })] }])
+    expect(misplacedOps(tx, [{ account: 'B|1', from: 'ABC', to: '@ABC123' }])).toEqual([{ account: 'B|1', id: '@ABC123', symbol: 'ABC', related: [], ops: [expect.objectContaining({ id: 17, isin: 'PLABC0000017' }), expect.objectContaining({ id: 18, source: 'csv' })] }])
+    // powiązane ceny i koszty zapisane pod identyfikatorem – w wykazie, bez zmiany
+    expect(misplacedOps(tx, [], { reportCosts: { 'B|1§@ABC123': 180 }, accountPrices: { 'B|1§@ABC123': { price: 100, currency: 'PLN' } } }, [{ symbol: '@ABC123', price: 5000, currency: 'PLN' }])[0].related)
+      .toEqual(['koszt zakupu: 180', 'cena przypisana do rachunku: 100 PLN', 'cena w tabeli cen: 5000 PLN'])
     expect(misplacedOps(tx, [])[0].symbol).toBeUndefined()
     expect(restoreOps(tx, { account: 'B|1', id: '@ABC123' }, ' abc ')).toEqual([{ id: 17, changes: { symbol: 'ABC' } }, { id: 18, changes: { symbol: 'ABC' } }])
     expect(restoreOps(tx, { account: 'B|1', id: '@ABC123' }, '@X')).toEqual([]); expect(restoreOps(tx, { account: 'B|1', id: '@ABC123' }, ' ')).toEqual([])
@@ -233,38 +259,76 @@ describe('#106 B: nadanie i cofnięcie w bazie', () => {
     expect(await total()).toBe(3200)
   })
 
-  // Weryfikacja audytora w #106: rachunek B ma aktywo kwotowe ABC z bilansem otwarcia oraz zakup i sprzedaż papieru ABC z pliku CSV (z ISIN).
-  it('nadanie → ponowny import tego samego CSV → cofnięcie: papier zachowuje symbol, ISIN, wycenę i partie; eksport bez różnic', async () => {
-    const file = () => new File(['data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin;nazwa;notatka\n' +
-      '2026-12-11;B;1;WPLATA;;;;PLN;;300;;;\n2026-12-12;B;1;KUPNO;ABC;3;100;PLN;0;;PLABC0000017;ABC SA;\n2026-12-14;B;1;SPRZEDAZ;ABC;1;110;PLN;0;;PLABC0000017;ABC SA;\n'], 'b.csv')
-    await db.snapshots.put(state(B, [amount('ABC', 'ABC')]))
-    await createOpening(['B|1'])
-    expect(await importFile(file())).toMatch(/3 nowych/)
+  const CSV = () => new File(['data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin;nazwa;notatka\n' +
+    '2026-12-11;B;1;WPLATA;;;;PLN;;300;;;\n2026-12-12;B;1;KUPNO;ABC;3;100;PLN;0;;PLABC0000017;ABC SA;\n2026-12-14;B;1;SPRZEDAZ;ABC;1;110;PLN;0;;PLABC0000017;ABC SA;\n'], 'b.csv')
+  const dump = async () => { const e = await exportAll() as any; delete e.exportedAt; return JSON.parse(JSON.stringify(e)) }
+  /** Liczba operacji, symbole i ISIN, wycena pozycji, otwarte partie FIFO i rozliczone sprzedaże rachunku B. */
+  const picture = async () => {
+    const m = await buildModel(), tx = await db.tx.toArray()
+    return { count: tx.length, symbols: tx.filter(t => t.account === 'B|1').map(t => [t.type, t.symbol ?? '', t.isin ?? '', t.quantity, t.extId ?? '']),
+      holdings: m.holdings.filter(h => h.account === 'B|1').map(h => [h.symbol, h.quantity, Math.round(h.value ?? 0)]).sort(),
+      lots: [...m.engine.lots].filter(([k]) => k.startsWith('B|1§')).map(([k, l]) => [k, l.map(x => [x.date.slice(0, 10), x.qty, Math.round(x.unitPln)])]).sort(),
+      sales: m.engine.sales.filter(x => x.account === 'B|1').map(x => [x.symbol, x.quantity, Math.round(x.cost), Math.round(x.income)]) }
+  }
+
+  // 3/4 audytora w #106: próba na kopii v2 – nadanie, ponowny import tego samego CSV, cofnięcie.
+  it('kopia v2: nadanie → ponowny import CSV → cofnięcie; liczba operacji, symbole, wyceny i partie FIFO papieru bez zmian, eksport bez różnic', async () => {
+    expect(await importFile(CSV())).toMatch(/3 nowych/)
     await syncOpenings()
-    const paper = async () => { const m = await buildModel(); const h = m.holdings.filter(x => x.account === 'B|1').map(x => [x.symbol, x.quantity, Math.round(x.value ?? 0)]); return { h, tx: (await db.tx.toArray()).filter(t => t.isin).map(t => [t.symbol, t.isin, t.type, t.quantity]) } }
-    const dump = async () => { const e = await exportAll() as any; delete e.exported; delete e.exportedAt; return JSON.parse(JSON.stringify(e)) }
-    const before = await dump(), paperBefore = await paper()
-    expect(paperBefore.tx).toEqual([['ABC', 'PLABC0000017', 'BUY', 3], ['ABC', 'PLABC0000017', 'SELL', 1]])
+    const backup = await dump()
+    expect(backup.version).toBe(2)
+    await Promise.all([db.tx.clear(), db.accounts.clear(), db.snapshots.clear(), db.prices.clear(), db.meta.clear()])
+    await importAll(backup)
+    const before = await dump(), pic = await picture()
+    expect({ ...before, exportedAt: 0 }).toEqual({ ...backup, exportedAt: 0 })
+    expect(pic.symbols.filter(x => x[2])).toEqual([['BUY', 'ABC', 'PLABC0000017', 3, expect.any(String)], ['SELL', 'ABC', 'PLABC0000017', 1, expect.any(String)]])
 
     const items = await amountIdPreview()
+    expect(items[0].skip).toBeUndefined()
     expect(items[0].kept.map(o => [o.type, o.isin, o.source])).toEqual([['BUY', 'PLABC0000017', 'csv'], ['SELL', 'PLABC0000017', 'csv']])
     expect(await applyAmountIds(items)).toBe(1)
     const id = items[0].id
     await syncOpenings()
-    expect((await paper()).tx).toEqual(paperBefore.tx)
-    expect(await getMeta('reportCosts', {})).toEqual({ 'B|1§ABC': 4500 }) // ustawienie zostaje przy papierze
-    expect((await db.tx.toArray()).filter(t => t.symbol === id).map(t => [t.source, t.extId])).toEqual([['opening', `opening:B|1:${id}`]])
-    expect(await getMeta<any[]>('amountIdUndo', [])).toMatchObject([{ account: 'B|1', from: 'ABC', to: id, tx: [expect.any(Number)] }])
+    const paper = (p: Awaited<ReturnType<typeof picture>>) => ({ count: p.count, symbols: p.symbols, lots: p.lots.filter(([k]) => k === 'B|1§ABC'), sales: p.sales })
+    expect(paper(await picture())).toEqual(paper(pic))
+    expect(await getMeta('reportCosts', {})).toEqual({ 'B|1§ABC': 4500 }) // pod symbolem zostają operacje, więc ustawienie też zostaje
+    expect(await getMeta<any[]>('amountIdUndo', [])).toEqual([{ account: 'B|1', from: 'ABC', to: id, tx: [], keys: [] }])
     expect(await misplacedAmountOps()).toEqual([])
 
-    expect(await importFile(file())).toMatch(/0 nowych.*3 już było/)
+    expect(await importFile(CSV())).toMatch(/0 nowych.*3 już było/)
     await syncOpenings()
-    expect((await paper()).tx).toEqual(paperBefore.tx)
+    expect(paper(await picture())).toEqual(paper(pic))
 
+    expect(await amountUndoStatus()).toMatchObject([{ conflicts: [] }])
     expect(await undoAmountIds()).toBe(1)
     await syncOpenings()
-    expect(await paper()).toEqual(paperBefore)
+    expect(await picture()).toEqual(pic)
     expect(await dump()).toEqual(before)
+  })
+
+  it('rachunek z bilansem otwarcia i papierem pod tym samym symbolem: pozycja pominięta, nadanie niczego nie zapisuje', async () => {
+    await createOpening(['B|1'])
+    expect(await importFile(CSV())).toMatch(/3 nowych/)
+    await syncOpenings()
+    const before = await dump()
+    const items = await amountIdPreview()
+    expect(items).toMatchObject([{ account: 'B|1', old: 'ABC', moves: [] }]); expect(items[0].skip).toMatch(/bilans otwarcia/)
+    expect(await applyAmountIds(items)).toBe(0)
+    expect(await dump()).toEqual(before); expect(await getMeta('amountIdUndo', null)).toBeNull()
+  })
+
+  it('operacja dopisana pod identyfikator po nadaniu: cofnięcie wstrzymane, nic nie jest przepisywane; po jej usunięciu cofnięcie działa', async () => {
+    const items = await amountIdPreview()
+    expect(await applyAmountIds(items)).toBe(1)
+    const id = items[0].id
+    const extra = await db.tx.add({ account: 'B|1', date: '2026-12-15', type: 'BUY', symbol: id, quantity: 1, price: 10, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+    expect(await amountUndoStatus()).toMatchObject([{ rename: { to: id }, conflicts: ['po nadaniu pod identyfikator trafiła 1 nowa operacja'] }])
+    expect(await undoAmountIds()).toBe(0)
+    expect((await db.tx.get(extra))!.symbol).toBe(id); expect((await db.snapshots.get('B|1'))!.positions[0].symbol).toBe(id)
+    expect(await getMeta<any[]>('amountIdUndo', [])).toHaveLength(1)
+    await db.tx.delete(extra)
+    expect(await undoAmountIds()).toBe(1)
+    expect((await db.snapshots.get('B|1'))!.positions[0].symbol).toBe('ABC'); expect(await getMeta('reportCosts', {})).toEqual({ 'B|1§ABC': 4500 })
   })
 
   it('dane po nadaniu starszą wersją: kontrola wskazuje przepisany zakup, przywrócenie symbolu naprawia tylko jego', async () => {
