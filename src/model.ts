@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta } from './db'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
-import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, legacyAmountAssets, renameAssets, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename } from './core/assetId'
+import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
@@ -245,26 +245,49 @@ export async function applyAmountIds(items: AmountIdItem[]): Promise<number> {
   await db.transaction('rw', db.snapshots, db.tx, db.meta, db.prices, async () => {
     const data = await assetData()
     const now = legacyAmountAssets(data, () => '')
-    const renames: AssetRename[] = items.filter(i => isAssetId(i.id) && now.some(x => x.account === i.account && x.old === i.old)).map(i => ({ account: i.account, from: i.old, to: i.id }))
-    if (!renames.length) return
-    await writeAssetChanges(renameAssets(data, renames))
+    const renames: AssetRename[] = items.filter(i => isAssetId(i.id) && now.some(x => x.account === i.account && x.old === i.old && !x.skip)).map(i => ({ account: i.account, from: i.old, to: i.id }))
+    const ch = renameAssets(data, renames)
+    if (!ch.done.length) return
+    await writeAssetChanges(ch)
     const prev = await getMeta<AssetRename[]>('amountIdUndo', [])
-    await setMeta('amountIdUndo', [...prev, ...renames])
-    n = renames.length
+    await setMeta('amountIdUndo', [...prev, ...ch.done]) // z id przeniesionych operacji: cofnięcie nie ruszy niczego, co doszło później
+    n = ch.done.length
   })
   return n
 }
-/** Cofa nadanie identyfikatorów: te same zmiany w drugą stronę, tylko dla aktywów, które nadal istnieją pod identyfikatorem. */
+/**
+ * Cofa nadanie identyfikatorów: tylko wpisy i ustawienia zmienione przy nadaniu, tylko dla aktywów, które nadal istnieją pod identyfikatorem.
+ * Pozycja, pod której identyfikatorem coś później dopisano albo zmieniono, zostaje nietknięta (patrz `amountUndoStatus`).
+ */
 export async function undoAmountIds(): Promise<number> {
   let n = 0
   await db.transaction('rw', db.snapshots, db.tx, db.meta, db.prices, async () => {
     const done = await getMeta<AssetRename[]>('amountIdUndo', [])
     const data = await assetData()
-    const back = done.filter(r => canUndoIds(data.snapshots, [r])).map(r => ({ account: r.account, from: r.to, to: r.from }))
+    const live = done.filter(r => canUndoIds(data.snapshots, [r]))
+    const ok = live.filter(r => undoConflicts(data, r).length === 0), blocked = live.filter(r => !ok.includes(r))
+    const back = ok.map(r => ({ ...r, from: r.to, to: r.from }))
     await writeAssetChanges(renameAssets(data, back))
     await db.prices.bulkDelete(back.map(r => r.from))
-    await db.meta.delete('amountIdUndo')
+    if (blocked.length) await setMeta('amountIdUndo', blocked); else await db.meta.delete('amountIdUndo')
     n = back.length
+  })
+  return n
+}
+/** Wykonane nadania z przeszkodami do cofnięcia (pusta lista = można cofnąć). */
+export async function amountUndoStatus(): Promise<{ rename: AssetRename; conflicts: string[] }[]> {
+  const done = await getMeta<AssetRename[]>('amountIdUndo', []), data = await assetData()
+  return done.filter(r => canUndoIds(data.snapshots, [r])).map(rename => ({ rename, conflicts: undoConflicts(data, rename) }))
+}
+/** Kontrola wykonanych nadań: operacje papierów (ISIN albo import) zapisane pod identyfikatorem aktywa kwotowego. */
+export async function misplacedAmountOps(): Promise<MisplacedOps[]> { return misplacedOps(await db.tx.toArray(), await getMeta<AssetRename[]>('amountIdUndo', []), (await assetData()).meta, await db.prices.toArray()) }
+/** Przywraca tym operacjom symbol papieru; aktywo zostaje pod identyfikatorem. Zwraca liczbę zmienionych operacji. */
+export async function restoreMisplaced(g: Pick<MisplacedOps, 'account' | 'id'>, symbol: string): Promise<number> {
+  let n = 0
+  await db.transaction('rw', db.tx, async () => {
+    const ch = restoreOps(await db.tx.toArray(), g, symbol)
+    for (const t of ch) await db.tx.update(t.id, t.changes)
+    n = ch.length
   })
   return n
 }
