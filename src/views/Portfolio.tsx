@@ -174,7 +174,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
       <div className="scroll"><table className="t">
-        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', '% zwrotu kosztu akcji w dywidendach', 'r', 'Dywidendy netto otrzymane od zakupu ÷ koszt zakupu pozycji')}</tr></thead>
+        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', '% zwrotu kosztu akcji w dywidendach', 'r', 'Dywidendy faktycznie otrzymane od zakupu (po podatku zapisanym w operacjach) ÷ koszt zakupu pozycji')}</tr></thead>
         <tbody>
           {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
             <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
@@ -202,7 +202,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}</th><th className={'r ' + sign(tot.gain)}>{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</th>
           <th className="r" data-col="zwrot-dywidendy">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
       </table></div>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „% zwrotu kosztu akcji w dywidendach” = dywidendy po podatku u źródła, otrzymane od najstarszego zakupu pozostającego w pozycji, ÷ koszt zakupu; pod procentem kwota w zł. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Pojawi się w wyniku dopiero po sprzedaży. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „% zwrotu kosztu akcji w dywidendach” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji ÷ koszt zakupu; pod procentem kwota w zł. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
     </div>)
 }
 
