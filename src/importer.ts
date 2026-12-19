@@ -342,7 +342,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const seen = new Map<string, number>()
       const plan = rows.map((r, i) => {
         const account = route.target(`${r.broker}|${r.number}`)
-        const { broker, number, ...rest } = r
+        const { broker, number, signFixed: _fixed, ...rest } = r
         const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
         const k = (seen.get(base) ?? 0) + 1
         seen.set(base, k)
@@ -370,6 +370,13 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         const old = p.k === 1 ? known.get(p.legacy) : undefined
         if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
         fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch } as Tx)
+        if (p.r.signFixed !== undefined) { // A01: wpłata/wypłata ze znakiem przeciwnym do typu – zapisana ze znakiem typu, do wglądu w rejestrze
+          const r = p.r, list = probs.get(p.account) ?? []
+          list.push({ where: `wiersz ${p.i + 2}`, date: r.date, amount: r.amount, currency: r.currency, level: 'warning', extId: p.extId,
+            raw: `${r.date.slice(0, 10)} ${r.type} ${r.signFixed} ${r.currency}${p.k > 1 ? ` (wystąpienie ${p.k})` : ''}`,
+            reason: `zmieniono znak: ${r.type === 'DEPOSIT' ? 'wpłata' : 'wypłata'} ${r.signFixed} zapisana jako ${r.amount} (znak wynika z typu operacji)` })
+          probs.set(p.account, list)
+        }
         perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
       for (const [account, count] of perAccount) await assertNotArchived(account, count)

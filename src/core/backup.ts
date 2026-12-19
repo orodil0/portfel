@@ -34,6 +34,7 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   accountPrices: mapOf(x => isObj(x) && typeof (x as any).price === 'number' && (x as any).price > 0 && typeof (x as any).currency === 'string' && typeof (x as any).asOf === 'string'),
   /** Ostrzeżenia o możliwym podziale akcji odrzucone przez użytkownika (rachunek§symbol§data). */
   splitDismissed: (x: unknown) => Array.isArray(x) && x.every(k => typeof k === 'string'),
+  signOk: (x: unknown) => Array.isArray(x) && x.every(k => typeof k === 'string'),
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach z raportów (rachunek → wpisy). */
   capitalFlows: mapOf(x => Array.isArray(x) && x.every(validEntry)),
   /** #71: rachunek z pliku importu dopisywany do istniejącego rachunku (rachunek z pliku → rachunek docelowy). */
@@ -59,7 +60,7 @@ export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
-  txEdits: 'korekty wpisów z importu', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', capitalFlows: 'wpłaty na rachunki bez historii operacji', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
+  txEdits: 'korekty wpisów z importu', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
 export interface BackupCheck {

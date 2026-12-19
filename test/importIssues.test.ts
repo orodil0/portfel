@@ -88,3 +88,21 @@ describe('#10 B: brak kontroli to nie zgodność', () => {
     expect(alfa.history?.map(h => h.status)).toEqual(['open', 'fixed'])
   })
 })
+
+describe('A01: CSV z wypłatami bez znaku', () => {
+  it('po imporcie wypłaty są ujemne, a rejestr ma tyle ostrzeżeń, ile zmienionych wierszy', async () => {
+    await Promise.all([db.tx.clear(), db.issues.clear(), db.accounts.clear()])
+    const W = (d: string, a: string) => `${d};Dom;Z1;WYPLATA;;;;PLN;;${a};;;\n`
+    const out = await importFile(csv(H + `2026-01-02;Dom;Z1;WPLATA;;;;PLN;;10000;;;\n` + W('2026-02-02', '4000') + W('2026-02-03', '250,50') + W('2026-02-04', '-100'), 'znak.csv'))
+    expect(out).toMatch(/4 nowych/)
+    const rows = await db.tx.where('type').equals('WITHDRAWAL').toArray()
+    expect(rows.map(r => r.amount).sort((a, b) => a - b)).toEqual([-4000, -250.5, -100])
+    expect(rows.every(r => !('signFixed' in r))).toBe(true)
+    const issues = (await db.issues.toArray()).filter(i => /zmieniono znak/.test(i.reason))
+    expect(issues.length).toBe(2)
+    expect(issues.every(i => i.level === 'warning' && !!i.extId)).toBe(true)
+    // ponowny import tego samego pliku niczego nie dubluje
+    expect(await importFile(csv(H + `2026-01-02;Dom;Z1;WPLATA;;;;PLN;;10000;;;\n` + W('2026-02-02', '4000') + W('2026-02-03', '250,50') + W('2026-02-04', '-100'), 'znak.csv'))).toMatch(/0 nowych.*4 już było/)
+    expect((await db.issues.toArray()).filter(i => /zmieniono znak/.test(i.reason)).length).toBe(2)
+  })
+})
