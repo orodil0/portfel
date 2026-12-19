@@ -1269,13 +1269,20 @@ function Transactions({ m }: { m: Model }) {
   // powrót z formularza (Zapisz albo Anuluj) w to samo miejsce listy
   useEffect(() => { if (!edit && scrollBack.current !== null) { window.scrollTo(0, scrollBack.current); scrollBack.current = null } }, [edit])
   useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(s => s && s.id === saved.id && pin === null ? null : s), SAVED_MS); return () => clearTimeout(t) }, [saved, pin])
+  // wyróżnienie gaśnie po chwili od wskazania wpisu; kolejne przeliczenia danych go nie przedłużają
   useEffect(() => {
     if (pin === null) return
-    const el = document.getElementById(`tx-${pin}`)
-    if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }) }
     setFlash(true); setSaved(null)
     const t = setTimeout(() => setFlash(false), HIGHLIGHT_MS) // wpis zostaje na liście, gaśnie tylko wyróżnienie
     return () => clearTimeout(t)
+  }, [pin])
+  // przewinięcie do wskazanego wpisu RAZ – gdy tylko pojawi się na liście; późniejsze przeliczenia modelu nie zabierają już ekranu
+  const scrolled = useRef<number | null>(null)
+  useEffect(() => {
+    if (pin === null) { scrolled.current = null; return }
+    if (scrolled.current === pin) return
+    const el = document.getElementById(`tx-${pin}`)
+    if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); scrolled.current = pin }
   }, [pin, acc, f, m.tx])
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={(id, row, isNew) => {

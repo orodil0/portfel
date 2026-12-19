@@ -94,6 +94,20 @@ export async function getBackupStatus(today = new Date()): Promise<BackupStatus 
   const upTo = mark ? print.ids.filter(i => i <= mark.maxTxId).length : 0
   return { ...backupStatus(mark, print, upTo, today, snooze), at: mark?.at ?? null }
 }
+/** Jak długo wynik stanu kopii służy kolejnym pytającym o ten sam stan danych. */
+export const STATUS_SHARE_MS = 2000
+let sharedStatus: { dep: unknown; mark: unknown; at: number; p: ReturnType<typeof getBackupStatus> } | null = null
+/**
+ * Stan kopii liczony raz dla wszystkich miejsc, które pytają o ten sam stan danych (`dep` – ten sam model, `mark` – ten sam znacznik kopii).
+ * Odcisk danych czyta i serializuje wszystkie tabele (przy 10 tys. operacji setki ms), a przypomnienie i karta kopii pytają jednocześnie.
+ */
+export function sharedBackupStatus(dep: unknown, mark: unknown, now = Date.now()) {
+  if (sharedStatus && sharedStatus.dep === dep && sharedStatus.mark === mark && now - sharedStatus.at < STATUS_SHARE_MS) return sharedStatus.p
+  const p = getBackupStatus()
+  sharedStatus = { dep, mark, at: now, p }
+  p.catch(() => { if (sharedStatus?.p === p) sharedStatus = null })
+  return p
+}
 /** A04: prosi przeglądarkę o trwałe przechowywanie danych (bez tego może je usunąć przy braku miejsca). `ask` = false tylko odczytuje stan. */
 export async function persistStorage(ask = true): Promise<PersistState> {
   const st = typeof navigator !== 'undefined' ? navigator.storage : undefined
