@@ -421,7 +421,9 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const claimed = new Set<number>()
       for (const p of plan) { const t = known.get(p.extId) ?? (p.k === 1 ? known.get(p.legacy) : undefined); if (t) claimed.add(t.id!) }
       const loose = new Map<string, Tx[]>()
-      for (const t of await db.tx.where('account').anyOf(targets).toArray()) {
+      // gdy każdy wiersz pliku jest już rozpoznany dokładnie (zwykłe ponowienie), kandydatów nie trzeba czytać
+      const exactAll = plan.every(p => known.has(p.extId) || (p.k === 1 && known.has(p.legacy)))
+      for (const t of exactAll ? [] : await db.tx.where('account').anyOf(targets).toArray()) {
         // kandydatem jest tylko starszy wpis: zapisany według reguły czasu polskiego ma pewną godzinę, więc inna godzina = inna operacja
         if (!zoneUnsure(t) || claimed.has(t.id!)) continue
         const k = contentKey(t); loose.set(k, [...(loose.get(k) ?? []), t])
