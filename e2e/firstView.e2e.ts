@@ -75,7 +75,38 @@ test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Ra
   expect([...first].sort()).toEqual(['+50,00%', '-10,00%'])
   await head.click()
   await expect(cells).toHaveText([...first].reverse())
-  await expect(table.locator('tfoot th').last()).toHaveText('+20,00%')
+  await expect(table.locator('tfoot th').nth(7)).toHaveText('+20,00%')
   // wiersz wolnych środków ma tyle samo kolumn co pozycje
+  expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
+})
+
+test('aktualne pozycje: „% zwrotu kosztu akcji w dywidendach” – dywidendy netto od zakupu do kosztu, sortowanie, wiersz Razem', async ({ page }) => {
+  await start(page, {
+    accounts: [acc(1, 'Alfa')],
+    tx: [tx('Test|1', '2024-01-10', 'DEPOSIT', { amount: 5000 }),
+      tx('Test|1', '2024-01-15', 'BUY', { symbol: 'AAA.PL', quantity: 10, price: 100 }), tx('Test|1', '2024-01-16', 'BUY', { symbol: 'BBB.PL', quantity: 10, price: 100 }), tx('Test|1', '2024-01-17', 'BUY', { symbol: 'CCC.PL', quantity: 10, price: 100 }),
+      tx('Test|1', '2023-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 500 }), // sprzed zakupu – nie liczy się
+      tx('Test|1', '2024-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 500 }), tx('Test|1', '2024-06-01', 'WHT', { symbol: 'AAA.PL', amount: -95 }),
+      tx('Test|1', '2025-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 700 }), tx('Test|1', '2025-06-01', 'WHT', { symbol: 'AAA.PL', amount: -133 }),
+      tx('Test|1', '2025-06-02', 'DIVIDEND', { symbol: 'BBB.PL', amount: 100 })],
+    prices: ['AAA.PL', 'BBB.PL', 'CCC.PL'].map(symbol => ({ symbol, price: 120, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' })),
+  })
+  const table = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('table')
+  const head = table.getByRole('button', { name: '% zwrotu kosztu akcji w dywidendach' })
+  await expect(head).toBeVisible()
+  const cell = (symbol: string) => table.locator('tbody tr', { hasText: symbol }).locator('td[data-col="zwrot-dywidendy"]')
+  await expect(cell('AAA')).toContainText('97,2%') // (500 − 95 + 700 − 133) ÷ 1000
+  await expect(cell('AAA')).toContainText('972,00 zł')
+  await expect(cell('AAA')).not.toContainText('koszt odzyskany')
+  await expect(cell('BBB')).toContainText('10,0%')
+  await expect(cell('CCC')).toHaveText('—')
+  await expect(table.locator('tfoot th[data-col="zwrot-dywidendy"]')).toContainText('35,7%') // 1072 ÷ 3000
+  // sortowanie: w obu kierunkach pozycja bez dywidend zostaje na końcu
+  await head.click()
+  const order = await table.locator('td[data-col="zwrot-dywidendy"]').allInnerTexts()
+  expect(order[2]).toBe('—')
+  await head.click()
+  const back = await table.locator('td[data-col="zwrot-dywidendy"]').allInnerTexts()
+  expect(back.slice(0, 2)).toEqual(order.slice(0, 2).reverse())
   expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
 })
