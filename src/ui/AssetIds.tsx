@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { db } from '../db'
+import { backupCurrent, db } from '../db'
 import { amountIdPreview, amountUndoStatus, applyAmountIds, misplacedAmountOps, restoreMisplaced, undoAmountIds, useLive, type Model } from '../model'
 import { symLabel, type AssetOp, type MisplacedOps } from '../core/assetId'
 
@@ -37,7 +37,8 @@ export function AssetIdsCard({ m, onBackup }: { m: Model; onBackup: () => Promis
   // stan cofnięcia zależy od stanów, operacji i ustawień – odczyt wszystkich tabel wiąże go z ich zmianami
   const done = useLive(async () => { await Promise.all([db.tx.count(), db.snapshots.count(), db.meta.count()]); return amountUndoStatus() }) ?? []
   const misplaced = useLive(async () => { await db.meta.get('amountIdUndo'); return misplacedAmountOps() }) ?? []
-  const [saved, setSaved] = useState(false)
+  // #135: zielone światło daje tylko potwierdzona kopia zgodna z bieżącymi danymi; zmiana danych po eksporcie je cofa
+  const saved = useLive(async () => { await Promise.all([db.tx.count(), db.accounts.count(), db.snapshots.count(), db.losses.count(), db.meta.count()]); return backupCurrent() }) ?? false
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const undoable = done.length > 0, free = done.filter(d => !d.conflicts.length), blocked = done.filter(d => d.conflicts.length)
@@ -60,8 +61,8 @@ export function AssetIdsCard({ m, onBackup }: { m: Model; onBackup: () => Promis
         <p className="small">Zmienią się: stan rachunku (bieżący i poprzedni) oraz wpis bilansu otwarcia aktywa. Ustawienia rachunku (koszt, data zakupu, cena) przechodzą tylko wtedy, gdy pod tym symbolem nie ma żadnej innej operacji. Zakupy, sprzedaże i pozostałe operacje zapisane pod tym symbolem nie są zmieniane. Wspólna tabela cen i papiery o tym samym symbolu zostają nietknięte. Starsze kopie zapasowe nadal dadzą się wczytać – po przywróceniu ta karta pojawi się ponownie.</p>
         {ready.length < items.length && <p className="small">Pozycje pominięte zostają pod dotychczasowym symbolem. Żeby je przenieść, popraw symbol operacji papieru albo usuń i utwórz ponownie bilans otwarcia rachunku.</p>}
         {ready.length > 0 && <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <button onClick={async () => { await onBackup(); setSaved(true) }} disabled={busy}>1. Pobierz kopię danych</button>
-          <button className="primary" disabled={!saved || busy} title={saved ? undefined : 'Najpierw pobierz kopię danych'} onClick={() => run(() => applyAmountIds(ready), n => `Nadano identyfikatory: ${n}.`)}>2. Nadaj identyfikatory{ready.length < items.length ? ` (${ready.length})` : ''}</button>
+          <button onClick={async () => { await onBackup() }} disabled={busy}>1. Pobierz kopię danych{saved ? ' ✓' : ''}</button>
+          <button className="primary" disabled={!saved || busy} title={saved ? undefined : 'Najpierw zapisz kopię danych – potwierdzoną i zgodną z bieżącym stanem'} onClick={() => run(async () => { if (!(await backupCurrent())) throw new Error('brak potwierdzonej kopii zgodnej z bieżącymi danymi – wykonaj kopię ponownie'); return applyAmountIds(ready) }, n => `Nadano identyfikatory: ${n}.`)}>2. Nadaj identyfikatory{ready.length < items.length ? ` (${ready.length})` : ''}</button>
         </div>}
       </>}
       {!!misplaced.length && <div id="operacje-pod-aktywem">

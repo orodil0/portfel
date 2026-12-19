@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getBackupStatus, getMeta, persistStorage, setMeta } from '../db'
+import { confirmBackup, exportWithMark, getBackupStatus, getMeta, holdBackup, persistStorage, setMeta, verifyBackupFile } from '../db'
+import { OUTCOME_PL, fileDigest, saveFile, type PendingBackup, type SaveEnv, type SaveResult } from '../core/backupSave'
 import { useLive } from '../model'
 import { PERSIST_PL, SNOOZE_DAYS, changesPl, daysPl, type BackupStatus, type PersistState } from '../core/backupState'
 
@@ -54,5 +55,63 @@ export function BackupInfo({ dep, hasData }: { dep: unknown; hasData: boolean })
       {persist && <p className={'small ' + (persist === 'granted' ? 'muted' : 'warn')} id="stan-przechowywania">{PERSIST_PL[persist]}{' '}
         {persist === 'denied' && <button className="small" onClick={ask}>Poproś ponownie</button>}</p>}
     </>
+  )
+}
+
+/** Zapis w tej przeglądarce: okno „Zapisz jako”, gdy istnieje (potwierdza zapis), inaczej zwykłe pobieranie (bez potwierdzenia). */
+const browserEnv = (): SaveEnv => ({
+  pick: typeof (window as any).showSaveFilePicker === 'function'
+    ? (name: string) => (window as any).showSaveFilePicker({ suggestedName: name, types: [{ description: 'Kopia danych (JSON)', accept: { 'application/json': ['.json'] } }] })
+    : undefined,
+  anchor: (name, text) => {
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
+    a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60_000)
+  },
+})
+
+const listeners = new Set<(r: SaveResult | null) => void>()
+const tell = (r: SaveResult | null) => listeners.forEach(f => f(r))
+
+/**
+ * #135: eksport kopii z jawnym wynikiem. Datę ostatniej kopii zmienia tylko potwierdzony zapis;
+ * anulowanie i błąd nie zmieniają niczego, a pobranie bez potwierdzenia czeka na wskazanie pliku.
+ */
+export async function runBackup(prefix = 'portfel', env: SaveEnv = browserEnv()): Promise<SaveResult> {
+  const { text, mark } = await exportWithMark()
+  const r = await saveFile(`${prefix}_${mark.at.slice(0, 10)}.json`, text, env)
+  if (r.outcome === 'saved') await confirmBackup(mark)
+  else if (r.outcome === 'unknown') await holdBackup({ name: r.name, fileDigest: fileDigest(text), mark })
+  tell(r)
+  return r
+}
+
+/** Wynik ostatniego eksportu i kopia czekająca na potwierdzenie – widoczne w każdej zakładce. */
+export function BackupOutcome() {
+  const [last, setLast] = useState<SaveResult | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const pending = useLive(() => getMeta<PendingBackup | null>('backupPending', null))
+  useEffect(() => { const f = (r: SaveResult | null) => { setLast(r); setMsg(null) }; listeners.add(f); return () => { listeners.delete(f) } }, [])
+  const check = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      const res = await verifyBackupFile(await file.text())
+      setLast(null)
+      setMsg(res === 'confirmed' ? `Kopia potwierdzona: ${file.name}. Plik zawiera Twoje dane finansowe – trzymaj go w bezpiecznym miejscu.` : res === 'mismatch' ? `Plik ${file.name} nie jest tą kopią – ma inną treść. Wskaż plik pobrany przed chwilą albo wykonaj kopię ponownie.` : 'Żadna kopia nie czeka na potwierdzenie.')
+    } catch (e: any) { setMsg(`Nie udało się odczytać pliku: ${String(e?.message ?? e)}`) }
+  }
+  if (!pending && !last && !msg) return null
+  return (
+    <div className={'card ' + (pending || last?.outcome === 'error' ? 'warn' : '')} id="wynik-kopii" role="status" data-outcome={pending ? 'unknown' : last?.outcome ?? ''}>
+      {pending ? <>
+        <b>Kopia niepotwierdzona</b>
+        <p className="small">Pobieranie pliku <b>{pending.name}</b> zostało zlecone, ale ta przeglądarka nie potwierdza, czy plik powstał (pobranie mogło zostać zablokowane albo anulowane). Do czasu potwierdzenia data ostatniej kopii się nie zmienia. Sprawdź folder pobranych plików i wskaż ten plik – porównam jego treść z wyeksportowanymi danymi. Plik zawiera Twoje dane finansowe.</p>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+          <label className="btn primary">Wskaż zapisany plik<input type="file" accept=".json,application/json" hidden data-verify onChange={e => { check(e.target.files?.[0]); e.target.value = '' }} /></label>
+          <button onClick={() => setMeta('backupPending', null).then(() => { setLast(null); setMsg('Kopia odrzucona. Data ostatniej kopii się nie zmieniła.') })}>Nie mam tego pliku</button></div>
+      </> : last && last.outcome !== 'unknown' && !msg && <p className="small" style={{ margin: 0 }}>{OUTCOME_PL[last.outcome](last)}</p>}
+      {msg && <p className="small" style={{ marginBottom: 0 }}>{msg}</p>}
+      {!pending && <button className="small" aria-label="Zamknij komunikat o kopii" onClick={() => { setLast(null); setMsg(null) }}>Zamknij</button>}
+    </div>
   )
 }
