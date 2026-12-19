@@ -29,6 +29,8 @@ export interface Model {
   engine: TaxEngine
   /** Ten sam rejestr, ale wszystkie rachunki jako zwykłe – do porównania z IKE/IKZE/OKI. */
   hypo: TaxEngine
+  /** Ten sam rachunek podatkowy liczony wyłącznie metodą FIFO – tylko gdy jakaś sprzedaż wskazała inną partię (wybór pozycji w XTB). */
+  fifo?: TaxEngine
   accounts: Map<string, Account>
   holdings: (Holding & Cls)[]
   snapshots: Snapshot[]
@@ -151,6 +153,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
     try {
       const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource)
       const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource)
+      const fifo = engine.sales.some(s => s.picked) ? new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource, true) : undefined
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
@@ -161,7 +164,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
       performance(engine, txIn, holdings, fx, () => true, today, reports, capital, capitalConfirmed) // próba: salda gotówki i raportów też wymagają kursów
       await saveFx()
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, capitalConfirmed, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fifo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, capitalConfirmed, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       if (!ccy) throw e

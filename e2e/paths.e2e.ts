@@ -127,3 +127,25 @@ test('16: telefon 390 px – wartość portfela, pasek widoku i zakładki widocz
     expect(await inView('nav.tabbar'), `pasek zakładek po przejściu na ${name.source}`).toBe(true)
   }
 })
+
+test('podatek: sprzedaż wskazanej pozycji XTB – koszt według tej pozycji i porównanie z FIFO', async ({ page }) => {
+  const x = (date: string, type: string, pos: string, price: number) => tx(A, date, type, { symbol: 'AAA.PL', quantity: 10, price, source: 'xtb', note: `pozycja ${pos}` })
+  await start(page, {
+    accounts: [acc(1, 'Alfa')],
+    tx: [tx(A, '2026-01-02', 'DEPOSIT', { amount: 10_000 }), x('2026-01-05', 'BUY', '1', 100), x('2026-02-05', 'BUY', '2', 300), x('2026-03-05', 'SELL', '2', 350)],
+    prices: [price('AAA.PL', 350)],
+  })
+  // w pozycji zostaje pierwsza partia: koszt 1000 zł, nie 3000 zł
+  const open = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) })
+  await expect(open.locator('tbody tr').first()).toContainText('1000,00 zł')
+  await tab(page, /Podatek/)
+  const card = page.locator('#wybor-pozycji')
+  await expect(card).toContainText('Sprzedaż wskazanych pozycji (XTB): 1')
+  const rows = card.locator('tbody tr')
+  await expect(rows.nth(0)).toContainText('3000,00 zł') // koszt wskazanej pozycji
+  await expect(rows.nth(0)).toContainText('500,00 zł') // dochód
+  await expect(rows.nth(1)).toContainText('1000,00 zł') // FIFO: koszt najstarszej
+  await expect(rows.nth(1)).toContainText('2500,00 zł')
+  await expect(rows.nth(2)).toContainText('-380,00 zł') // 19% × (500 − 2500)
+  await expect(page.locator('.kpis')).toContainText('500,00 zł')
+})

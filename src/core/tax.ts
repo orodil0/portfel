@@ -1,6 +1,6 @@
 /**
  * Silnik podatkowy (stan prawny 2026 – weryfikuj co roku):
- * - FIFO w ramach rachunku (art. 24 ust. 10 ustawy o PIT),
+ * - FIFO w ramach rachunku (art. 24 ust. 10 i art. 30b ust. 7 ustawy o PIT); sprzedaż XTB ze wskazaną pozycją zdejmuje tę pozycję,
  * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
  * - IKE/IKZE/OKI poza PIT-38,
  * - strata: 5 kolejnych lat, max 50% straty w roku,
@@ -8,7 +8,7 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
-import { addLot, takeLots, txOrder, type Lot, splitLots } from './lots'
+import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
 
 export const RATE = 0.19
@@ -17,6 +17,8 @@ const EPS = 1e-9
 const rnd = (x: number) => Math.floor(x + 0.5)
 
 export interface Sale { year: number; date: string; account: string; broker: string; wrapper: string; symbol: string; quantity: number; revenue: number; cost: number; income: number; firstLot?: string; currency: string; rate: number
+  /** Sprzedaż wskazała partię inną niż najstarsza (wybór pozycji w XTB) – koszt różni się od FIFO. */
+  picked?: boolean
   /** W walucie transakcji: przychód, koszt (z prowizją przy zakupie i sprzedaży) i zysk. null, gdy partie kupiono w innej walucie. */
   revenueCcy: number; costCcy: number | null; incomeCcy: number | null }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
@@ -53,7 +55,9 @@ export class TaxEngine {
 
   constructor(private tx: Tx[], private accounts: Map<string, Account>, private fx: FX, private prices: Map<string, Price>, private losses: Loss[],
     /** Źródło dywidend potwierdzone przez użytkownika: symbol → kraj (#61). */
-    private divSource: Record<string, DivSource> = {}) {
+    private divSource: Record<string, DivSource> = {},
+    /** true = zawsze najstarsze partie, bez względu na wskazanie brokera – do porównania metod. */
+    private fifoOnly = false) {
     this.run()
   }
 
@@ -71,17 +75,17 @@ export class TaxEngine {
       if (r.type === 'BUY') {
         const rate = this.fx.rate(r.currency, r.date)
         const total = r.quantity * r.price + r.fee
-        addLot(this.lots, key, { date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency })
+        addLot(this.lots, key, { date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency, id: lotIdOf(r) })
       } else if (r.type === 'SELL') {
         const rate = this.fx.rate(r.currency, r.date)
-        const { used, missing: need } = takeLots(this.lots, key, r.quantity)
+        const { used, missing: need, picked } = takeLots(this.lots, key, r.quantity, this.fifoOnly ? undefined : lotIdOf(r))
         let cost = 0, costCcy: number | null = 0
         for (const u of used) { cost += u.qty * u.unitPln; costCcy = costCcy === null || u.currency !== r.currency ? null : costCcy + u.qty * u.unitCcy }
         const first: string | undefined = used[0]?.date
         if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
         const revenue = r.quantity * r.price * rate, fee = r.fee * rate
         this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
-          symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate,
+          symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate, ...(picked ? { picked } : {}),
           revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
