@@ -1,5 +1,5 @@
 /** Dzienny plik notowań w aplikacji: pobieranie, pamięć podręczna w IndexedDB i ceny bieżące pozycji. */
-import { db, getMeta, setMeta } from './db'
+import { db, FEED_PRICE_SOURCE, getMeta, setMeta } from './db'
 import { feedIndex, feedLookup, feedSeries, feedVersion, type FeedIndex, type FeedLookup } from './core/sources/feed'
 import { eurostatHicp } from './core/sources/eurostat'
 import type { Series } from './core/sources/types'
@@ -99,7 +99,7 @@ export async function syncPrices(symbols: string[]) {
   found.forEach((x, i) => {
     const cur = current[i]
     if (cur && cur.asOf.slice(0, 10) >= x.last.date) return
-    puts.push({ symbol: x.s, price: x.last.value, currency: x.currency ?? cur?.currency ?? 'PLN', asOf: x.last.date, source: 'notowania' })
+    puts.push({ symbol: x.s, price: x.last.value, currency: x.currency ?? cur?.currency ?? 'PLN', asOf: x.last.date, source: FEED_PRICE_SOURCE })
   })
   if (puts.length) await db.prices.bulkPut(puts)
   return puts.length
