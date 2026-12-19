@@ -87,7 +87,8 @@ export default function App() {
   const [stale, setStale] = useState(false)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await modelInputs(); return Math.random() })
+  // #70: obserwator oddaje odczytane dane – przeliczenie korzysta z nich zamiast czytać historię drugi raz
+  const stamp = useLive(modelInputs)
   const hadModel = useRef(false)
   // #20: pozostałości po przerwanym próbnym odtworzeniu kopii (zamknięta karta) usuwamy przy starcie
   useEffect(() => { void cleanupTrials() }, [])
@@ -97,7 +98,7 @@ export default function App() {
     setBusy(true)
     // A03: seria zmian danych (import, notowania, kilka zapisów pod rząd) daje jedno przeliczenie, nie jedno na każdy zapis
     const timer = setTimeout(() => {
-      buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
+      buildModel(db, stamp).then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
         .catch(e => { if (id === buildSeq) { setErr(String(e)); setStale(true) } }).finally(() => { if (id === buildSeq) setBusy(false) })
     }, hadModel.current ? REBUILD_DELAY_MS : 0)
     hadModel.current = true
