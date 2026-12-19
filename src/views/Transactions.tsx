@@ -1,0 +1,216 @@
+import { csvFile } from '../core/csvOut'
+import { symLabel } from '../core/assetId'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { activeAccounts } from '../core/accounts'
+import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from '../core/validate'
+import { SignCheckCard } from '../ui/SignCheck'
+import { YearEdgeCard } from '../ui/YearEdge'
+import { db } from '../db'
+import { useLive, type Model } from '../model'
+import { TX_PL, TX_TYPES, type ImportIssue, type Tx, type TxType } from '../core/types'
+import { n2, qty, date } from '../fmt'
+import { offerUndo } from '../ui/Undo'
+import { defaultAccount } from '../core/txDefaults'
+import { download } from './shared'
+
+/* ------------------------------------------------------------------ transakcje */
+export const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+
+/** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
+export async function deleteTx(id: number) {
+  const row = await db.tx.get(id)
+  if (!row) return
+  await db.tx.delete(id)
+  offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
+}
+export async function deleteLoss(year: number) {
+  const row = await db.losses.get(year)
+  if (!row) return
+  await db.losses.delete(year)
+  offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
+}
+
+export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx, isNew: boolean) => void }) {
+  const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
+  const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
+  // zalecenie 01: waluta nowej operacji podąża za rachunkiem, dopóki użytkownik nie zmieni jej ręcznie
+  const [ccyTouched, setCcyTouched] = useState(false)
+  const set = (k: keyof Tx, v: any) => { if (k === 'currency') setCcyTouched(true); setT(k === 'account' && !t.id && !ccyTouched && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v }) }
+  const target = m.accounts.get(t.account)
+  const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
+  const [err, setErr] = useState<string | null>(null)
+  // A01: kwotę wpisuje się zawsze bez znaku – znak wynika z typu; „zwrot lub korekta” odwraca go tam, gdzie to dozwolone, przelew ma kierunek
+  const flippable = FLIPPABLE.includes(t.type), transfer = t.type === 'TRANSFER'
+  const [flip, setFlip] = useState(() => FLIPPABLE.includes(init.type) && oppositeSign(init))
+  const [out, setOut] = useState(() => init.amount < 0)
+  const amountOf = (v: number) => transfer ? Math.abs(v) * (out ? -1 : 1) : signedAmount(t.type, v, flip)
+  const effect = amountOf(t.amount || 1) < 0 ? 'zmniejszy gotówkę na rachunku' : 'zwiększy gotówkę na rachunku'
+  // #107: podział nie przechowuje kwoty, ceny ani prowizji – zanim zapis je wyzeruje, pokazujemy, co zniknie
+  const zeroed = split ? splitCashFields(t as unknown as Record<string, unknown>) : []
+  const save = async () => {
+    try {
+      // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
+      const { at: _at, ...clean } = t
+      const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : cashType ? { amount: amountOf(t.amount) } : {}) }
+      const probs = txProblems(row as unknown as Record<string, unknown>)
+      if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
+      if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
+      const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
+      onSaved?.(id, { ...row, id } as Tx, !t.id)
+      onDone()
+    } catch (e: any) { setErr(e.message) }
+  }
+  return (
+    <div className="card form">
+      <h3>{t.id ? 'Edytuj transakcję' : target ? `Nowa transakcja na: ${target.label}` : 'Nowa transakcja'}</h3>
+      <label>Rachunek<select value={t.account} onChange={e => set('account', e.target.value)}>
+        {!target && <option value="">— Wybierz rachunek —</option>}
+        {[...m.accounts.values()].filter(a => !a.archived || a.key === t.account).map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select></label>
+      {m.accounts.get(t.account)?.archived && <p className="small warn">Rachunek jest w archiwum. Zmiana jego historii zmienia też podatek i wyniki z przeszłości.</p>}
+      <div className="two">
+        <label>Typ<select value={t.type} onChange={e => set('type', e.target.value as TxType)}>{TX_TYPES.map(x => <option key={x} value={x}>{TX_PL[x]}</option>)}</select></label>
+        <label>Data<input type="datetime-local" value={t.date} onChange={e => set('date', e.target.value)} /></label>
+      </div>
+      <div className="two">
+        <label>Symbol<input value={t.symbol ?? ''} onChange={e => set('symbol', e.target.value)} placeholder="np. CDR.PL, IUSA" /></label>
+        <label>Waluta<select value={t.currency} onChange={e => set('currency', e.target.value)}>{['PLN', 'EUR', 'USD', 'GBP', 'CHF'].map(c => <option key={c}>{c}</option>)}</select></label>
+      </div>
+      {split ? <label>Ile nowych akcji za 1 starą (podział 1:10 = 10, scalenie 10:1 = 0,1)<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} />
+        <span className="small muted">Podział zmienia liczbę sztuk we wszystkich partiach kupionych wcześniej na tym rachunku; koszt i daty zakupu zostają. Wpisz datę pierwszego dnia notowań po podziale.</span></label>
+      : !cashType ? <div className="three">
+        <label>Ilość<input type="number" inputMode="decimal" value={t.quantity} onChange={e => set('quantity', +e.target.value)} /></label>
+        <label>Cena<input type="number" inputMode="decimal" value={t.price} onChange={e => set('price', +e.target.value)} /></label>
+        <label>Prowizja<input type="number" inputMode="decimal" value={t.fee} onChange={e => set('fee', +e.target.value)} /></label>
+      </div> : <><label>Kwota (bez znaku – {effect})<input type="number" inputMode="decimal" min={0} value={Math.abs(t.amount)} onChange={e => set('amount', Math.abs(+e.target.value))} /></label>
+        {flippable && <label className="check"><input type="checkbox" checked={flip} onChange={e => setFlip(e.target.checked)} /> Zwrot lub korekta (odwraca znak kwoty)</label>}
+        {transfer && <label>Kierunek przelewu<select value={out ? 'out' : 'in'} onChange={e => setOut(e.target.value === 'out')}><option value="in">przychodzący (środki przyszły na rachunek)</option><option value="out">wychodzący (środki wyszły z rachunku)</option></select></label>}</>}
+      <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
+      {zeroed.length > 0 && <p className="small warn">⚠ Zapis wyzeruje: {zeroed.map(z => `${z.label} ${n2(z.value)} ${t.currency}`).join(', ')}. Podział zmienia tylko liczbę sztuk, więc te wartości już teraz nie wchodzą do wyliczeń. Jeśli to była osobna operacja pieniężna (np. wypłata za ułamki akcji), zanotuj kwotę i dodaj ją osobną operacją – po zapisie nie będzie jej tutaj widać.</p>}
+      {err && <p className="small warn">⚠ {err}</p>}
+      <div className="row">
+        {t.id && t.source !== 'xtb' && <button className="danger push" onClick={async () => { await deleteTx(t.id!); onDone() }}>Usuń</button>}
+        <button className={t.id && t.source !== 'xtb' ? '' : 'push'} onClick={onDone}>Anuluj</button>
+        <button className="primary" onClick={save} disabled={!target} title={target ? '' : 'Najpierw wybierz rachunek'}>{t.id || !target ? 'Zapisz' : `Zapisz na ${target.label}`}</button></div>
+    </div>
+  )
+}
+
+const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowano', warning: 'zaimportowano – sprawdź', mismatch: 'niezgodność z raportem' }
+const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
+const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
+  db.issues.update(i.id!, { status, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
+
+/** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
+function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
+  const all = useLive(() => db.issues.toArray()) ?? []
+  const [show, setShow] = useState<'open' | 'all'>('open')
+  if (!all.length) return null
+  const open = all.filter(i => i.status === 'open')
+  const list = (show === 'open' ? open : all).sort((a, b) => (a.file + a.where).localeCompare(b.file + b.where, 'pl', { numeric: true }))
+  const exportCsv = () => download('rejestr_importu.csv', csvFile(['plik', 'broker', 'rachunek', 'miejsce w pliku', 'data', 'papier', 'kwota', 'waluta', 'rodzaj', 'powód', 'treść wiersza', 'status', 'import'],
+    all.map(i => [i.file, i.broker, i.account ? m.engine.label(i.account) : '', i.where, i.date?.slice(0, 10), i.symbol, i.amount, i.currency, LEVEL_PL[i.level], i.reason, i.raw, STATUS_PL[i.status], i.at.slice(0, 16)])), 'text/csv')
+  return (
+    <div className={`card${open.length ? ' warn' : ''}`}>
+      <div className="row"><h3>Do poprawy ({open.length})</h3>
+        <select value={show} onChange={e => setShow(e.target.value as any)}><option value="open">otwarte</option><option value="all">wszystkie ({all.length})</option></select>
+        <button onClick={exportCsv}>Eksport CSV</button></div>
+      {!list.length && <p className="small muted">Brak otwartych problemów.</p>}
+      {list.slice(0, 100).map(i => (
+        <div key={i.id} className="issue small">
+          <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
+          <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${symLabel(i.symbol)}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
+          <code className="raw">{i.raw}</code>
+          {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {['BUY', 'SELL'].includes(i.proposal.type) ? <>{i.proposal.quantity ? `${qty(i.proposal.quantity)} × ` : ''}{i.proposal.symbol}{i.proposal.quantity ? ` po ${n2(i.proposal.price)} ${i.proposal.currency}` : ' (ilość i cena do uzupełnienia)'}</> : <>{n2(i.proposal.amount)} {i.proposal.currency}</>} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
+          <div className="row">
+            {i.status === 'open' ? <>
+              {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
+              {i.account && !i.proposal && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
+              <button onClick={() => setStatus(i, 'fixed', 'oznaczone przez Ciebie jako poprawione')}>Poprawione</button>
+              <button onClick={() => setStatus(i, 'ignored', 'pominięte przez Ciebie')}>Pomiń</button>
+            </> : <button onClick={() => setStatus(i, 'open', 'otwarte ponownie przez Ciebie')}>Otwórz ponownie</button>}
+            {(i.history?.length ?? 0) > 1 && <details className="small"><summary>Historia ({i.history!.length})</summary>{i.history!.map((h, j) => <div key={j}>{date(h.at)} · {STATUS_PL[h.status]} · {h.why}</div>)}</details>}
+          </div>
+        </div>))}
+    </div>
+  )
+}
+
+/** Zalecenie 01: jak długo widać potwierdzenie zapisu i wyróżnienie pokazanego wpisu. */
+const SAVED_MS = 8000, HIGHLIGHT_MS = 2000
+export function Transactions({ m }: { m: Model }) {
+  const [edit, setEdit] = useState<Tx | null>(null)
+  const [fixing, setFixing] = useState<ImportIssue | null>(null)
+  const [f, setF] = useState('')
+  const [acc, setAcc] = useState('')
+  const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
+    .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
+  // zalecenie 01: nowa operacja trafia na rachunek z filtra listy; przy wielu rachunkach bez filtra formularz prosi o wybór
+  const first = defaultAccount({ filter: acc, accounts: m.accounts.values() })
+  const anyActive = activeAccounts(m.accounts.values()).length > 0
+  const [saved, setSaved] = useState<{ id: number; text: string; account: string } | null>(null)
+  const [pin, setPin] = useState<number | null>(null), [flash, setFlash] = useState(false)
+  const scrollBack = useRef<number | null>(null)
+  const open = (t: Tx) => { scrollBack.current = window.scrollY; setEdit(t) }
+  const show = () => {
+    if (!saved) return
+    // wpis musi być na liście: filtr rachunku i wyszukiwarka nie mogą go ukrywać
+    if (acc && acc !== saved.account) setAcc(saved.account)
+    setF(''); setPin(saved.id); scrollBack.current = null
+  }
+  // powrót z formularza (Zapisz albo Anuluj) w to samo miejsce listy
+  useEffect(() => { if (!edit && scrollBack.current !== null) { window.scrollTo(0, scrollBack.current); scrollBack.current = null } }, [edit])
+  useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(s => s && s.id === saved.id && pin === null ? null : s), SAVED_MS); return () => clearTimeout(t) }, [saved, pin])
+  // wyróżnienie gaśnie po chwili od wskazania wpisu; kolejne przeliczenia danych go nie przedłużają
+  useEffect(() => {
+    if (pin === null) return
+    setFlash(true); setSaved(null)
+    const t = setTimeout(() => setFlash(false), HIGHLIGHT_MS) // wpis zostaje na liście, gaśnie tylko wyróżnienie
+    return () => clearTimeout(t)
+  }, [pin])
+  // przewinięcie do wskazanego wpisu RAZ – gdy tylko pojawi się na liście; późniejsze przeliczenia modelu nie zabierają już ekranu
+  const scrolled = useRef<number | null>(null)
+  useEffect(() => {
+    if (pin === null) { scrolled.current = null; return }
+    if (scrolled.current === pin) return
+    const el = document.getElementById(`tx-${pin}`)
+    if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); scrolled.current = pin }
+  }, [pin, acc, f, m.tx])
+  if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
+    onSaved={(id, row, isNew) => {
+      setPin(null)
+      setSaved({ id, account: row.account, text: `Zapisano: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} · ${['BUY', 'SELL'].includes(row.type) ? `${qty(row.quantity)} × ${n2(row.price)} ${row.currency}` : row.type === 'SPLIT' ? '' : `${n2(row.amount)} ${row.currency}`} na ${m.accounts.get(row.account)?.label ?? row.account}` })
+      if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id, history: [...(fixing.history ?? []), { at: new Date().toISOString(), status: 'fixed', why: 'poprawione transakcją z propozycji' }] }) }} />
+  const fix = (i: ImportIssue) => {
+    setFixing(i)
+    if (i.proposal) { const { label, ...p } = i.proposal; open({ ...p, account: i.account!, note: p.note?.includes(i.file) ? p.note : `${p.note} · ${i.file}` }); return }
+    open({ ...blank(i.account && m.accounts.has(i.account) ? i.account : first ?? ''), type: i.amount !== undefined && !i.symbol ? (i.amount < 0 ? 'FEE' : 'DEPOSIT') : 'BUY',
+      date: i.date ?? new Date().toISOString(), symbol: i.symbol ?? '', amount: i.amount ?? 0, currency: i.currency ?? 'PLN',
+      note: `korekta importu: ${i.file}, ${i.where}` })
+  }
+  return (
+    <>
+      <SignCheckCard m={m} keep={() => true} />
+      <Issues m={m} onFix={fix} />
+      <YearEdgeCard m={m} onShow={t => { if (acc && acc !== t.account) setAcc(t.account); setF(''); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
+      {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
+        <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
+      <div className="card row">
+        <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
+        <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
+          {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
+        <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w zakładce Więcej' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
+      </div>
+      <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
+      {acc && m.accounts.get(acc)?.archived && <p className="small warn">Rachunek „{m.accounts.get(acc)!.label}” jest w archiwum – nowy wpis {first ? `trafi na ${m.accounts.get(first)?.label}` : 'wymaga wyboru innego rachunku w formularzu'}.</p>}
+      <div className="card list">
+        {(pin !== null && !list.slice(0, 300).some(t => t.id === pin) ? [...list.filter(t => t.id === pin), ...list.slice(0, 300)] : list.slice(0, 300)).map(t => (
+          <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : undefined} className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
+            <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
+            <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
+              {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
+          </div>
+        ))}
+      </div>
+    </>
+  )
+}

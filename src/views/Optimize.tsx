@@ -1,0 +1,57 @@
+import { symLabel } from '../core/assetId'
+import { useEffect, useState } from 'react'
+import { type Model } from '../model'
+import { zl, qty, date, sign } from '../fmt'
+import { YEAR } from './shared'
+
+/* ------------------------------------------------------------------ optymalizacja */
+export function Optimize({ m }: { m: Model }) {
+  const p = m.engine.pit38(YEAR)
+  const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
+  const losses = taxed.filter(h => h.gain! < 0)
+  const room = Math.max(0, p.income - p.lossDeduction)
+  const usable = Math.min(-losses.reduce((s, h) => s + h.gain!, 0), room)
+  const [sel, setSel] = useState(0)
+  const h = m.holdings[sel]
+  const [q, setQ] = useState<number | ''>('')
+  const [price, setPrice] = useState<number | ''>('')
+  useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? '') }, [sel, h?.symbol])
+  // #74: pozycja znana tylko z raportu nie ma partii zakupu – zamiast „brakuje sztuk w rejestrze” wyjaśniamy to przed symulacją
+  const reportOnly = !!h?.fromReport
+  const sim = h && !reportOnly && q !== '' && price !== '' ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
+  return (
+    <>
+      <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {zl(p.income)}, podatek {zl(p.taxTotal)}.</p>
+        <div className="kpis">
+          <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
+          <div className="kpi hl"><span>Maks. oszczędność</span><b>{zl(usable * 0.19)}</b></div>
+        </div>
+        <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić
+          (uwaga na prowizje i spread). Wycena po bieżących kursach.</p></div>
+      <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
+        <div className="list">{taxed.map(x => (
+          <div key={x.account + x.symbol} className="row"><div><b>{symLabel(x.symbol)}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
+            <div className="right"><b className={sign(x.gain)}>{zl(x.gain)}</b><div className="small muted">podatek {zl(x.gain! * 0.19)}</div></div></div>))}</div></div>
+      <div className="card"><h3>Co jeśli sprzedam?</h3>
+        <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
+          {m.holdings.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
+        <div className="two">
+          <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} /></label>
+          <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} /></label>
+        </div>
+        {reportOnly && h && <div className="held small" id="symulacja-raport">
+          <p><b>Tej pozycji nie da się zasymulować.</b> „{symLabel(h.symbol)}” na rachunku {h.label} jest znana tylko z raportu stanu z {date(h.fromReport!)}. Aplikacja nie ma historii jej zakupu, więc nie zna dat ani kosztu partii, od których zależą dochód i podatek.</p>
+          <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
+        </div>}
+        {sim && <div className="kpis">
+          <div className="kpi"><span>Przychód</span><b>{zl(sim.revenue)}</b></div>
+          <div className="kpi"><span>Dochód</span><b className={sign(sim.gain)}>{zl(sim.gain)}</b></div>
+          <div className="kpi hl"><span>Zmiana podatku</span><b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b></div>
+        </div>}
+        {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
+        {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze – uzupełnij historię.</p>}
+        {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
+      </div>
+    </>
+  )
+}
