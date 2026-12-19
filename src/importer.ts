@@ -227,16 +227,26 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
   distinct?: string[] }
 
 /** Identyfikatory wierszy CSV na rachunkach docelowych: skrót treści z rachunkiem i licznik wystąpień identycznych wierszy (#2 A). */
-function csvIds(rows: CsvRow[], target: (key: string) => string) {
-  const seen = new Map<string, number>()
+function csvIds(rows: CsvRow[], target: (key: string) => string): { account: string; k: number; extId: string; legacy: string; deviceId?: string; deviceLegacy?: string }[] {
+  const seen = new Map<string, number>(), seenDev = new Map<string, number>()
   return rows.map(r => {
     const account = target(`${r.broker}|${r.number}`)
     const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
     const k = (seen.get(base) ?? 0) + 1
     seen.set(base, k)
-    return { account, k, extId: `csv2:${base}:${k}`, legacy: 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
+    const out = { account, k, extId: `csv2:${base}:${k}`, legacy: 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
+    if (!r.dateDevice) return out
+    // #52: identyfikatory, jakie ten wiersz dostał przy imporcie sprzed reguły czasu polskiego na tym urządzeniu (data w strefie urządzenia)
+    const dev = hash([account, r.dateDevice, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
+    const kd = (seenDev.get(dev) ?? 0) + 1
+    seenDev.set(dev, kd)
+    return { ...out, deviceId: `csv2:${dev}:${kd}`, deviceLegacy: 'csv:' + hash([account, r.dateDevice, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
   })
 }
+/** Treść operacji bez daty – do rozpoznania tej samej operacji zapisanej z inną godziną (#52). */
+const contentKey = (t: Pick<Tx, 'account' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency' | 'fee'>) => [t.account, t.type, t.symbol ?? '', t.quantity, t.price, t.amount, t.currency, t.fee].join('|')
+/** Największa różnica między czasem polskim a dowolną strefą świata; strefy różnią się o wielokrotność kwadransa. */
+const ZONE_SPAN_MS = 14 * 3_600_000, QUARTER_MS = 900_000
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -380,7 +390,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     if (detectMbankCsv(text)) return importMbank(text, file.name)
     const rows = parseCsv(text)
     const batch = hash(text)
-    let n = 0, same = 0, warn = 0, skipped = 0
+    let n = 0, same = 0, warn = 0, skipped = 0, held = 0
     // #71 C: nowy rachunek z pliku może być historią rachunku dodanego ręcznie – pytamy przed zapisem, a odpowiedź pamiętamy
     const route = await routeAccounts(file, rows, opt.accounts, opt.distinct)
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
@@ -389,10 +399,24 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     await atomic(async () => {
       const ids = csvIds(rows, route.target)
       const plan = rows.map((r, i) => {
-        const { broker, number, signFixed: _fixed, ...rest } = r
+        const { broker, number, signFixed: _fixed, dateDevice: _device, ...rest } = r
         return { i, r, rest, ...ids[i] }
       })
-      const known = new Map((await db.tx.where('extId').anyOf([...plan.map(p => p.extId), ...plan.map(p => p.legacy)]).toArray()).map(t => [t.extId!, t]))
+      const known = new Map((await db.tx.where('extId').anyOf(plan.flatMap(p => [p.extId, p.legacy, ...(p.deviceId ? [p.deviceId, p.deviceLegacy!] : [])])).toArray()).map(t => [t.extId!, t]))
+      // #52: operacje z plików CSV na tych rachunkach, których żaden wiersz tego pliku nie rozpoznaje po identyfikatorze –
+      // kandydaci na „tę samą operację zapisaną z inną godziną” (import na urządzeniu w innej strefie czasowej)
+      const targets = [...new Set(plan.map(p => p.account))]
+      const loose = new Map<string, Tx[]>()
+      for (const t of await db.tx.where('account').anyOf(targets).toArray()) {
+        if (t.source !== 'csv' || known.has(t.extId!)) continue
+        const k = contentKey(t); loose.set(k, [...(loose.get(k) ?? []), t])
+      }
+      const claimed = new Set<number>()
+      /** Zapisana operacja o tej samej treści i godzinie różnej o wielokrotność kwadransa, najwyżej o 14 godzin. */
+      const shifted = (account: string, r: CsvRow): Tx | undefined => (loose.get(contentKey({ ...r, account })) ?? []).find(t => {
+        const d = Math.abs(Date.parse(t.date) - Date.parse(r.date))
+        return !claimed.has(t.id!) && d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0
+      })
       const probs = new Map<string, ImportProblem[]>()
       const fresh: Tx[] = [], perAccount = new Map<string, number>(), migrate: [number, Partial<Tx>][] = []
       for (const p of plan) {
@@ -413,6 +437,23 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         }
         const old = p.k === 1 ? known.get(p.legacy) : undefined
         if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
+        // #52: wiersz zaimportowany wcześniej na tym urządzeniu według jego strefy – ta sama operacja; zapisany wpis zostaje bez zmian
+        if (p.deviceId && (known.get(p.deviceId) || (p.k === 1 && known.get(p.deviceLegacy!)))) { same++; continue }
+        const twin = shifted(p.account, p.r)
+        if (twin) {
+          claimed.add(twin.id!)
+          // ten sam plik (identyczna treść) wczytany wcześniej w innej strefie: pewne powtórzenie
+          if (twin.batch && twin.batch === batch) { same++; continue }
+          // inny plik: niepewne – nie zapisujemy drugi raz bez decyzji użytkownika
+          skipped++; held++
+          const r = p.r, list = probs.get(p.account) ?? []
+          list.push({ where: `wiersz ${p.i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
+            raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}${p.k > 1 ? ` (wystąpienie ${p.k})` : ''}`.replace(/\s+/g, ' '),
+            reason: `taka sama operacja jest już zapisana z inną godziną (${twin.date.slice(0, 16).replace('T', ' ')} UTC${twin.file ? `, plik ${twin.file}` : ''}) – możliwy wcześniejszy import na urządzeniu w innej strefie czasowej. Nie dopisano jej drugi raz, zapisany wpis nie został zmieniony. Jeśli to osobna operacja, dodaj ją z tej propozycji`,
+            proposal: { ...p.rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobna operacja z ${file.name}, wiersz ${p.i + 2}` } })
+          probs.set(p.account, list)
+          continue
+        }
         // #71 B: wiersz już zapisany na rachunku, do którego ten plik był wcześniej dopisywany – bez jawnego potwierdzenia nie zapisujemy go drugi raz
         const skip = route.skip(p.extId)
         if (skip) {
@@ -449,7 +490,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       // wybór rachunku docelowego zapisuje się razem z operacjami: błąd zapisu powiązania nie zostawia operacji (#72)
       await route.remember()
     })
-    return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${skipped ? `, ${skipped} pominięto jako zapisane na innym rachunku` : ''}${issuesNote(warn)}`
+    return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${skipped - held ? `, ${skipped - held} pominięto jako zapisane na innym rachunku` : ''}${held ? `, ${held} wstrzymano jako możliwe powtórzenie z inną godziną` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
 }

@@ -7,6 +7,7 @@ import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './
 import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { SignCheckCard } from './ui/SignCheck'
+import { YearEdgeCard } from './ui/YearEdge'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
 import { db, exportAll, localCounts, wipe, getMeta, setMeta } from './db'
 import { cleanupTrials, restoreBackup } from './restore'
@@ -389,6 +390,7 @@ function ImportBox() {
         <p><b>mBank eMakler:</b> Historia → Historia transakcji oraz Historia finansowa → eksport CSV (rok po roku). Opcjonalnie Portfel → Drukuj (PDF) do sprawdzenia stanu.</p>
         <p><b>PKO BP Supermakler:</b> Wycena na dzień (PDF) – pozycje; Raport wyceny portfela (PDF) – wartość dzień po dniu.</p>
         <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '\ufeff' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
+        <p id="regula-czasu"><b>Daty w CSV według szablonu</b> są czytane jako czas polski, niezależnie od strefy czasowej urządzenia; data bez godziny oznacza południe. Dzień i rok operacji (a z nim kurs NBP i rok podatkowy) są więc takie same na każdym urządzeniu. Operacje zaimportowane wcześniej nie są przesuwane; jeśli plik wraca z inną godziną tej samej operacji, aplikacja nie dopisze jej drugi raz bez Twojej decyzji (rejestr importu).</p>
         <p>Raporty PDF zawierają dane osobowe – aplikacja odczytuje z nich tylko numer rachunku, daty i kwoty, i niczego nie wysyła.</p>
       </details>
     </div>
@@ -1273,6 +1275,7 @@ function Transactions({ m }: { m: Model }) {
     <>
       <SignCheckCard m={m} keep={() => true} />
       <Issues m={m} onFix={fix} />
+      <YearEdgeCard m={m} onShow={t => { if (acc && acc !== t.account) setAcc(t.account); setF(''); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
       {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
         <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
       <div className="card row">
