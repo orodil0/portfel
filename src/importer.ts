@@ -188,6 +188,13 @@ export class ImportNeedsAccount extends Error {
       : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
   }
 }
+/** #72: w trakcie importu inny import przypisał ten sam rachunek z pliku gdzie indziej. Nic z tego pliku nie zostało zapisane. */
+export class ImportAliasConflict extends Error {
+  constructor(public file: File, public account: string, public current: string, public wanted: string) {
+    super(`w tym samym czasie inny import przypisał rachunek ${account} z pliku do „${current}”, a ten plik miał trafić na „${wanted}”. Nic nie zapisano – zaimportuj plik ponownie i wybierz rachunek`)
+    this.name = 'ImportAliasConflict'
+  }
+}
 /** Trwałe przekierowania rachunku z pliku na istniejący rachunek (meta 'accountAliases'): ponowny import trafia w to samo miejsce. */
 export type AccountAliases = Record<string, string>
 /**
@@ -417,7 +424,10 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
       for (const [account, count] of perAccount) await assertNotArchived(account, count)
-      for (const p of plan) if (p.account === `${p.r.broker}|${p.r.number}`) await ensureAccount(p.r.broker, p.r.number) // przekierowany wiersz trafia na istniejący rachunek
+      // #72: sprawdzenie i ewentualne utworzenie rachunku raz na rachunek z pliku, nie raz na wiersz; przekierowany wiersz trafia na istniejący rachunek
+      const own = new Map<string, CsvRow>()
+      for (const p of plan) if (p.account === `${p.r.broker}|${p.r.number}` && !own.has(p.account)) own.set(p.account, p.r)
+      for (const r of own.values()) await ensureAccount(r.broker, r.number)
       for (const [id, ch] of migrate) await db.tx.update(id, ch)
       await db.tx.bulkAdd(fresh)
       n = fresh.length
@@ -506,11 +516,34 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     skip: (extId: string): string | undefined => (distinct.includes(extId) ? undefined : skipIds.get(extId) ?? (before.has(extId) ? 'again' : undefined)),
     note: moved.length ? ` – dopisano do: ${moved.map(([, to]) => have.get(to)!.label).join(', ')}` : '',
     // jawny wybór „osobny rachunek” po utracie celu albo przy sprzecznym przypisaniu też zapamiętujemy – zastępuje stare przekierowanie
+    /**
+     * Zapis przypisań – wywoływany W TRANSAKCJI zapisu pliku. Mapa i decyzje są czytane ponownie w tej transakcji i scalane
+     * ze zmianami tego importu (#72): niezależne przypisania z równoległych importów zostają oba, a sprzeczne dla tego samego
+     * rachunku z pliku przerywają zapis (ImportAliasConflict) – operacje tego pliku nie są wtedy zapisywane.
+     */
     remember: async () => {
-      const ch = [...map].filter(([from, to]) => from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to)
-      if (ch.length) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(ch) })
-      const next: ImportChoices = { aliasKept: [...kept].sort(), skipped: [...new Set([...choices.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
-      if (JSON.stringify(next) !== JSON.stringify({ aliasKept: [...choices.aliasKept].sort(), skipped: [...choices.skipped].sort() })) await setMeta('importChoices', next)
+      const cur = await getMeta<AccountAliases>('accountAliases', {})
+      const label = (k: string) => have.get(k)?.label ?? k
+      const next = { ...cur }
+      let changed = false
+      for (const [from, to] of map) {
+        if (cur[from] !== saved[from]) {
+          // przypisanie tego rachunku zmieniło się po odczycie, na którym oparto podział wierszy
+          if ((cur[from] ?? from) !== to) throw new ImportAliasConflict(file, from, label(cur[from] ?? from), label(to))
+          continue
+        }
+        const write = from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to
+        if (write) { next[from] = to; changed = true }
+      }
+      if (changed) await setMeta('accountAliases', next)
+      // decyzje z karty: do bieżącego stanu dokładamy tylko różnicę wniesioną przez ten import
+      const now = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
+      const was = new Set(choices.aliasKept)
+      const keptNow = new Set(now.aliasKept)
+      for (const k of kept) if (!was.has(k)) keptNow.add(k)
+      for (const k of was) if (!kept.has(k)) keptNow.delete(k)
+      const merged: ImportChoices = { aliasKept: [...keptNow].sort(), skipped: [...new Set([...now.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
+      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', merged)
     },
   }
 }
