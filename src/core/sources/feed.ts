@@ -35,6 +35,36 @@ export function feedIdFor(symbol: string): string[] {
   return sfx ? [s, root] : [`${s}.WA`, s, `${s}.DE`]
 }
 
+/** Wyszukiwanie identyfikatora notowań dla symbolu z importu – mapy zbudowane raz dla danej wersji listy (#32). */
+export interface FeedLookup { /** Identyfikator w pliku notowań albo null. */ find(symbol: string): string | null; /** Wersja listy, dla której zbudowano mapy. */ version: string }
+
+/** Wersja listy instrumentów: zmiana daty aktualizacji albo liczby pozycji oznacza nową listę. */
+export const feedVersion = (idx: FeedIndex) => `${idx.updated}|${idx.items.length}`
+
+/**
+ * Buduje mapy raz na listę. Kolejność reguł bez zmian względem wyszukiwania liniowego:
+ * 1) identyfikator wynikający z symbolu (pierwszy kandydat z `feedIdFor`, który jest na liście),
+ * 2) nazwa skrócona z GPW (etykieta) – tylko instrumenty .WA, przy powtórzonej etykiecie pierwszy na liście,
+ * 3) ticker brokera inny niż nazwa z archiwum GPW – tylko .WA i tylko dla symboli z GPW albo bez giełdy, pierwszy na liście.
+ */
+export function feedLookup(idx: FeedIndex): FeedLookup {
+  const ids = new Set<string>(), byLabel = new Map<string, string>(), byTicker = new Map<string, string>()
+  for (const i of idx.items) {
+    ids.add(i.id)
+    if (!i.id.endsWith('.WA')) continue
+    const label = i.label?.toUpperCase()
+    if (label !== undefined && !byLabel.has(label)) byLabel.set(label, i.id)
+    if (i.ticker !== undefined && !byTicker.has(i.ticker)) byTicker.set(i.ticker, i.id)
+  }
+  return { version: feedVersion(idx), find(symbol) {
+    const hit = feedIdFor(symbol).find(c => ids.has(c))
+    if (hit) return hit
+    const name = symbol.toUpperCase().replace(/\.(PL|WA)$/, '')
+    const gpwLike = !symbol.includes('.') || /\.(PL|WA)$/i.test(symbol)
+    return byLabel.get(name) ?? (gpwLike ? byTicker.get(name) : undefined) ?? null
+  } }
+}
+
 export const FEED_BENCHMARKS = [
   { id: 'SP500', label: 'S&P 500 (indeks cenowy, bez dywidend)', currency: 'USD' },
   { id: 'WIG20', label: 'WIG20', currency: 'PLN' },

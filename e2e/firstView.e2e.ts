@@ -1,0 +1,61 @@
+/** Audyt #74 pkt 2: opis prywatności zgodny z rzeczywistymi żądaniami, ręczny rachunek z pierwszego widoku, wyjaśnienie przed symulacją sprzedaży. Dane fikcyjne. */
+import { test, expect, open, start, tab, read, acc, tx, KNOWN_HOSTS } from './helpers'
+
+test('powitanie wymienia wszystkie źródła, z którymi aplikacja się łączy; po starcie z danymi nie ma żądań poza tą listą', async ({ page, net }) => {
+  await open(page)
+  const info = page.locator('#prywatnosc')
+  await expect(info).toContainText('Operacje, kwoty, numery rachunków i pliki nie są nigdzie wysyłane')
+  await expect(info).toContainText('z serwera aplikacji: lista instrumentów i osobny plik dla każdego Twojego symbolu')
+  await expect(info).toContainText('api.nbp.pl')
+  await expect(info).toContainText('waluty i zakres dat')
+  await expect(info).toContainText('Eurostatu')
+  await expect(info).toContainText('adres IP')
+  // rzeczywiste żądania: rachunek w euro z papierem → kursy (NBP), notowania (serwer aplikacji), inflacja (Eurostat)
+  await start(page, { accounts: [acc(1, 'Alfa', { currency: 'EUR' })], tx: [tx('Test|1', '2025-06-02', 'DEPOSIT', { amount: 1000, currency: 'EUR' }), tx('Test|1', '2025-06-03', 'BUY', { symbol: 'ABC.DE', quantity: 2, price: 100, currency: 'EUR' })] })
+  await expect(page.locator('.hero')).toBeVisible()
+  await expect.poll(() => net.feed.some(u => u.includes('index.json'))).toBe(true)
+  await expect.poll(() => net.external.some(u => u.includes('api.nbp.pl') && /\/eur\//.test(u))).toBe(true)
+  await page.waitForTimeout(500)
+  const hosts = [...new Set(net.external.map(u => new URL(u).hostname))]
+  for (const h of hosts) expect(KNOWN_HOSTS, `żądanie do ${h} nie jest opisane na powitaniu`).toContain(h)
+  // zapytania nie niosą niczego poza walutą, datami i symbolem
+  for (const u of [...net.external, ...net.feed]) expect(u).not.toMatch(/Alfa|Test%7C1|1000/)
+})
+
+test('pierwszy widok bez danych: „Dodaj rachunek ręcznie” otwiera formularz rachunku; po zapisaniu rachunek jest w bazie', async ({ page }) => {
+  await start(page)
+  await page.locator('#start-recznie').getByRole('button', { name: '+ Dodaj rachunek ręcznie' }).click()
+  const card = page.locator('#rachunki')
+  await expect(card.getByLabel('Instytucja')).toBeVisible()
+  await expect(card.getByLabel('Instytucja')).toBeInViewport()
+  await card.getByLabel('Instytucja').fill('Bank Testowy')
+  await card.getByLabel('Nazwa').fill('Konto próbne')
+  await card.getByRole('button', { name: 'Zapisz rachunek' }).click()
+  await expect(card.locator('input[value="Konto próbne"]')).toBeVisible()
+  await expect(card.getByRole('button', { name: 'Stan na dzień' })).toBeVisible()
+  expect(await read(page, 'accounts')).toMatchObject([{ broker: 'Bank Testowy', label: 'Konto próbne', manual: true }])
+  // ponowne wejście na zakładkę nie otwiera formularza samo
+  await tab(page, /Portfel/); await tab(page, /Więcej/)
+  await expect(page.locator('#rachunki').getByLabel('Instytucja')).toHaveCount(0)
+})
+
+test('symulacja sprzedaży: pozycja znana tylko z raportu dostaje wyjaśnienie zamiast „brakuje sztuk”; pozycja z historią liczy się jak dotąd', async ({ page }) => {
+  await start(page, {
+    accounts: [acc(1, 'Z historią'), acc(2, 'Tylko raport')],
+    tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 5000 }), tx('Test|1', '2025-01-15', 'BUY', { symbol: 'ABC.PL', quantity: 10, price: 100 })],
+    prices: [{ symbol: 'ABC.PL', price: 150, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
+    snapshots: [{ account: 'Test|2', broker: 'Test', number: '2', asOf: '2026-11-30T12:00:00.000Z', manual: true,
+      positions: [{ symbol: 'RAP.PL', name: 'Papier z raportu', quantity: 10, price: 50, currency: 'PLN', value: 500, valueCurrency: 'PLN', cost: null }] }],
+  })
+  await tab(page, /Optymalizuj/)
+  const sim = page.locator('.card', { has: page.getByRole('heading', { name: 'Co jeśli sprzedam?' }) })
+  const pick = sim.getByLabel('Pozycja')
+  await pick.selectOption({ label: await pick.locator('option', { hasText: 'ABC.PL' }).innerText() })
+  await expect(sim.locator('.kpis')).toContainText('1500,00 zł')
+  await expect(sim.locator('#symulacja-raport')).toHaveCount(0)
+  await pick.selectOption({ label: await pick.locator('option', { hasText: 'RAP.PL' }).innerText() })
+  await expect(sim.locator('#symulacja-raport')).toContainText('jest znana tylko z raportu stanu z')
+  await expect(sim.locator('#symulacja-raport')).toContainText('dopisz zakup')
+  await expect(sim.locator('.kpis')).toHaveCount(0)
+  await expect(sim).not.toContainText('Brakuje')
+})

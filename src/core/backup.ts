@@ -75,6 +75,8 @@ export interface BackupCheck {
   missing: TableName[]
   /** Ustawienia z pliku (tylko v2). */
   settings: Record<string, unknown> | null
+  /** Korekty wpisów z importu bez odpowiadającej im operacji w tej kopii (osierocone) – zostają, ale nic nie zmieniają do ponownego importu pliku źródłowego. */
+  orphanEdits: string[]
 }
 
 /** Sprawdza cały plik przed jakimkolwiek zapisem. Rzuca błąd z opisem, gdy pliku nie wolno odtworzyć. */
@@ -94,7 +96,7 @@ export function checkBackup(d: unknown): BackupCheck {
   }
   const problems = checkRows(d)
   if (problems.length) throw new Error(`Uszkodzona kopia: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? ` (i ${problems.length - 5} więcej)` : ''}.`)
-  let settings: Record<string, unknown> | null = null
+  let settings: Record<string, unknown> | null = null, orphanEdits: string[] = []
   if (version === 2) {
     if (!isObj(d.settings)) throw new Error('Uszkodzona kopia: brak sekcji ustawień.')
     for (const [k, v] of Object.entries(d.settings)) {
@@ -104,8 +106,16 @@ export function checkBackup(d: unknown): BackupCheck {
     settings = d.settings
     const ep = checkEdits(d.settings.txEdits, d.tx as Record<string, unknown>[])
     if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
+    orphanEdits = orphans(d.settings.txEdits, d.tx as Record<string, unknown>[])
   }
-  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings }
+  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits }
+}
+
+/** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */
+export function orphans(edits: unknown, tx: Record<string, unknown>[]): string[] {
+  if (!isObj(edits)) return []
+  const have = new Set(tx.map(t => t.extId).filter(x => typeof x === 'string'))
+  return Object.entries(edits).filter(([id, e]) => e !== null && !have.has(id)).map(([id]) => id).sort()
 }
 
 /**

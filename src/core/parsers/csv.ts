@@ -1,6 +1,7 @@
 import type { Tx, TxType } from '../types'
 import { TX_TYPES } from '../types'
 import { oppositeSign, txProblems } from '../validate'
+import { warsawInstant } from '../bookDay'
 
 export const TEMPLATE_COLS = ['data', 'broker', 'rachunek', 'typ', 'symbol', 'ilosc', 'cena', 'waluta', 'prowizja', 'kwota', 'isin', 'nazwa', 'notatka']
 export const TEMPLATE = TEMPLATE_COLS.join(';') + '\n' +
@@ -20,7 +21,14 @@ const num = (s: string | undefined, field: string) => {
   return parseFloat(t)
 }
 
-function parseDate(s: string): string {
+/**
+ * Data z pliku bez oznaczenia strefy to czas polski (Europe/Warsaw) – tak samo na każdym urządzeniu (#52).
+ * Brak godziny = 12:00. Godzina, której w Polsce nie ma (noc zmiany czasu na letni), jest błędem wiersza;
+ * godzina powtórzona jesienią jest brana jako pierwsze wystąpienie.
+ * `device` – ta sama data odczytana w strefie urządzenia (reguła sprzed zmiany), gdy daje inną chwilę: służy tylko
+ * do rozpoznania operacji zaimportowanych wcześniej na tym urządzeniu, nigdy do zapisu.
+ */
+function parseDate(s: string): { date: string; device?: string } {
   s = s.trim()
   let m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
   let p: number[] | null = m ? [+m[1], +m[2], +m[3], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)] : null
@@ -29,10 +37,13 @@ function parseDate(s: string): string {
     if (m) p = [+m[3], +m[2], +m[1], +(m[4] ?? 12), +(m[5] ?? 0), +(m[6] ?? 0)]
   }
   if (!p) throw new Error(`nieznany format daty: '${s}'`)
+  const date = warsawInstant(p[0], p[1], p[2], p[3], p[4], p[5])
+  // 30 lutego albo godzina 25 nie istnieją; 02:30 w noc przejścia na czas letni też nie
+  if (!date) throw new Error(`data nie istnieje${p[1] === 3 && p[3] === 2 ? ' (tej nocy zegary w Polsce przechodzą z 2:00 na 3:00)' : ''}: '${s}'`)
   const d = new Date(p[0], p[1] - 1, p[2], p[3], p[4], p[5])
-  // 30 lutego albo godzina 25 „przewijają się” na inny dzień – taka data nie istnieje
-  if (d.getFullYear() !== p[0] || d.getMonth() !== p[1] - 1 || d.getDate() !== p[2] || d.getHours() !== p[3] || d.getMinutes() !== p[4]) throw new Error(`data nie istnieje: '${s}'`)
-  return d.toISOString()
+  const sameWall = d.getFullYear() === p[0] && d.getMonth() === p[1] - 1 && d.getDate() === p[2] && d.getHours() === p[3] && d.getMinutes() === p[4]
+  const device = sameWall ? d.toISOString() : undefined
+  return device && device !== date ? { date, device } : { date }
 }
 
 function splitLine(line: string, d: string): string[] {
@@ -48,7 +59,9 @@ function splitLine(line: string, d: string): string[] {
 
 export interface CsvRow extends Omit<Tx, 'account' | 'source'> { broker: string; number: string
   /** A01: kwota z pliku, gdy wpłata albo wypłata miała znak przeciwny do typu i została zapisana ze znakiem typu. */
-  signFixed?: number }
+  signFixed?: number
+  /** #52: data odczytana w strefie urządzenia (stara reguła), gdy różni się od czasu polskiego – tylko do rozpoznania wcześniejszych importów. */
+  dateDevice?: string }
 
 export function parseCsv(text: string): CsvRow[] {
   text = text.replace(/^﻿/, '')
@@ -66,7 +79,8 @@ export function parseCsv(text: string): CsvRow[] {
       t = ALIAS[t] ?? t
       if (!TX_TYPES.includes(t)) throw new Error(`nieznany typ '${v.typ}'`)
       if (!v.rachunek) throw new Error('brak rachunku')
-      const row: CsvRow = { broker: v.broker || 'Inny', number: v.rachunek, date: parseDate(v.data ?? ''), type: t, symbol: v.symbol || undefined,
+      const when = parseDate(v.data ?? '')
+      const row: CsvRow = { broker: v.broker || 'Inny', number: v.rachunek, date: when.date, type: t, symbol: v.symbol || undefined,
         name: v.nazwa || v.symbol || undefined, isin: v.isin || undefined, quantity: num(v.ilosc, 'ilosc'), price: num(v.cena, 'cena'),
         currency: (v.waluta ?? '').toUpperCase(), fee: num(v.prowizja, 'prowizja'), amount: num(v.kwota, 'kwota'), note: v.notatka || undefined }
       if ((t === 'BUY' || t === 'SELL') && !(v.cena ?? '').trim()) throw new Error('kupno/sprzedaż bez ceny (wpisz 0, jeśli papier otrzymano bez zapłaty)')
@@ -76,6 +90,7 @@ export function parseCsv(text: string): CsvRow[] {
       if ((t === 'DEPOSIT' || t === 'WITHDRAWAL') && oppositeSign(row)) { row.signFixed = row.amount; row.amount = -row.amount }
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(probs.join(', '))
+      if (when.device) row.dateDevice = when.device
       return [row]
     } catch (e: any) { errors.push(`wiersz ${i + 2}: ${e.message}`); return [] }
   })

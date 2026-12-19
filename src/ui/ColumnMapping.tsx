@@ -45,7 +45,7 @@ function RoleEditor({ role, sheets, value, onChange, flagged, optional }: {
             onChange={e => { const h = Math.max(0, Math.min(rows.length - 1, Number(e.target.value) - 1)); onChange(guess(value.sheet, h)) }} />
         </label>
         <div className="muted small">Nagłówek: {head.map(cellText).filter(Boolean).join(' · ') || '(pusty wiersz)'}</div>
-        <table className="small">
+        <div className="scroll"><table className="small">
           <thead><tr><th>Potrzebuję</th><th>Kolumna w pliku</th></tr></thead>
           <tbody>{role.fields.map(f => {
             const j = value.cols[f.key]
@@ -69,7 +69,7 @@ function RoleEditor({ role, sheets, value, onChange, flagged, optional }: {
                 </td>
               </tr>)
           })}</tbody>
-        </table>
+        </table></div>
       </>}
     </fieldset>
   )

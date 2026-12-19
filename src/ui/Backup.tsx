@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { confirmBackup, exportWithMark, getBackupStatus, getMeta, holdBackup, persistStorage, setMeta, verifyBackupFile } from '../db'
+import { confirmBackup, exportWithMark, getMeta, holdBackup, persistStorage, setMeta, sharedBackupStatus, verifyBackupFile } from '../db'
 import { OUTCOME_PL, fileDigest, saveFile, type PendingBackup, type SaveEnv, type SaveResult } from '../core/backupSave'
 import { useLive } from '../model'
 import { PERSIST_PL, SNOOZE_DAYS, changesPl, daysPl, type BackupStatus, type PersistState } from '../core/backupState'
@@ -13,7 +13,8 @@ export function useBackupStatus(dep: unknown): Status | null {
   const [s, setS] = useState<Status | null>(null)
   useEffect(() => {
     let off = false
-    const t = setTimeout(() => { getBackupStatus().then(x => { if (!off) setS(x) }).catch(() => {}) }, 300)
+    // przypomnienie i karta kopii pytają o to samo – odcisk danych liczony jest raz
+    const t = setTimeout(() => { sharedBackupStatus(dep, mark).then(x => { if (!off) setS(x) }).catch(() => {}) }, 300)
     return () => { off = true; clearTimeout(t) }
   }, [dep, mark])
   return s

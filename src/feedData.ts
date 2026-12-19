@@ -1,6 +1,6 @@
 /** Dzienny plik notowań w aplikacji: pobieranie, pamięć podręczna w IndexedDB i ceny bieżące pozycji. */
 import { db, getMeta, setMeta } from './db'
-import { feedIdFor, feedIndex, feedSeries, type FeedIndex } from './core/sources/feed'
+import { feedIndex, feedLookup, feedSeries, feedVersion, type FeedIndex, type FeedLookup } from './core/sources/feed'
 import { eurostatHicp } from './core/sources/eurostat'
 import type { Series } from './core/sources/types'
 import type { Price } from './core/types'
@@ -50,19 +50,14 @@ export function loadSeries(id: string): Promise<Series | null> {
   return p
 }
 
-/** Identyfikator w pliku notowań dla symbolu z importu (null, gdy go nie ma). */
+let lookup: FeedLookup | null = null
+/** Identyfikator w pliku notowań dla symbolu z importu (null, gdy go nie ma). Mapy wyszukiwania powstają raz na wersję listy (#32). */
 export async function feedIdOf(symbol: string): Promise<string | null> {
   const idx = await loadIndex()
   if (!idx) return null
-  const ids = new Set(idx.items.map(i => i.id))
-  const hit = feedIdFor(symbol).find(c => ids.has(c))
-  if (hit) return hit
-  // nazwa skrócona z GPW (np. PKOBP → PKO.WA, CDPROJEKT → CDR.WA) – mBank i PKO podają nazwy, nie tickery
-  const name = symbol.toUpperCase().replace(/\.(PL|WA)$/, '')
-  // ticker brokera inny niż nazwa z archiwum GPW (np. XTB: 11B.PL → 11BIT.WA) – tylko dla symboli z GPW albo bez giełdy
-  const gpwLike = !symbol.includes('.') || /\.(PL|WA)$/i.test(symbol)
-  return idx.items.find(i => i.label?.toUpperCase() === name && i.id.endsWith('.WA'))?.id
-    ?? (gpwLike ? idx.items.find(i => i.ticker === name && i.id.endsWith('.WA'))?.id : undefined) ?? null
+  // nowa lista (także kopia offline innej wersji) wymienia mapy; ta sama wersja ich nie buduje ponownie
+  if (lookup?.version !== feedVersion(idx)) lookup = feedLookup(idx)
+  return lookup.find(symbol)
 }
 
 export async function seriesFor(symbol: string) {

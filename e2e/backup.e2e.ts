@@ -141,4 +141,115 @@ test.describe('#20: odtworzenie kopii nie zmienia danych, dopóki plik nie przej
     await expect(page.locator('.app')).toBeVisible()
     expect(await state(page, SKIP)).toEqual(after)
   })
+
+  /** Bazy tymczasowe próbnego odtworzenia, które zostały w przeglądarce. */
+  const trialDbs = (page: import('@playwright/test').Page) => page.evaluate(async () => (await indexedDB.databases()).map(d => d.name ?? '').filter(n => n.startsWith('portfel-proba-')))
+  const exported = async (page: import('@playwright/test').Page) => {
+    await saveMode(page, 'ok')
+    await page.getByRole('button', { name: 'Eksportuj dane' }).click()
+    const f = await written(page)
+    delete f.exportedAt
+    return f
+  }
+
+  test('korekta z datą null: komunikat wskazuje wpis i pole, pełny eksport przed i po bez różnic', async ({ page }) => {
+    await start(page, data())
+    await tab(page, /Więcej/)
+    const before = await exported(page)
+    const dialogs: string[] = []
+    page.on('dialog', d => { dialogs.push(d.message()); void d.accept() })
+    await restoreInput(page).setInputFiles(file('korekta.json', JSON.stringify({ ...before, exportedAt: '2026-12-01T10:00:00.000Z', settings: { txEdits: { 'csv:a': { date: null } } } })))
+    await expect.poll(() => dialogs.length).toBe(1)
+    expect(dialogs[0]).toMatch(/korekta wpisu csv:a: .*date/)
+    expect(await exported(page)).toEqual(before)
+    expect(await trialDbs(page)).toEqual([])
+  })
+
+  test('osierocona korekta: ostrzeżenie w podglądzie, korekta zachowana po odtworzeniu i w ponownym eksporcie; po próbie nie zostaje baza tymczasowa', async ({ page }) => {
+    await start(page, data())
+    await tab(page, /Więcej/)
+    const base = await exported(page)
+    const edits = { 'csv:a': { amount: 350 }, 'csv:nie-ma-takiego': { amount: 5 } }
+    await restoreInput(page).setInputFiles(file('osierocona.json', JSON.stringify({ ...base, exportedAt: '2026-12-01T10:00:00.000Z', settings: { txEdits: edits } })))
+    const preview = page.locator('.card.warn', { hasText: 'Przywrócić kopię?' })
+    await expect(preview.locator('#osierocone-korekty')).toContainText('Korekty bez wpisu w kopii: 1.')
+    await preview.locator('#osierocone-korekty summary').click()
+    await expect(preview.locator('#osierocone-korekty')).toContainText('csv:nie-ma-takiego')
+    await expect(preview.locator('#osierocone-korekty')).not.toContainText('csv:a')
+    await preview.getByRole('button', { name: 'Przywróć', exact: true }).click()
+    await expect(page.locator('#kopia-przywrocona')).toContainText('Kopia przywrócona')
+    expect(await meta(page, 'txEdits')).toEqual(edits)
+    expect((await exported(page)).settings.txEdits).toEqual(edits)
+    expect(await trialDbs(page)).toEqual([])
+  })
+
+  test('wymuszony błąd zapisu próbnego: komunikat, dane i ustawienia na urządzeniu bez zmian, baza tymczasowa usunięta', async ({ page }) => {
+    await start(page, { ...data(), meta: [{ key: 'pitRate', value: 0.32 }] })
+    await tab(page, /Więcej/)
+    const good = await exported(page)
+    const before = await state(page)
+    // zapis do bazy tymczasowej zawodzi w połowie (jak brak miejsca); aktywna baza działa normalnie
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put
+      IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...a: any[]) {
+        if (this.transaction.db.name.startsWith('portfel-proba-') && this.name === 'accounts') throw new DOMException('brak miejsca (wymuszone w teście)', 'QuotaExceededError')
+        return (put as any).apply(this, a)
+      }
+    })
+    await restoreInput(page).setInputFiles(file('kopia.json', JSON.stringify({ ...good, exportedAt: '2026-12-01T10:00:00.000Z', tx: [good.tx[0]], settings: {} })))
+    const preview = page.locator('.card.warn', { hasText: 'Przywrócić kopię?' })
+    await preview.getByRole('button', { name: 'Przywróć', exact: true }).click()
+    await expect(preview).toContainText('Kopia nie przeszła próby na osobnych danych (zapis próbny)')
+    await expect(preview).toContainText('Dane na urządzeniu bez zmian')
+    expect(await state(page)).toEqual(before)
+    expect(await trialDbs(page)).toEqual([])
+    // po usunięciu przeszkody ta sama kopia daje się przywrócić
+    await page.reload()
+    await tab(page, /Więcej/)
+    await restoreInput(page).setInputFiles(file('kopia.json', JSON.stringify({ ...good, exportedAt: '2026-12-01T10:00:00.000Z', tx: [good.tx[0]], settings: {} })))
+    await preview.getByRole('button', { name: 'Przywróć', exact: true }).click()
+    await expect(page.locator('#kopia-przywrocona')).toBeVisible()
+    expect((await state(page)).tx).toHaveLength(1)
+    expect(await meta(page, 'pitRate')).toBeUndefined()
+  })
+
+  test('bez połączenia: brak kursów walut to uwaga przy odtworzeniu, a nie uszkodzony plik', async ({ page, net }) => {
+    await start(page, data())
+    await tab(page, /Więcej/)
+    const good = await exported(page)
+    const usd = { ...good.tx[1], id: 5, currency: 'USD', amount: 100, extId: 'csv:usd' }
+    await restoreInput(page).setInputFiles(file('waluta.json', JSON.stringify({ ...good, exportedAt: '2026-12-01T10:00:00.000Z', tx: [...good.tx, usd] })))
+    await page.locator('.card.warn', { hasText: 'Przywrócić kopię?' }).getByRole('button', { name: 'Przywróć', exact: true }).click()
+    const done = page.locator('#kopia-przywrocona')
+    await expect(done).toContainText('Uwagi, które nie są wadą pliku')
+    await expect(done).toContainText(/kurs/i)
+    expect((await state(page)).tx.map(t => t.currency)).toEqual(['PLN', 'PLN', 'USD'])
+    expect(net.external.some(u => u.includes('api.nbp.pl')), 'próba pobrania kursu została zablokowana przez test').toBe(true)
+    expect(await trialDbs(page)).toEqual([])
+  })
+
+  test('pozostałość po przerwanej próbie (zamknięta karta) znika przy następnym uruchomieniu', async ({ page }) => {
+    await start(page, data())
+    const make = (name: string) => page.evaluate(name => new Promise<void>((res, rej) => { const r = indexedDB.open(name); r.onsuccess = () => { r.result.close(); res() }; r.onerror = () => rej(r.error) }), name)
+    await make(`portfel-proba-${Date.now() - 11 * 60_000}-stara`)
+    await make(`portfel-proba-${Date.now()}-swieza`)
+    await page.reload()
+    await expect(page.locator('.app')).toBeVisible()
+    await expect.poll(() => trialDbs(page)).toEqual([expect.stringMatching(/-swieza$/)])
+  })
+
+  test('plik kopii wskazany, zanim aplikacja skończy liczyć duży portfel: podgląd nie znika', async ({ page }) => {
+    const rows = [...Array(3000)].map((_, i) => ({ id: i + 10, ...tx(A.key, `20${16 + (i % 10)}-${String(i % 12 + 1).padStart(2, '0')}-${String(i % 28 + 1).padStart(2, '0')}`, 'DEPOSIT', { amount: 10, source: 'csv', extId: 'csv:d' + i }) }))
+    await start(page, { accounts: [A], tx: rows })
+    await tab(page, /Więcej/)
+    await restoreInput(page).setInputFiles(file('kopia.json', JSON.stringify({ app: 'portfel', version: 2, exportedAt: '2026-12-01T10:00:00.000Z', settings: {}, tx: [rows[0]], accounts: [A], raw: [], snapshots: [], prices: [], losses: [], issues: [], valuations: [] })))
+    const preview = page.locator('.card.warn', { hasText: 'Przywrócić kopię?' })
+    await expect(preview).toBeVisible()
+    // karta stanu kopii pojawia się dopiero z policzonym modelem – podgląd ma wtedy nadal być na ekranie
+    await expect(page.locator('#stan-kopii')).toBeVisible()
+    await expect(page.locator('header')).not.toContainText('liczę')
+    await expect(preview).toBeVisible()
+    expect((await state(page)).tx).toHaveLength(3000)
+  })
 })
+

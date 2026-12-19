@@ -152,10 +152,12 @@ async function decodeText(file: File) {
 export class ImportNeedsDecision extends Error {
   /**
    * @param consent dokładny zakres, na który użytkownik się godzi (#50): rachunek, identyfikatory usuwanych wpisów, liczba wierszy źródłowych.
-   * @param layout układ pliku uzgodniony na ekranie mapowania – ponowienie importu używa tego samego układu, nie zgaduje od nowa.
+   * @param layout pełny układ pliku użyty przy ostrzeżeniu (zamrożony) – ponowienie importu używa tego samego układu, nie zgaduje od nowa i nie czyta ponownie zapamiętanego mapowania.
    */
   constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
-    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean) {
+    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '', plan: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean,
+    /** Jak plik został odczytany w chwili ostrzeżenia – pokazywane na karcie, objęte zgodą. */
+    public read?: ImportRead) {
     super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
   }
 }
@@ -188,6 +190,13 @@ export class ImportNeedsAccount extends Error {
       : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
   }
 }
+/** #72: w trakcie importu inny import przypisał ten sam rachunek z pliku gdzie indziej. Nic z tego pliku nie zostało zapisane. */
+export class ImportAliasConflict extends Error {
+  constructor(public file: File, public account: string, public current: string, public wanted: string) {
+    super(`w tym samym czasie inny import przypisał rachunek ${account} z pliku do „${current}”, a ten plik miał trafić na „${wanted}”. Nic nie zapisano – zaimportuj plik ponownie i wybierz rachunek`)
+    this.name = 'ImportAliasConflict'
+  }
+}
 /** Trwałe przekierowania rachunku z pliku na istniejący rachunek (meta 'accountAliases'): ponowny import trafia w to samo miejsce. */
 export type AccountAliases = Record<string, string>
 /**
@@ -200,8 +209,13 @@ const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
 
 /** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
 /** `sig` – skrót TREŚCI usuwanych wpisów i wierszy źródłowych: zmiana kwoty lub daty pod tym samym identyfikatorem też unieważnia zgodę (#50). */
-export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string }
-const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+/** `plan` – skrót tego, co zostanie ZAPISANE w zamian: pełny rozwiązany układ pliku (arkusze, kolumny, numer, waluta) i treść nowej księgi.
+ *  Zmiana waluty, mapowania kolumn albo treści pliku między ostrzeżeniem a potwierdzeniem unieważnia zgodę (#50, wariant A). */
+export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string; plan: string }
+const sameScope = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
+const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => sameScope(a, b) && !!a.plan && a.plan === b.plan
+/** To, co widzi użytkownik na karcie ostrzeżenia: jak plik został odczytany. */
+export interface ImportRead { number: string; currency: string; count: number; sheet: string }
 /** Zapis wiersza niezależny od kolejności pól. */
 const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
   ? `{${Object.keys(v).sort().map(k => `${k}:${stable((v as any)[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(stable).join(',')}]` : JSON.stringify(v) ?? 'undefined'
@@ -213,16 +227,26 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
   distinct?: string[] }
 
 /** Identyfikatory wierszy CSV na rachunkach docelowych: skrót treści z rachunkiem i licznik wystąpień identycznych wierszy (#2 A). */
-function csvIds(rows: CsvRow[], target: (key: string) => string) {
-  const seen = new Map<string, number>()
+function csvIds(rows: CsvRow[], target: (key: string) => string): { account: string; k: number; extId: string; legacy: string; deviceId?: string; deviceLegacy?: string }[] {
+  const seen = new Map<string, number>(), seenDev = new Map<string, number>()
   return rows.map(r => {
     const account = target(`${r.broker}|${r.number}`)
     const base = hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
     const k = (seen.get(base) ?? 0) + 1
     seen.set(base, k)
-    return { account, k, extId: `csv2:${base}:${k}`, legacy: 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
+    const out = { account, k, extId: `csv2:${base}:${k}`, legacy: 'csv:' + hash([account, r.date, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
+    if (!r.dateDevice) return out
+    // #52: identyfikatory, jakie ten wiersz dostał przy imporcie sprzed reguły czasu polskiego na tym urządzeniu (data w strefie urządzenia)
+    const dev = hash([account, r.dateDevice, r.type, r.symbol, r.quantity, r.price, r.amount, r.currency, r.fee].join('|'))
+    const kd = (seenDev.get(dev) ?? 0) + 1
+    seenDev.set(dev, kd)
+    return { ...out, deviceId: `csv2:${dev}:${kd}`, deviceLegacy: 'csv:' + hash([account, r.dateDevice, r.type, r.symbol, r.quantity, r.price, r.amount].join('|')) }
   })
 }
+/** Treść operacji bez daty – do rozpoznania tej samej operacji zapisanej z inną godziną (#52). */
+const contentKey = (t: Pick<Tx, 'account' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency' | 'fee'>) => [t.account, t.type, t.symbol ?? '', t.quantity, t.price, t.amount, t.currency, t.fee].join('|')
+/** Największa różnica między czasem polskim a dowolną strefą świata; strefy różnią się o wielokrotność kwadransa. */
+const ZONE_SPAN_MS = 14 * 3_600_000, QUARTER_MS = 900_000
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -246,14 +270,21 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const rawRows = await db.raw.where('account').equals(accountKey).toArray()
       rawCount = rawRows.length
       const risk = xtbReplaceRisk(old, rawCount, l, r)
+      // #50: plan = układ użyty do odczytu + wszystko, co z pliku trafi do bazy (data raportu tylko, gdy pochodzi z pliku, a nie z zegara)
+      const { asOf: _asOf, ...content } = l
+      const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
       const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
-        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())) }
+        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
       if (risk.reasons.length) {
         if (!opt.force || !sameConsent(opt.force, consent)) {
           if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
             ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
-            : 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia')
-          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, opt.layout, opt.remember)
+            : !sameScope(opt.force, consent) ? 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'
+            : 'plik albo sposób jego odczytu (waluta, kolumny) zmienił się od chwili wyświetlenia ostrzeżenia – zgoda dotyczyła innej treści')
+          // wariant B: karta dostaje pełny rozwiązany układ – ponowienie nie czyta mapowania kolumn drugi raz;
+          // układ rozpoznany automatycznie nie jest przy tym zapamiętywany jako ręczne mapowanie
+          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, res.layout, opt.layout ? opt.remember : false,
+            { number: l.number, currency: l.currency, count: l.tx.length, sheet: res.layout.cash.sheet })
         }
         forced = true
       }
@@ -359,7 +390,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     if (detectMbankCsv(text)) return importMbank(text, file.name)
     const rows = parseCsv(text)
     const batch = hash(text)
-    let n = 0, same = 0, warn = 0, skipped = 0
+    let n = 0, same = 0, warn = 0, skipped = 0, held = 0
     // #71 C: nowy rachunek z pliku może być historią rachunku dodanego ręcznie – pytamy przed zapisem, a odpowiedź pamiętamy
     const route = await routeAccounts(file, rows, opt.accounts, opt.distinct)
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
@@ -368,10 +399,24 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     await atomic(async () => {
       const ids = csvIds(rows, route.target)
       const plan = rows.map((r, i) => {
-        const { broker, number, signFixed: _fixed, ...rest } = r
+        const { broker, number, signFixed: _fixed, dateDevice: _device, ...rest } = r
         return { i, r, rest, ...ids[i] }
       })
-      const known = new Map((await db.tx.where('extId').anyOf([...plan.map(p => p.extId), ...plan.map(p => p.legacy)]).toArray()).map(t => [t.extId!, t]))
+      const known = new Map((await db.tx.where('extId').anyOf(plan.flatMap(p => [p.extId, p.legacy, ...(p.deviceId ? [p.deviceId, p.deviceLegacy!] : [])])).toArray()).map(t => [t.extId!, t]))
+      // #52: operacje z plików CSV na tych rachunkach, których żaden wiersz tego pliku nie rozpoznaje po identyfikatorze –
+      // kandydaci na „tę samą operację zapisaną z inną godziną” (import na urządzeniu w innej strefie czasowej)
+      const targets = [...new Set(plan.map(p => p.account))]
+      const loose = new Map<string, Tx[]>()
+      for (const t of await db.tx.where('account').anyOf(targets).toArray()) {
+        if (t.source !== 'csv' || known.has(t.extId!)) continue
+        const k = contentKey(t); loose.set(k, [...(loose.get(k) ?? []), t])
+      }
+      const claimed = new Set<number>()
+      /** Zapisana operacja o tej samej treści i godzinie różnej o wielokrotność kwadransa, najwyżej o 14 godzin. */
+      const shifted = (account: string, r: CsvRow): Tx | undefined => (loose.get(contentKey({ ...r, account })) ?? []).find(t => {
+        const d = Math.abs(Date.parse(t.date) - Date.parse(r.date))
+        return !claimed.has(t.id!) && d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0
+      })
       const probs = new Map<string, ImportProblem[]>()
       const fresh: Tx[] = [], perAccount = new Map<string, number>(), migrate: [number, Partial<Tx>][] = []
       for (const p of plan) {
@@ -392,6 +437,23 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         }
         const old = p.k === 1 ? known.get(p.legacy) : undefined
         if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
+        // #52: wiersz zaimportowany wcześniej na tym urządzeniu według jego strefy – ta sama operacja; zapisany wpis zostaje bez zmian
+        if (p.deviceId && (known.get(p.deviceId) || (p.k === 1 && known.get(p.deviceLegacy!)))) { same++; continue }
+        const twin = shifted(p.account, p.r)
+        if (twin) {
+          claimed.add(twin.id!)
+          // ten sam plik (identyczna treść) wczytany wcześniej w innej strefie: pewne powtórzenie
+          if (twin.batch && twin.batch === batch) { same++; continue }
+          // inny plik: niepewne – nie zapisujemy drugi raz bez decyzji użytkownika
+          skipped++; held++
+          const r = p.r, list = probs.get(p.account) ?? []
+          list.push({ where: `wiersz ${p.i + 2}`, date: r.date, symbol: r.symbol, amount: r.amount || undefined, currency: r.currency, level: 'warning',
+            raw: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} × ${r.price || ''} ${r.amount || ''} ${r.currency}${p.k > 1 ? ` (wystąpienie ${p.k})` : ''}`.replace(/\s+/g, ' '),
+            reason: `taka sama operacja jest już zapisana z inną godziną (${twin.date.slice(0, 16).replace('T', ' ')} UTC${twin.file ? `, plik ${twin.file}` : ''}) – możliwy wcześniejszy import na urządzeniu w innej strefie czasowej. Nie dopisano jej drugi raz, zapisany wpis nie został zmieniony. Jeśli to osobna operacja, dodaj ją z tej propozycji`,
+            proposal: { ...p.rest, source: 'manual', label: 'Dodaj jako osobną transakcję', note: `osobna operacja z ${file.name}, wiersz ${p.i + 2}` } })
+          probs.set(p.account, list)
+          continue
+        }
         // #71 B: wiersz już zapisany na rachunku, do którego ten plik był wcześniej dopisywany – bez jawnego potwierdzenia nie zapisujemy go drugi raz
         const skip = route.skip(p.extId)
         if (skip) {
@@ -417,7 +479,10 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
       }
       for (const [account, count] of perAccount) await assertNotArchived(account, count)
-      for (const p of plan) if (p.account === `${p.r.broker}|${p.r.number}`) await ensureAccount(p.r.broker, p.r.number) // przekierowany wiersz trafia na istniejący rachunek
+      // #72: sprawdzenie i ewentualne utworzenie rachunku raz na rachunek z pliku, nie raz na wiersz; przekierowany wiersz trafia na istniejący rachunek
+      const own = new Map<string, CsvRow>()
+      for (const p of plan) if (p.account === `${p.r.broker}|${p.r.number}` && !own.has(p.account)) own.set(p.account, p.r)
+      for (const r of own.values()) await ensureAccount(r.broker, r.number)
       for (const [id, ch] of migrate) await db.tx.update(id, ch)
       await db.tx.bulkAdd(fresh)
       n = fresh.length
@@ -425,7 +490,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       // wybór rachunku docelowego zapisuje się razem z operacjami: błąd zapisu powiązania nie zostawia operacji (#72)
       await route.remember()
     })
-    return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${skipped ? `, ${skipped} pominięto jako zapisane na innym rachunku` : ''}${issuesNote(warn)}`
+    return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${skipped - held ? `, ${skipped - held} pominięto jako zapisane na innym rachunku` : ''}${held ? `, ${held} wstrzymano jako możliwe powtórzenie z inną godziną` : ''}${issuesNote(warn)}`
   }
   throw new Error(`${file.name}: nieobsługiwany format`)
 }
@@ -506,11 +571,34 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     skip: (extId: string): string | undefined => (distinct.includes(extId) ? undefined : skipIds.get(extId) ?? (before.has(extId) ? 'again' : undefined)),
     note: moved.length ? ` – dopisano do: ${moved.map(([, to]) => have.get(to)!.label).join(', ')}` : '',
     // jawny wybór „osobny rachunek” po utracie celu albo przy sprzecznym przypisaniu też zapamiętujemy – zastępuje stare przekierowanie
+    /**
+     * Zapis przypisań – wywoływany W TRANSAKCJI zapisu pliku. Mapa i decyzje są czytane ponownie w tej transakcji i scalane
+     * ze zmianami tego importu (#72): niezależne przypisania z równoległych importów zostają oba, a sprzeczne dla tego samego
+     * rachunku z pliku przerywają zapis (ImportAliasConflict) – operacje tego pliku nie są wtedy zapisywane.
+     */
     remember: async () => {
-      const ch = [...map].filter(([from, to]) => from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to)
-      if (ch.length) await setMeta('accountAliases', { ...saved, ...Object.fromEntries(ch) })
-      const next: ImportChoices = { aliasKept: [...kept].sort(), skipped: [...new Set([...choices.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
-      if (JSON.stringify(next) !== JSON.stringify({ aliasKept: [...choices.aliasKept].sort(), skipped: [...choices.skipped].sort() })) await setMeta('importChoices', next)
+      const cur = await getMeta<AccountAliases>('accountAliases', {})
+      const label = (k: string) => have.get(k)?.label ?? k
+      const next = { ...cur }
+      let changed = false
+      for (const [from, to] of map) {
+        if (cur[from] !== saved[from]) {
+          // przypisanie tego rachunku zmieniło się po odczycie, na którym oparto podział wierszy
+          if ((cur[from] ?? from) !== to) throw new ImportAliasConflict(file, from, label(cur[from] ?? from), label(to))
+          continue
+        }
+        const write = from !== to ? saved[from] !== to : saved[from] !== undefined && saved[from] !== to
+        if (write) { next[from] = to; changed = true }
+      }
+      if (changed) await setMeta('accountAliases', next)
+      // decyzje z karty: do bieżącego stanu dokładamy tylko różnicę wniesioną przez ten import
+      const now = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
+      const was = new Set(choices.aliasKept)
+      const keptNow = new Set(now.aliasKept)
+      for (const k of kept) if (!was.has(k)) keptNow.add(k)
+      for (const k of was) if (!kept.has(k)) keptNow.delete(k)
+      const merged: ImportChoices = { aliasKept: [...keptNow].sort(), skipped: [...new Set([...now.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
+      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', merged)
     },
   }
 }

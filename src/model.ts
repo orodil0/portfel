@@ -3,7 +3,7 @@ import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
-import { db, getMeta, setMeta } from './db'
+import { db, getMeta, setMeta, type PortfelDB } from './db'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
@@ -11,7 +11,7 @@ import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
 import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
-import type { Account, Snapshot, Tx } from './core/types'
+import type { Account, Loss, Price, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
 import { reportHoldings } from './core/reports'
 import { snapshotPrices } from './core/manualReport'
@@ -94,21 +94,34 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
 export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
-/** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
-export async function modelInputs() {
-  await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
+/** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
+export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
+  settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
+export async function readModelData(src: PortfelDB = db): Promise<ModelData> {
+  const [tx, accounts, prices, losses, snapshots, ...meta] = await Promise.all([src.tx.toArray(), src.accounts.toArray(), src.prices.toArray(), src.losses.toArray(), src.snapshots.toArray(), ...MODEL_SETTINGS.map(k => src.meta.get(k))] as const)
+  return { tx, accounts, prices, losses, snapshots, settings: Object.fromEntries(MODEL_SETTINGS.map((k, i) => [k, meta[i]?.value])) }
 }
+/**
+ * Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model.
+ * Wynik trafia wprost do `buildModel`, więc odświeżenie widoku czyta historię raz, a nie osobno dla obserwatora i dla przeliczenia (#70).
+ */
+export const modelInputs = () => readModelData()
 
-/** Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. */
-export async function buildModel(): Promise<Model> {
-  const [rawTx, accs, prices, losses, snapshots] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.prices.toArray(), db.losses.toArray(), db.snapshots.toArray()])
-  const overrides = await getMeta<Record<string, Partial<Cls>>>('classOverrides', {})
-  const reportCosts = await getMeta<Record<string, number>>('reportCosts', {})
-  const reportDates = await getMeta<Record<string, string>>('reportDates', {})
-  const divSource = await getMeta<Record<string, DivSource>>('dividendSource', {})
-  const tx = bookTx(applyTxEdits(rawTx, await getMeta<Record<string, TxEdit>>('txEdits', {})))
+/**
+ * Buduje silnik: pobiera brakujące kursy NBP (cache w IndexedDB), liczy FIFO. `src` – baza do odczytu i zapisu kursów (domyślnie aktywna;
+ * próbne odtworzenie kopii podaje bazę tymczasową, #20). `data` – dane już odczytane przez obserwatora; bez nich model czyta je sam.
+ */
+export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise<Model> {
+  const getMeta = async <T,>(key: string, def: T): Promise<T> => ((await src.meta.get(key))?.value as T) ?? def
+  const { tx: rawTx, accounts: accs, prices, losses, snapshots, settings } = data ?? await readModelData(src)
+  const setting = <T,>(key: typeof MODEL_SETTINGS[number], def: T): T => (settings[key] as T) ?? def
+  const overrides = setting<Record<string, Partial<Cls>>>('classOverrides', {})
+  const reportCosts = setting<Record<string, number>>('reportCosts', {})
+  const reportDates = setting<Record<string, string>>('reportDates', {})
+  const divSource = setting<Record<string, DivSource>>('dividendSource', {})
+  const tx = bookTx(applyTxEdits(rawTx, setting<Record<string, TxEdit>>('txEdits', {})))
   const cache = await getMeta<FxCache>('fx', {})
-  const fallback = await getMeta<Record<string, number>>('fxFallback', {})
+  const fallback = setting<Record<string, number>>('fxFallback', {})
   const fx = new FX(cache, fallback)
   const today = new Date().toISOString()
   const ranges = new Map<string, [string, string]>()
@@ -116,19 +129,19 @@ export async function buildModel(): Promise<Model> {
   for (const t of tx) add(t.currency, t.date)
   for (const p of prices) add(p.currency, today)
   // #57: cena przypisana do rachunku może mieć walutę, której nie ma w operacjach ani we wspólnej tabeli cen
-  for (const p of Object.values(await getMeta<AccountPrices>('accountPrices', {}))) if (p?.currency) add(p.currency, today)
+  const accountPrices = setting<AccountPrices>('accountPrices', {})
+  for (const p of Object.values(accountPrices)) if (p?.currency) add(p.currency, today)
   // A03: pamięć kursów zapisujemy tylko wtedy, gdy doszły nowe kursy – nie przy każdym przeliczeniu
   let fxSaved = JSON.stringify(cache)
-  const saveFx = async () => { const now = JSON.stringify(fx.cache); if (now !== fxSaved) { await setMeta('fx', fx.cache); fxSaved = now } }
+  const saveFx = async () => { const now = JSON.stringify(fx.cache); if (now !== fxSaved) { await src.meta.put({ key: 'fx', value: fx.cache }); fxSaved = now } }
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
   await saveFx()
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
   const conflicts = symbolConflicts(tx, snapshots)
-  const accountPrices = await getMeta<AccountPrices>('accountPrices', {})
-  const capital = await getMeta<CapitalFlows>('capitalFlows', {})
-  const capitalConfirmed = await getMeta<CapitalConfirmed>('capitalConfirmed', {})
+  const capital = setting<CapitalFlows>('capitalFlows', {})
+  const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
@@ -182,26 +195,30 @@ export interface ReconRow { account: string; label: string; symbol: string | nul
 export function reconcile(m: Model): ReconRow[] {
   const reportOnly = new Set(m.reports.map(s => s.account))
   const rows: ReconRow[] = []
+  // #70: historia sortowana raz i dzielona na rachunki – zamiast sortowania całości dla każdego raportu
+  const ledger = new Map<string, Tx[]>()
+  if (m.snapshots.some(s => !reportOnly.has(s.account))) for (const t of [...m.tx].sort(txOrder)) (ledger.get(t.account) ?? ledger.set(t.account, []).get(t.account)!).push(t)
   for (const s of m.snapshots) {
     if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
     const label = m.engine.label(s.account)
     const qty = new Map<string, number>()
+    const mine = ledger.get(s.account) ?? []
     let cash = 0
-    for (const t of [...m.tx].sort(txOrder)) {
-      if (t.account !== s.account || t.date > s.asOf) continue
+    for (const t of mine) {
+      if (t.date > s.asOf) continue
       if (t.type === 'BUY' || t.type === 'SELL') {
         qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
         if (t.currency === 'PLN' && t.source !== 'opening') cash += t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee
       } else if (t.type === 'SPLIT') qty.set(t.symbol!, qtyAfter(qty.get(t.symbol!) ?? 0, t))
       else if (t.currency === 'PLN') cash += t.amount
     }
-    const gaps = gapsBefore(m.tx, s.account, s.asOf)
+    const gaps = gapsBefore(mine, s.account, s.asOf)
     const rep = new Map<string, number>()
     for (const p of s.positions) rep.set(p.symbol, (rep.get(p.symbol) ?? 0) + p.quantity)
     for (const [symbol, q] of qty) if (q < -1e-9 && !rep.has(symbol)) rep.set(symbol, 0)
     for (const [symbol, q] of rep) {
       const ledger = qty.get(symbol) ?? 0
-      rows.push({ account: s.account, label, symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf, ...(gaps.has(symbol) && !m.tx.some(t => t.source === 'opening' && t.account === s.account && t.symbol === symbol) ? { gap: true } : {}) })
+      rows.push({ account: s.account, label, symbol, report: q, ledger, diff: q - ledger, asOf: s.asOf, ...(gaps.has(symbol) && !mine.some(t => t.source === 'opening' && t.symbol === symbol) ? { gap: true } : {}) })
     }
     if (s.cash !== undefined && (s.cashCurrency ?? 'PLN') === 'PLN') rows.push({ account: s.account, label, symbol: null, report: s.cash, ledger: Math.round(cash * 100) / 100, diff: Math.round((s.cash - cash) * 100) / 100, asOf: s.asOf })
   }

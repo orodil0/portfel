@@ -177,4 +177,34 @@ describe('A03: odświeżenie notowań zapisuje ceny jednym zapisem', () => {
     expect((await mod.refreshQuotes(['AAA.PL', 'BBB.PL', 'CCC.PL'])).updated).toBe(0)
     expect(bulk).not.toHaveBeenCalled()
   })
+  it('#32: wyszukiwanie identyfikatora po wymianie listy i bez sieci', async () => {
+    vi.resetModules(); await db.meta.clear(); await db.prices.clear()
+    const keep = idx
+    idx = { updated: '2026-12-17T06:00:00Z', count: 2, items: [
+      { id: 'AAA.WA', label: 'AAA', kind: 'akcja', currency: 'PLN' },
+      { id: 'BBB.WA', label: 'BETA', kind: 'akcja', currency: 'PLN' }] }
+    let mod = await import('../src/feedData')
+    expect(await mod.feedIdOf('BBB.PL')).toBe('BBB.WA')
+    expect(await mod.feedIdOf('BETA')).toBe('BBB.WA')
+    expect(await mod.feedIdOf('CCC.PL')).toBeNull()
+    // nowa wersja listy w tej samej sesji: BBB znika, dochodzi CCC, etykieta BETA przechodzi na inny instrument
+    idx = { updated: '2026-12-18T06:00:00Z', count: 2, items: [
+      { id: 'AAA.WA', label: 'AAA', kind: 'akcja', currency: 'PLN' },
+      { id: 'CCC.WA', label: 'BETA', kind: 'akcja', currency: 'PLN' }] }
+    expect(await mod.feedIdOf('BBB.PL')).toBe('BBB.WA') // do odświeżenia obowiązuje lista wczytana w sesji
+    await mod.refreshQuotes([], true)
+    expect(await mod.feedIdOf('BBB.PL')).toBeNull()
+    expect(await mod.feedIdOf('CCC.PL')).toBe('CCC.WA')
+    expect(await mod.feedIdOf('BETA')).toBe('CCC.WA')
+    // nowa sesja bez sieci: zapisana kopia ostatniej listy daje te same dopasowania
+    vi.resetModules(); mod = await import('../src/feedData')
+    down = true
+    expect(await mod.feedIdOf('CCC.PL')).toBe('CCC.WA')
+    expect(await mod.feedIdOf('BETA')).toBe('CCC.WA')
+    expect(await mod.feedIdOf('BBB.PL')).toBeNull()
+    // bez sieci i bez zapisanej listy: brak dopasowania zamiast błędu
+    vi.resetModules(); await db.meta.clear(); mod = await import('../src/feedData')
+    expect(await mod.feedIdOf('AAA.PL')).toBeNull()
+    idx = keep
+  })
 })

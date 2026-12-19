@@ -7,8 +7,10 @@ import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './
 import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
 import { SignCheckCard } from './ui/SignCheck'
+import { YearEdgeCard } from './ui/YearEdge'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from './core/manualReport'
-import { db, exportAll, importAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { db, exportAll, localCounts, wipe, getMeta, setMeta } from './db'
+import { cleanupTrials, restoreBackup } from './restore'
 import { useSort } from './ui/sort'
 import { BackupInfo, BackupOutcome, BackupReminder, runBackup, usePersist } from './ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from './core/backup'
@@ -85,15 +87,18 @@ export default function App() {
   const [stale, setStale] = useState(false)
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
-  const stamp = useLive(async () => { await modelInputs(); return Math.random() })
+  // #70: obserwator oddaje odczytane dane – przeliczenie korzysta z nich zamiast czytać historię drugi raz
+  const stamp = useLive(modelInputs)
   const hadModel = useRef(false)
+  // #20: pozostałości po przerwanym próbnym odtworzeniu kopii (zamknięta karta) usuwamy przy starcie
+  useEffect(() => { void cleanupTrials() }, [])
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
     setBusy(true)
     // A03: seria zmian danych (import, notowania, kilka zapisów pod rząd) daje jedno przeliczenie, nie jedno na każdy zapis
     const timer = setTimeout(() => {
-      buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
+      buildModel(db, stamp).then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
         .catch(e => { if (id === buildSeq) { setErr(String(e)); setStale(true) } }).finally(() => { if (id === buildSeq) setBusy(false) })
     }, hadModel.current ? REBUILD_DELAY_MS : 0)
     hadModel.current = true
@@ -124,17 +129,17 @@ export default function App() {
         {model && !empty && <BackupReminder dep={model} onBackup={async () => { await downloadBackup() }} />}
         <BackupOutcome />
         {model && <UnpricedCard m={model} />}
-        {empty && tab !== 'wiecej' ? <Onboarding /> : !model ? <p className="muted">Wczytuję…</p> : (
+        {tab === 'wiecej' ? null : empty ? <Onboarding onManual={() => { openAccountForm = true; setTab('wiecej') }} /> : !model ? <p className="muted">Wczytuję…</p> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} topbar={topbar} />}
             {tab === 'podatek' && <TaxView m={model} />}
             {tab === 'optymalizacja' && <Optimize m={model} />}
             {tab === 'opakowania' && <Wrappers m={model} />}
             {tab === 'transakcje' && <Transactions m={model} />}
-            {tab === 'wiecej' && <More m={model} newVersion={newVersion} />}
           </>
         )}
-        {tab === 'wiecej' && !model && <More m={null} newVersion={newVersion} />}
+        {/* jedno stałe miejsce w drzewie: zakładka nie jest montowana od nowa, gdy model skończy się liczyć (podgląd kopii i wpisane pola zostają) */}
+        {tab === 'wiecej' && <More m={model ?? null} newVersion={newVersion} />}
       </main>
       <UndoBar />
       <nav className="tabbar">
@@ -155,7 +160,13 @@ function Welcome() {
         <h1>Portfel</h1>
         <p>Łączy rachunki maklerskie (XTB, PKO BP, mBank i inne) w jeden widok i szacuje podatek Belki (PIT-38).</p>
         <ul>
-          <li><b>Twoje dane zostają na tym urządzeniu.</b> Nic nie jest wysyłane na serwer; jedyne połączenia to publiczne dane: kursy walut NBP i inflacja z Eurostatu.</li>
+          <li id="prywatnosc"><b>Twoje dane zostają na tym urządzeniu.</b> Operacje, kwoty, numery rachunków i pliki nie są nigdzie wysyłane. Aplikacja pobiera tylko dane publiczne, ale samo pytanie o nie coś zdradza:
+            <ul>
+              <li><b>notowania</b> – z serwera aplikacji: lista instrumentów i osobny plik dla każdego Twojego symbolu, więc serwer widzi, o które instrumenty pytasz;</li>
+              <li><b>kursy walut</b> – z NBP (api.nbp.pl): waluty i zakres dat Twoich operacji;</li>
+              <li><b>inflacja</b> – z Eurostatu: dane dla Polski od miesiąca, w którym zaczyna się Twoja historia.</li>
+            </ul>
+            Każdy z tych serwerów widzi też Twój adres IP. Bez internetu aplikacja działa na ostatnio pobranych danych.</li>
           <li>Wyniki to <b>szacunek</b>, nie doradztwo podatkowe ani inwestycyjne. Zawsze sprawdź PIT-8C od brokera.</li>
           <li>Zrób kopię zapasową (Więcej → Eksport), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
         </ul>
@@ -321,6 +332,7 @@ function HeldImport({ h }: { h: import('./importer').ImportNeedsDecision }) {
       <ul>
         <li>Zagrożone: {r.oldCount} operacji z poprzedniej wersji aplikacji{r.rawCount ? ` i ${r.rawCount} wierszy danych źródłowych` : ''}{r.oldRange && `, z okresu ${r.oldRange[0]} – ${r.oldRange[1]}`}.</li>
         <li>Plik: {r.fileRange ? `${r.fileRange[0]} – ${r.fileRange[1]}` : 'brak operacji'}.</li>
+        {h.read && <li data-read>Odczyt pliku, którego dotyczy zgoda: rachunek {h.read.number}, waluta <b>{h.read.currency}</b>, {h.read.count} operacji z arkusza „{h.read.sheet}”. Zmiana waluty, kolumn albo treści pliku wymaga nowego potwierdzenia.</li>}
         {r.reasons.map((x, i) => <li key={i}>Wątpliwość: {x}.</li>)}
         {r.ambiguous > 0 && <li>Niejednoznaczne: {r.ambiguous} dotychczasowych wpisów nie ma dokładnego odpowiednika w pliku, ale suma z dnia się zgadza (możliwe inne pogrupowanie częściowych transakcji).</li>}
       </ul>
@@ -385,15 +397,21 @@ function ImportBox() {
         <p><b>mBank eMakler:</b> Historia → Historia transakcji oraz Historia finansowa → eksport CSV (rok po roku). Opcjonalnie Portfel → Drukuj (PDF) do sprawdzenia stanu.</p>
         <p><b>PKO BP Supermakler:</b> Wycena na dzień (PDF) – pozycje; Raport wyceny portfela (PDF) – wartość dzień po dniu.</p>
         <p><b>Dowolny broker:</b> CSV według szablonu. <a href="#" onClick={e => { e.preventDefault(); download('szablon_transakcji.csv', '\ufeff' + TEMPLATE, 'text/csv') }}>Pobierz szablon</a></p>
+        <p id="regula-czasu"><b>Daty w CSV według szablonu</b> są czytane jako czas polski, niezależnie od strefy czasowej urządzenia; data bez godziny oznacza południe. Dzień i rok operacji (a z nim kurs NBP i rok podatkowy) są więc takie same na każdym urządzeniu. Operacje zaimportowane wcześniej nie są przesuwane; jeśli plik wraca z inną godziną tej samej operacji, aplikacja nie dopisze jej drugi raz bez Twojej decyzji (rejestr importu).</p>
         <p>Raporty PDF zawierają dane osobowe – aplikacja odczytuje z nich tylko numer rachunku, daty i kwoty, i niczego nie wysyła.</p>
       </details>
     </div>
   )
 }
 
-function Onboarding() {
-  return (<><p>Zacznij od zaimportowania plików od brokerów.</p><ImportBox /></>)
+/** Pierwszy widok bez danych: import plików albo od razu ręczne założenie rachunku (#74). */
+function Onboarding({ onManual }: { onManual: () => void }) {
+  return (<><p>Zacznij od zaimportowania plików od brokerów.</p><ImportBox />
+    <div className="card" id="start-recznie"><p><b>Nie masz pliku od brokera?</b> Załóż rachunek ręcznie i wpisz jego stan (papiery, aktywa, gotówkę) na wybrany dzień.</p>
+      <button onClick={onManual}>+ Dodaj rachunek ręcznie</button></div></>)
 }
+/** Prośba z pierwszego widoku o otwarcie formularza nowego rachunku – odbierana raz przez kartę „Rachunki”. */
+let openAccountForm = false
 
 /* ------------------------------------------------------------------ portfel */
 function Bars({ title, rows }: { title: string; rows: [string, number][] }) {
@@ -875,20 +893,20 @@ function TaxView({ m }: { m: Model }) {
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
-        <table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
-          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div>
+        <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
+          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div></div>
       <div className="card"><h3>Wynik wg instrumentu</h3>
         <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
           <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
       {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
           <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
-        {dv.length > 0 && <table className="t small"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
+        {dv.length > 0 && <div className="scroll"><table className="t small"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
           <tbody>{dvSort.rows.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
             <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
               <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
-            <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table>}
+            <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln'],
@@ -909,7 +927,9 @@ function Optimize({ m }: { m: Model }) {
   const [q, setQ] = useState<number | ''>('')
   const [price, setPrice] = useState<number | ''>('')
   useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? '') }, [sel, h?.symbol])
-  const sim = h && q !== '' && price !== '' ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
+  // #74: pozycja znana tylko z raportu nie ma partii zakupu – zamiast „brakuje sztuk w rejestrze” wyjaśniamy to przed symulacją
+  const reportOnly = !!h?.fromReport
+  const sim = h && !reportOnly && q !== '' && price !== '' ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
   return (
     <>
       <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {zl(p.income)}, podatek {zl(p.taxTotal)}.</p>
@@ -930,6 +950,10 @@ function Optimize({ m }: { m: Model }) {
           <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} /></label>
           <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} /></label>
         </div>
+        {reportOnly && h && <div className="held small" id="symulacja-raport">
+          <p><b>Tej pozycji nie da się zasymulować.</b> „{symLabel(h.symbol)}” na rachunku {h.label} jest znana tylko z raportu stanu z {date(h.fromReport!)}. Aplikacja nie ma historii jej zakupu, więc nie zna dat ani kosztu partii, od których zależą dochód i podatek.</p>
+          <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
+        </div>}
         {sim && <div className="kpis">
           <div className="kpi"><span>Przychód</span><b>{zl(sim.revenue)}</b></div>
           <div className="kpi"><span>Dochód</span><b className={sign(sim.gain)}>{zl(sim.gain)}</b></div>
@@ -947,8 +971,8 @@ function Optimize({ m }: { m: Model }) {
 /** Oszczędność z opakowań rok po roku – osobny komponent, bo sortowanie ma własny stan. */
 function SavingsYears({ years }: { years: ReturnType<typeof savings>['years'] }) {
   const svSort = useSort([...years].reverse(), { rok: r => r.year, sprzedaze: r => r.sales, dochod: r => r.income, ikze: r => r.ikzeRefund, razem: r => r.total })
-  return (<table className="t small"><thead><tr>{svSort.th('rok', 'Rok')}{svSort.th('sprzedaze', 'Sprzedaże')}{svSort.th('dochod', 'Dywidendy PL i odsetki')}{svSort.th('ikze', 'Zwrot IKZE')}{svSort.th('razem', 'Razem')}</tr></thead>
-          <tbody>{svSort.rows.map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table>)
+  return (<div className="scroll"><table className="t small"><thead><tr>{svSort.th('rok', 'Rok')}{svSort.th('sprzedaze', 'Sprzedaże')}{svSort.th('dochod', 'Dywidendy PL i odsetki')}{svSort.th('ikze', 'Zwrot IKZE')}{svSort.th('razem', 'Razem')}</tr></thead>
+          <tbody>{svSort.rows.map(r => <tr key={r.year}><td>{r.year}</td><td>{zl(r.sales)}</td><td>{zl(r.income)}</td><td>{zl(r.ikzeRefund)}</td><td><b>{zl(r.total)}</b></td></tr>)}</tbody></table></div>)
 }
 
 function Wrappers({ m }: { m: Model }) {
@@ -988,7 +1012,7 @@ function Wrappers({ m }: { m: Model }) {
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
-        <table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
+        <div className="scroll"><table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
           <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <tr key={r.wrapper}><td>{r.wrapper}</td>
             <td>{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
             <td>{r.limit === null ? 'brak' : zl(r.limit)}</td>
@@ -996,7 +1020,7 @@ function Wrappers({ m }: { m: Model }) {
             <td><input inputMode="decimal" aria-label={`Wpłaty ${r.wrapper} ${y}`} placeholder={r.manual !== undefined ? String(r.manual) : 'kwota w zł'} value={edit[k] ?? ''}
               onChange={e => setEdit({ ...edit, [k]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') savePaid(r.wrapper, edit[k] ?? '') }} style={{ width: 110 }} />
               <button className="small" disabled={!(edit[k] ?? '').trim()} onClick={() => savePaid(r.wrapper, edit[k] ?? '')}>Zapisz</button>
-              {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></tr> })}</tbody></table>
+              {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></tr> })}</tbody></table></div>
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
         {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
@@ -1044,9 +1068,9 @@ function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boole
       <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
         <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
       {h && <p className="small">Przeniesienie wymaga sprzedaży: podatek teraz ok. {zl(exitTaxNow)}, bo papierów nie przeniesiesz w naturze.</p>}
-      <table className="t"><thead><tr><th>Opakowanie</th><th>Netto po {years} latach</th><th>vs zwykły</th></tr></thead>
+      <div className="scroll"><table className="t"><thead><tr><th>Opakowanie</th><th>Netto po {years} latach</th><th>vs zwykły</th></tr></thead>
         <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}<div className="muted small">{r.note}</div></td><td><b>{zl(r.net)}</b></td>
-          <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table>
+          <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table></div>
       {over.length > 0 && <p className="small warn">Kwota przekracza roczny limit {over.join(' i ')} – w praktyce rozłożysz ją na kilka lat.</p>}
       <p className="small muted">Model uproszczony: stały zwrot, bez prowizji i inflacji, wypłata na końcu okresu (IKE po 60., IKZE po 65. roku życia).
         Zwrot z IKZE wg stawki z ustawień. Stawka podatku OKI jest potwierdzona tylko dla 2027 r. – dla kolejnych lat to założenie. Wynik zależy od Twoich założeń – to nie prognoza.</p>
@@ -1245,13 +1269,20 @@ function Transactions({ m }: { m: Model }) {
   // powrót z formularza (Zapisz albo Anuluj) w to samo miejsce listy
   useEffect(() => { if (!edit && scrollBack.current !== null) { window.scrollTo(0, scrollBack.current); scrollBack.current = null } }, [edit])
   useEffect(() => { if (!saved) return; const t = setTimeout(() => setSaved(s => s && s.id === saved.id && pin === null ? null : s), SAVED_MS); return () => clearTimeout(t) }, [saved, pin])
+  // wyróżnienie gaśnie po chwili od wskazania wpisu; kolejne przeliczenia danych go nie przedłużają
   useEffect(() => {
     if (pin === null) return
-    const el = document.getElementById(`tx-${pin}`)
-    if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }) }
     setFlash(true); setSaved(null)
     const t = setTimeout(() => setFlash(false), HIGHLIGHT_MS) // wpis zostaje na liście, gaśnie tylko wyróżnienie
     return () => clearTimeout(t)
+  }, [pin])
+  // przewinięcie do wskazanego wpisu RAZ – gdy tylko pojawi się na liście; późniejsze przeliczenia modelu nie zabierają już ekranu
+  const scrolled = useRef<number | null>(null)
+  useEffect(() => {
+    if (pin === null) { scrolled.current = null; return }
+    if (scrolled.current === pin) return
+    const el = document.getElementById(`tx-${pin}`)
+    if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); scrolled.current = pin }
   }, [pin, acc, f, m.tx])
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={(id, row, isNew) => {
@@ -1269,6 +1300,7 @@ function Transactions({ m }: { m: Model }) {
     <>
       <SignCheckCard m={m} keep={() => true} />
       <Issues m={m} onFix={fix} />
+      <YearEdgeCard m={m} onShow={t => { if (acc && acc !== t.account) setAcc(t.account); setF(''); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
       {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
         <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
       <div className="card row">
@@ -1335,6 +1367,7 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
   const prices = useLive(() => db.prices.toArray()) ?? []
   const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
   const [restore, setRestore] = useState<Restore | null>(null)
+  const [restored, setRestored] = useState<string[] | null>(null)
   return (
     <>
       <VersionCard next={newVersion} />
@@ -1358,7 +1391,10 @@ function More({ m, newVersion }: { m: Model | null; newVersion: string | null })
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
-      {restore && <RestorePreview r={restore} onClose={() => setRestore(null)} />}
+      {restore && <RestorePreview r={restore} onClose={notes => { setRestore(null); setRestored(notes ?? null) }} />}
+      {restored && <div className="card" id="kopia-przywrocona" role="status"><b>Kopia przywrócona.</b> Przed zapisem została odtworzona i przeliczona na osobnych danych.
+        {restored.length > 0 && <><p className="small">Uwagi, które nie są wadą pliku:</p><ul className="small">{restored.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
+        <button className="small" onClick={() => setRestored(null)}>Zamknij</button></div>}
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
@@ -1385,23 +1421,24 @@ const TABLE_LABEL: Record<TableName, string> = {
 interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
 
 /** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
-function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
+function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: string[]) => void }) {
   const { check: c, local } = r
   const current = useLive(async () => Object.fromEntries((await db.meta.bulkGet(SETTINGS_KEYS)).filter(Boolean).map(m => [m!.key, m!.value])))
   const [v1, setV1] = useState<'keep' | 'defaults'>('keep')
   const [miss, setMiss] = useState<'clear' | 'keep'>('clear')
   const [err, setErr] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
   const lostMissing = c.missing.filter(t => local[t] > 0)
   const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
   return (
     <div className="card warn"><h3>Przywrócić kopię?</h3>
       <p className="small">Plik {r.name}{c.exportedAt && <>, z dnia {date(c.exportedAt)}</>} (wersja {c.version}). Zastąpi dane na tym urządzeniu:</p>
-      <table className="t small"><thead><tr><th className="l">Dane</th><th>Na urządzeniu</th><th>W kopii</th></tr></thead><tbody>
+      <div className="scroll"><table className="t small"><thead><tr><th className="l">Dane</th><th>Na urządzeniu</th><th>W kopii</th></tr></thead><tbody>
         {(Object.keys(TABLE_LABEL) as TableName[]).map(t => <tr key={t}><td className="l">{TABLE_LABEL[t]}</td><td className="r">{local[t]}</td><td className="r">{c.missing.includes(t) ? 'brak sekcji' : c.counts[t]}</td></tr>)}
-      </tbody></table>
+      </tbody></table></div>
       {c.settings ? <>
         <p className="small">Ustawienia wpływające na wyniki zostaną wzięte z kopii (brak w kopii = wartość domyślna):</p>
-        <table className="t small"><tbody>{SETTINGS_KEYS.filter(k => k !== 'settingsUnconfirmed').map(k => <tr key={k}><td className="l">{SETTING_LABEL[k]}</td><td>{show(current?.[k])} → {show(c.settings![k])}</td></tr>)}</tbody></table>
+        <div className="scroll"><table className="t small"><tbody>{SETTINGS_KEYS.filter(k => k !== 'settingsUnconfirmed').map(k => <tr key={k}><td className="l">{SETTING_LABEL[k]}</td><td>{show(current?.[k])} → {show(c.settings![k])}</td></tr>)}</tbody></table></div>
       </> : <>
         <p className="small"><b>Starsza kopia bez ustawień</b> (stawka podatku, JDG, OKI, ręczne klasyfikacje, kursy zapasowe). Nie da się ich odczytać z pliku. Wyniki zostaną oznaczone do sprawdzenia, dopóki nie potwierdzisz ustawień.</p>
         <label className="check small"><input type="radio" checked={v1 === 'keep'} onChange={() => setV1('keep')} /> zostaw ustawienia z tego urządzenia</label>
@@ -1412,11 +1449,18 @@ function RestorePreview({ r, onClose }: { r: Restore; onClose: () => void }) {
         <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
         <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
       </>}
-      <p className="small muted">Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
+      {c.orphanEdits.length > 0 && <div className="small" id="osierocone-korekty">
+        <p className="small">⚠ <b>Korekty bez wpisu w kopii: {c.orphanEdits.length}.</b> Kopia zawiera poprawki wpisów z importu, ale nie zawiera samych wpisów, których dotyczą. Korekty zostaną zachowane i nic nie zmienią, dopóki nie zaimportujesz ponownie pliku źródłowego z tymi wpisami.</p>
+        <details><summary>Identyfikatory wpisów</summary>{c.orphanEdits.slice(0, 50).map(id => <div key={id}>{id}</div>)}{c.orphanEdits.length > 50 && <div>… i {c.orphanEdits.length - 50} kolejnych</div>}</details>
+      </div>}
+      <p className="small muted">Po kliknięciu „Przywróć” kopia jest najpierw odtwarzana i przeliczana na osobnych, tymczasowych danych. Dopiero gdy to się uda, zastępuje dane na urządzeniu. Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
       {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
       <button onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Eksportuj obecne dane</button>{' '}
-      <button className="danger" onClick={async () => { try { await importAll(r.data, { v1Settings: v1, missing: miss }); onClose() } catch (x: any) { setErr(x.message) } }}>Przywróć</button>{' '}
-      <button onClick={onClose}>Anuluj</button>
+      <button className="danger" disabled={busy} onClick={async () => {
+        setBusy(true); setErr(null)
+        try { const t = await restoreBackup(r.data, { v1Settings: v1, missing: miss }); onClose(t.notes) } catch (x: any) { setErr(x.message); setBusy(false) }
+      }}>{busy ? 'Sprawdzam kopię na osobnych danych…' : 'Przywróć'}</button>{' '}
+      <button disabled={busy} onClick={() => onClose()}>Anuluj</button>
     </div>
   )
 }
@@ -1434,7 +1478,10 @@ const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 
 /** Rachunki: ręczne dodanie, zmiana nazwy i opakowania, archiwum (plan B1). */
 function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null }) {
-  const [adding, setAdding] = useState(false)
+  // #74: wejście z pierwszego widoku („Dodaj rachunek ręcznie”) otwiera formularz od razu i przewija do niego
+  const [adding, setAdding] = useState(() => { const v = openAccountForm; openAccountForm = false; return v })
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (adding) card.current?.scrollIntoView({ block: 'start' }) }, [])
   const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
   const [err, setErr] = useState<string | null>(null)
   const [asking, setAsking] = useState<{ a: Account; left: AccountState } | null>(null)
@@ -1461,7 +1508,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
     else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
   }
   return (
-    <div className="card"><h3>Rachunki</h3>
+    <div className="card" id="rachunki" ref={card}><h3>Rachunki</h3>
       {active.map(a => (
         <div key={a.key} className="row">
           <input value={a.label} onChange={e => db.accounts.update(a.key, { label: e.target.value })} />
