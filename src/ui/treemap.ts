@@ -1,7 +1,10 @@
-/** Squarified treemap (Bruls i in.): prostokąty o polu proporcjonalnym do wartości, możliwie bliskie kwadratom. Wynik w % kontenera. */
+/**
+ * Squarified treemap (Bruls i in.): prostokąty o polu proporcjonalnym do wartości, możliwie bliskie kwadratom. Wynik w % kontenera.
+ * `last` – indeks pola układanego na końcu bez względu na wartość (kafelek zbiorczy „Pozostałe”): trafia w prawy dolny róg.
+ */
 export interface Rect { x: number; y: number; w: number; h: number }
-export function squarify(values: number[], W = 100, H = 100): Rect[] {
-  const idx = values.map((v, i) => [Math.max(0, v), i] as const).filter(([v]) => v > 0).sort((a, b) => b[0] - a[0])
+export function squarify(values: number[], W = 100, H = 100, last?: number): Rect[] {
+  const idx = values.map((v, i) => [Math.max(0, v), i] as const).filter(([v]) => v > 0).sort((a, b) => (a[1] === last ? 1 : 0) - (b[1] === last ? 1 : 0) || b[0] - a[0])
   const total = idx.reduce((s, [v]) => s + v, 0)
   const out: Rect[] = values.map(() => ({ x: 0, y: 0, w: 0, h: 0 }))
   if (!total) return out

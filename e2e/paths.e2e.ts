@@ -149,3 +149,16 @@ test('podatek: sprzedaż wskazanej pozycji XTB – koszt według tej pozycji i p
   await expect(rows.nth(2)).toContainText('-380,00 zł') // 19% × (500 − 2500)
   await expect(page.locator('.kpis')).toContainText('500,00 zł')
 })
+
+test('mapa rachunków: kafelek „Pozostałe” leży w prawym dolnym rogu mapy', async ({ page }) => {
+  await start(page, {
+    accounts: [acc(1, 'Alfa'), acc(2, 'Beta'), acc(3, 'Gamma'), acc(4, 'Delta')],
+    tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 60_000 }), tx('Test|2', '2025-01-10', 'DEPOSIT', { amount: 38_000 }),
+      tx('Test|3', '2025-01-10', 'DEPOSIT', { amount: 1200 }), tx('Test|4', '2025-01-10', 'DEPOSIT', { amount: 800 })],
+  })
+  const rest = page.locator('#mapa-pozostale')
+  await expect(rest).toContainText('Pozostałe (2)')
+  // położenie z układu mapy (w % pola mapy): prawa i dolna krawędź kafelka na krawędziach mapy
+  const edge = () => rest.evaluate(e => { const s = (e as HTMLElement).style, n = (v: string) => parseFloat(v); return [n(s.left) + n(s.width), n(s.top) + n(s.height)].map(v => Math.round(v * 100) / 100) })
+  await expect.poll(edge).toEqual([100, 100])
+})

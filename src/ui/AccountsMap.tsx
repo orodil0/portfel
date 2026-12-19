@@ -35,7 +35,7 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
   // rachunki o udziale poniżej progu są na mapie jednym kafelkiem „Pozostałe”; tabela niżej pokazuje wszystkie
   const { tiles, rest } = mapTiles(o.rows)
   const sized = tileWeights([...tiles.map(r => r.value), ...(rest ? [rest.value] : [])])
-  const rects = squarify(sized.weights)
+  const rects = squarify(sized.weights, 100, 100, rest ? tiles.length : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   // kafelek działa jak przycisk także z klawiatury
   const key = (accounts: string[]) => (e: React.KeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); show(accounts) } }
   const show = (accounts: string[]) => { // przewinięcie raz, na kliknięcie – bez efektu zależnego od danych

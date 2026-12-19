@@ -75,7 +75,11 @@ test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Ra
   expect([...first].sort()).toEqual(['+50,00%', '-10,00%'])
   await head.click()
   await expect(cells).toHaveText([...first].reverse())
-  await expect(table.locator('tfoot th').nth(7)).toHaveText('+20,00%')
+  await expect(table.locator('tfoot th').nth(8)).toHaveText('+20,00%')
+  // udział w portfelu: 1500 i 900 zł pozycji przy 3000 zł wolnych środków
+  await expect(table.locator('tbody tr', { hasText: 'AAA' }).locator('td[data-col="udzial"]')).toHaveText('27,8%')
+  await expect(table.locator('#wolne-srodki td[data-col="udzial"]')).toHaveText('55,6%')
+  await expect(table.locator('tfoot th[data-col="udzial"]')).toHaveText('100%')
   // wiersz wolnych środków ma tyle samo kolumn co pozycje
   expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
 })
