@@ -470,7 +470,7 @@ function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
   const [editing, setEditing] = useState(false)
   const setBonds = (together: boolean) => setMeta('bondsApart', !together)
   const capManual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})), capJdg = useLive(() => getMeta('jdg', false))
-  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital)
+  const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital, m.capitalConfirmed)
   const hs = m.holdings.filter(h => keep(h.account))
   const hv = hs.filter(h => h.value !== null)
   const missing = reconIssues(reconcile(m)).filter(r => keep(r.account))
@@ -760,7 +760,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
   const tracked = p.endValue - p.untracked
   const accs = [...m.accounts.keys()].filter(keep)
   const ccy = viewCurrency(m.accounts.values(), m.tx, keep), ccyRate = ccy ? rateNow(m, ccy) : null
-  const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital) })) : []
+  const per = accs.length > 1 ? accs.map(a => ({ a, p: performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital, m.capitalConfirmed) })) : []
   if (p.untracked > 0 && tracked === 0 && p.netInvested === 0) return (
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <p className="small warn">Ten portfel jest znany tylko z raportu brokera ({zl(p.untracked)}), bez historii operacji, więc nie znamy wpłat i nie da się policzyć wyniku ani XIRR. Zaimportuj historię operacji albo wpisz wpłaty w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>

@@ -75,6 +75,31 @@ export function settled(c: Capital, asOf: string): Capital & { pending: { date: 
 }
 
 const pl = (d: string) => d.slice(0, 10).split('-').reverse().join('.')
+
+/**
+ * #93 etap 2: potwierdzenie kompletności historii wpłat rachunku – „wpisy obejmują wszystkie wpłaty i wypłaty od założenia do dnia `through`”.
+ * `sig` to odcisk wpisów objętych potwierdzeniem: każda ich zmiana unieważnia potwierdzenie (ponowna ocena).
+ * `zero` – osobne potwierdzenie, że do dnia `through` nie było żadnych wpłat ani wypłat (wpis o kwocie 0 jest niedozwolony).
+ */
+export interface CapitalConfirmation { through: string; at: string; sig: string; zero?: boolean }
+/** rachunek → potwierdzenie. */
+export type CapitalConfirmed = Record<string, CapitalConfirmation>
+export const validConfirmation = (x: unknown): x is CapitalConfirmation => { const c = x as CapitalConfirmation
+  return !!c && typeof c === 'object' && typeof c.through === 'string' && DAY.test(c.through) && typeof c.at === 'string' && typeof c.sig === 'string' && (c.zero === undefined || typeof c.zero === 'boolean') }
+/** Odcisk wpisów, których okres kończy się najpóźniej w dniu `through`. */
+export const capitalSig = (entries: CapitalEntry[] | undefined, through: string) =>
+  (entries ?? []).filter(validEntry).filter(e => span(e)[1] <= through).map(e => `${e.mode}:${e.when}:${e.amount}`).sort().join('|')
+export const confirmCapital = (entries: CapitalEntry[] | undefined, through: string, at: string): CapitalConfirmation => {
+  const sig = capitalSig(entries, through)
+  return { through, at, sig, ...((entries ?? []).filter(validEntry).length ? {} : { zero: true }) }
+}
+/** Czego brakuje potwierdzeniu wobec wyceny z dnia `day` (null = potwierdzenie ważne). */
+function confirmationGap(entries: CapitalEntry[], day: string, conf: CapitalConfirmation | undefined): string | null {
+  if (!conf) return `kompletność wpisów jest niepotwierdzona – potwierdź, że obejmują wszystkie wpłaty i wypłaty od założenia rachunku do ${pl(day)}, albo dopisz brakujące`
+  if (conf.sig !== capitalSig(entries, conf.through)) return `wpisy zmieniły się po potwierdzeniu kompletności (do ${pl(conf.through)}) – potwierdź ponownie`
+  if (conf.through < day) return `potwierdzenie kompletności obejmuje okres do ${pl(conf.through)}, a ostatnia wycena jest z ${pl(day)} – dopisz wpłaty i wypłaty z okresu ${pl(conf.through)}–${pl(day)} albo potwierdź, że ich nie było`
+  return null
+}
 export interface Coverage {
   /** Rachunek z raportów może wejść do wyniku: wpisy są w całości pokryte ostatnią wyceną i co najmniej jeden jest potwierdzony. */
   ok: boolean
@@ -94,16 +119,26 @@ export interface Coverage {
  *  – suma „do dnia” jest pokryta, gdy ten dzień nie jest późniejszy niż wycena.
  * Poza wynikiem rachunek zachowuje się jak bez wpisów: wartość jest w portfelu, ale nie tworzy zysku ani straty.
  */
-export function coverage(entries: CapitalEntry[] | undefined, asOf: string): Coverage {
+export function coverage(entries: CapitalEntry[] | undefined, asOf: string, conf?: CapitalConfirmation): Coverage {
   const c = capitalOf(entries)
-  if (!c) return { ok: false, capital: null, pending: [], missing: [] }
-  const day = asOf.slice(0, 10), st = settled(c, asOf), missing: string[] = []
+  const day = asOf.slice(0, 10)
+  if (!c) {
+    // etap 2: brak wpisów to nie zero – kapitał 0 zł wymaga osobnego, jawnego potwierdzenia
+    if (!conf?.zero) return { ok: false, capital: null, pending: [], missing: [] }
+    const gap = confirmationGap([], day, conf)
+    return gap ? { ok: false, capital: null, pending: [], missing: [gap] }
+      : { ok: true, capital: { net: 0, deposits: 0, withdrawals: 0, dated: true, flows: [], through: conf.through, pending: [] }, pending: [], missing: [] }
+  }
+  const st = settled(c, asOf), missing: string[] = []
   for (const e of (entries ?? []).filter(validEntry)) {
     const end = span(e)[1]
     if (e.mode === 'year' && end > day) missing.push(`kwota za rok ${e.when} obejmuje okres do ${pl(end)}, a ostatnia wycena jest z ${pl(day)} – potrzebna wycena z ${pl(end)} albo późniejsza, albo zamiast kwoty rocznej suma do dnia wyceny`)
     if (e.mode === 'upto' && end > day) missing.push(`suma do ${pl(end)} obejmuje dni po ostatniej wycenie (${pl(day)}) – potrzebna wycena z ${pl(end)} albo późniejsza, albo suma do dnia wyceny`)
   }
   const confirmed = (entries ?? []).filter(validEntry).some(e => span(e)[1] <= day)
+  // etap 2: pokryty zakres to za mało – pojedynczy wpis nie dowodzi, że nie było innych wpłat; potrzebne potwierdzenie kompletności
+  const gap = confirmationGap((entries ?? []).filter(validEntry), day, conf?.zero ? undefined : conf)
+  if (!missing.length && confirmed && gap) missing.push(gap)
   if (!missing.length && !confirmed) missing.push(`wszystkie wpisane operacje są późniejsze niż ostatnia wycena (${pl(day)}) – potrzebna nowsza wycena rachunku albo wpłaty sprzed ${pl(day)}`)
   const ok = missing.length === 0
   return { ok, capital: ok ? st : null, pending: st.pending, missing }

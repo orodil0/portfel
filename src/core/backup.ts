@@ -3,7 +3,7 @@
  * Czysta logika bez bazy: co wchodzi do kopii, jak sprawdzić plik przed zapisem.
  */
 
-import { validEntry } from './capital'
+import { validConfirmation, validEntry } from './capital'
 import { editProblems, splitCash, txProblems } from './validate'
 
 export const BACKUP_VERSION = 2
@@ -37,6 +37,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   signOk: (x: unknown) => Array.isArray(x) && x.every(k => typeof k === 'string'),
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach z raportów (rachunek → wpisy). */
   capitalFlows: mapOf(x => Array.isArray(x) && x.every(validEntry)),
+  /** #93 etap 2: potwierdzona kompletność historii wpłat rachunku z raportów (rachunek → okres, chwila, odcisk wpisów). */
+  capitalConfirmed: mapOf(validConfirmation),
   /** #71: rachunek z pliku importu dopisywany do istniejącego rachunku (rachunek z pliku → rachunek docelowy). */
   accountAliases: mapOf(x => typeof x === 'string'),
   /** #71 B: decyzje przy sprzecznym przypisaniu rachunku z pliku (potwierdzone przekierowania i wiersze pominięte jako już zapisane gdzie indziej). */
@@ -62,7 +64,7 @@ export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
-  txEdits: 'korekty wpisów z importu', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
+  txEdits: 'korekty wpisów z importu', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', capitalConfirmed: 'potwierdzona kompletność wpłat', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
 export interface BackupCheck {

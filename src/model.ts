@@ -1,5 +1,5 @@
 import { qtyAfter, txOrder } from './core/lots'
-import type { CapitalFlows } from './core/capital'
+import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
@@ -46,6 +46,8 @@ export interface Model {
   accountPrices: AccountPrices
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach znanych tylko z raportów. */
   capital: CapitalFlows
+  /** #93 etap 2: potwierdzona kompletność wpłat per rachunek. */
+  capitalConfirmed: CapitalConfirmed
 }
 export interface Unpriced { account: string; label: string; reason: string
   /** Znane kwoty i ilości bez przeliczenia: wycena z raportu, wolne środki, liczba sztuk. */
@@ -91,7 +93,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
 /** Odczyt wszystkich danych wejściowych modelu – do obserwowania zmian (liveQuery). Pamięć kursów ('fx') celowo poza listą: zapisuje ją sam model. */
 export async function modelInputs() {
   await Promise.all([db.tx.toArray(), db.prices.toArray(), db.losses.toArray(), db.accounts.toArray(), db.snapshots.toArray(), ...MODEL_SETTINGS.map(k => db.meta.get(k))])
@@ -126,6 +128,7 @@ export async function buildModel(): Promise<Model> {
   const conflicts = symbolConflicts(tx, snapshots)
   const accountPrices = await getMeta<AccountPrices>('accountPrices', {})
   const capital = await getMeta<CapitalFlows>('capitalFlows', {})
+  const capitalConfirmed = await getMeta<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
@@ -142,10 +145,10 @@ export async function buildModel(): Promise<Model> {
         .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
         .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
       hypo.holdings()
-      performance(engine, txIn, holdings, fx, () => true, today, reports, capital) // próba: salda gotówki i raportów też wymagają kursów
+      performance(engine, txIn, holdings, fx, () => true, today, reports, capital, capitalConfirmed) // próba: salda gotówki i raportów też wymagają kursów
       await saveFx()
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, capitalConfirmed, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       if (!ccy) throw e
@@ -158,7 +161,7 @@ export async function buildModel(): Promise<Model> {
           const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource)
           const reps = t.length ? [] : snapsIn.filter(x => x.account === account && accounts.has(account))
           const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates))]
-          performance(eng, t, hs, fx, () => true, today, reps, capital)
+          performance(eng, t, hs, fx, () => true, today, reps, capital, capitalConfirmed)
           return null
         } catch (ex: any) { const msg = String(ex?.message ?? ex); if (MISSING_RATE.test(msg)) return msg; throw ex }
       }

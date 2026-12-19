@@ -123,7 +123,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const repAcc = m.reports.filter(r => keep(r.account))
   const firstRep = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))].sort()[0]
   // obligacje z rachunków znanych tylko z raportów: gdy użytkownik nie wpisał wpłat, zakup wynika z nazwy serii (miesiąc, 100 zł za sztukę)
-  const bonds = useMemo(() => reportBondLots(m.holdings, new Set(repAcc.filter(r => !capitalCoverage(m.capital[r.account], r.asOf).ok).map(r => r.account)), today), [m.holdings, m.reports, m.capital, keep, today])
+  const bonds = useMemo(() => reportBondLots(m.holdings, new Set(repAcc.filter(r => !capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).ok).map(r => r.account)), today), [m.holdings, m.reports, m.capital, m.capitalConfirmed, keep, today])
   const seriesTx = useMemo(() => bonds.length ? [...m.tx, ...bondTx(bonds)] : m.tx, [m.tx, bonds])
   const firstBond = bonds.map(l => l.bought).sort()[0]
   if (data && (coverage || firstRep)) {
@@ -142,7 +142,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       : `Wybrany początek ${dayPl(want)}, ale najstarsze dane (operacja albo wycena z raportu) są z ${dayPl(from)} – wykres zaczyna się od tej daty.`
     const span = (Date.parse(today) - Date.parse(from)) / 864e5
     // gęstość próbek służy tylko rysowaniu; do stopy zwrotu dokładamy dni przepływów (i dzień przed każdym), żeby TWR nie zależał od kroku
-    const capDays = repAcc.flatMap(r => { const c = capitalCoverage(m.capital[r.account], r.asOf).capital; return c?.dated ? c.flows.map(f => f.date) : [] })
+    const capDays = repAcc.flatMap(r => { const c = capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).capital; return c?.dated ? c.flows.map(f => f.date) : [] })
     const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays])
     // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
     const cur = new Map<string, { value: number; currency: string; asOf: string }>()
@@ -171,10 +171,10 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       // wykres wartości obejmuje też rachunki znane tylko z raportów brokera – według dziennych wycen z raportów i ostatniego stanu
       const reported = repAcc.map(r => {
         const pts = (valuations ?? []).filter(v => v.account === r.account && v.date < today).map(v => ({ date: v.date.slice(0, 10), value: v.total }))
-        const now = performance(m.engine, m.tx, m.holdings, m.fx, a => a === r.account, undefined, m.reports, m.capital).endValue
+        const now = performance(m.engine, m.tx, m.holdings, m.fx, a => a === r.account, undefined, m.reports, m.capital, m.capitalConfirmed).endValue
         const state = reportState(r, m.engine, m.fx).total
         if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
-        const c = capitalCoverage(m.capital[r.account], r.asOf).capital // #93: ta sama reguła pokrycia co w kaflu wyniku i na karcie wpłat
+        const c = capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).capital // #93: ta sama reguła pokrycia co w kaflu wyniku i na karcie wpłat
         // #93: wpłata późniejsza niż ostatnia wycena czeka na nowszy stan – nie wchodzi do serii ani do wyniku
         const all = [...pts, { date: today, value: now }]
         // obligacje policzone z nazwy serii są już w serii z wynikiem – z wyceny rachunku zostaje reszta (inne papiery, gotówka)
