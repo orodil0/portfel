@@ -115,3 +115,25 @@ for (const c of CASES) test(`#8/#72: błąd zapisu w dowolnej tabeli podczas imp
   expect(after.tx.slice(before.tx.length).map(t => t.type)).toEqual(['DEPOSIT', 'BUY', 'DIVIDEND'])
   expect(new Set(after.tx.slice(before.tx.length).map(t => t.account)).size).toBe(1)
 })
+
+test('#72 (audyt po #150): ten sam plik na dwóch kartach, wybór A w pierwszej i B w drugiej, zatwierdzone po kolei – druga karta nie zapisuje i wyjaśnia', async ({ page, context }) => {
+  await start(page, { accounts: [A, B] })
+  const second = await context.newPage()
+  await second.goto('./')
+  const ROW = '2026-03-01;X;1;DEPOSIT;;;;PLN;;100\n'
+  const go1 = await stage(page, 'x.csv', ROW, A.key)
+  const go2 = await stage(second, 'x.csv', ROW, B.key) // pytanie wyświetlone, zanim pierwsza karta zapisała
+  await go1.click()
+  await expect(page.getByText(/1 nowych transakcji/)).toBeVisible()
+  const before = await state(page)
+  await second.bringToFront()
+  await go2.click()
+  await expect(second.getByText(/inny import przypisał rachunek X\|1 z pliku.*Nic nie zapisano/)).toBeVisible()
+  // jedyny ślad przerwanego importu to wpis o pliku w rejestrze problemów
+  const after = await state(page)
+  expect(after.issues.map(i => i.file)).toEqual(['x.csv'])
+  expect({ ...after, issues: [] }).toEqual({ ...before, issues: [] })
+  expect(before.tx.map(t => [t.account, t.amount])).toEqual([[A.key, 100]])
+  expect(await meta(page, 'accountAliases')).toEqual({ 'X|1': A.key })
+  await second.close()
+})

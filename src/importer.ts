@@ -181,11 +181,12 @@ export interface NewFileAccount { key: string; broker: string; number: string; r
    * #71 B: rachunek z pliku ISTNIEJE w aplikacji, a zapamiętane przypisanie kieruje ten plik na inny rachunek (`key`).
    * `overlap` – wiersze pliku, które już są zapisane na tamtym rachunku; `id` to identyfikator, jaki wiersz dostałby na rachunku z pliku.
    */
-  conflict?: { key: string; label: string; archived?: string; ops: number; own: number; ownLabel: string; overlap: { row: number; text: string; id: string; onBoth: boolean }[] } }
+  conflict?: { key: string; label: string; archived?: string; ops: number; own: number; ownLabel: string; overlap: { row: number; text: string; id: string; onBoth: boolean; /** Dopasowanie do starszego wpisu z inną godziną (inna strefa czasowa) – niepewne. */ shifted?: boolean }[] } }
 export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
 /** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
 export class ImportNeedsAccount extends Error {
-  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[]) {
+  /** `seen` – zapamiętane przypisania rachunków z pliku w chwili wyświetlenia pytania (klucz bez wpisu = brak przypisania); karta odsyła je z decyzją (#72). */
+  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}) {
     super(unknown.some(u => u.noNumber) ? 'plik nie podaje numeru rachunku – wskaż rachunek, którego dotyczy'
       : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
   }
@@ -224,7 +225,9 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
   /** #71: decyzja z karty wyboru rachunku: rachunek z pliku → rachunek docelowy (ten sam klucz = nowy, osobny rachunek). */
   accounts?: AccountAliases
   /** #71 B: wiersze zbieżne z dawnym celem, które użytkownik jawnie uznał za odrębne operacje (identyfikatory z karty). */
-  distinct?: string[] }
+  distinct?: string[]
+  /** #72: przypisania rachunków widziane przy wyświetleniu karty (ImportNeedsAccount.seen) – zmiana od tej chwili przerywa zapis. */
+  seen?: Record<string, string | null> }
 
 /** Identyfikatory wierszy CSV na rachunkach docelowych: skrót treści z rachunkiem i licznik wystąpień identycznych wierszy (#2 A). */
 function csvIds(rows: CsvRow[], target: (key: string) => string): { account: string; k: number; extId: string; legacy: string; deviceId?: string; deviceLegacy?: string }[] {
@@ -247,6 +250,10 @@ function csvIds(rows: CsvRow[], target: (key: string) => string): { account: str
 const contentKey = (t: Pick<Tx, 'account' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency' | 'fee'>) => [t.account, t.type, t.symbol ?? '', t.quantity, t.price, t.amount, t.currency, t.fee].join('|')
 /** Największa różnica między czasem polskim a dowolną strefą świata; strefy różnią się o wielokrotność kwadransa. */
 const ZONE_SPAN_MS = 14 * 3_600_000, QUARTER_MS = 900_000
+/** Starszy wpis CSV (sprzed reguły czasu polskiego): jego godzina mogła zależeć od strefy urządzenia, na którym go zaimportowano. */
+const zoneUnsure = (t: Tx) => t.source === 'csv' && t.clock !== 'pl'
+/** Czy `t` może być tym samym wierszem zapisanym w innej strefie: różnica godzin do 14 h, wielokrotność kwadransa. */
+const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.parse(t.date) - Date.parse(date)); return d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0 }
 
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
@@ -275,8 +282,11 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
       const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
         sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
-      if (risk.reasons.length) {
-        if (!opt.force || !sameConsent(opt.force, consent)) {
+      // #50: przekazana zgoda jest sprawdzana ZAWSZE – także wtedy, gdy powody ostrzeżenia zniknęły, bo dane zmieniły się
+      // (np. w drugiej karcie) od chwili wyświetlenia karty. Świeży import bez zgody i bez powodów przechodzi jak dotąd.
+      const stale = !!opt.force && !sameConsent(opt.force, consent)
+      if (risk.reasons.length || stale) {
+        if (!opt.force || stale) {
           if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
             ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
             : !sameScope(opt.force, consent) ? 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'
@@ -286,7 +296,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           throw new ImportNeedsDecision(file, accountKey, label, risk, consent, res.layout, opt.layout ? opt.remember : false,
             { number: l.number, currency: l.currency, count: l.tx.length, sheet: res.layout.cash.sheet })
         }
-        forced = true
+        forced = risk.reasons.length > 0
       }
       regrouped = risk.ambiguous
       await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
@@ -392,7 +402,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const batch = hash(text)
     let n = 0, same = 0, warn = 0, skipped = 0, held = 0
     // #71 C: nowy rachunek z pliku może być historią rachunku dodanego ręcznie – pytamy przed zapisem, a odpowiedź pamiętamy
-    const route = await routeAccounts(file, rows, opt.accounts, opt.distinct)
+    const route = await routeAccounts(file, rows, opt.accounts, opt.distinct, opt.seen)
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
     // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
     // klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
@@ -406,17 +416,20 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       // #52: operacje z plików CSV na tych rachunkach, których żaden wiersz tego pliku nie rozpoznaje po identyfikatorze –
       // kandydaci na „tę samą operację zapisaną z inną godziną” (import na urządzeniu w innej strefie czasowej)
       const targets = [...new Set(plan.map(p => p.account))]
+      // Zapisany wpis może odpowiadać najwyżej JEDNEMU wierszowi pliku. Pierwszeństwo ma dokładne dopasowanie (czas polski):
+      // wpis rozpoznany dokładnie przez jeden wiersz nie może już „pokryć” innego wiersza przez identyfikator ze strefy urządzenia.
+      const claimed = new Set<number>()
+      for (const p of plan) { const t = known.get(p.extId) ?? (p.k === 1 ? known.get(p.legacy) : undefined); if (t) claimed.add(t.id!) }
       const loose = new Map<string, Tx[]>()
-      for (const t of await db.tx.where('account').anyOf(targets).toArray()) {
-        if (t.source !== 'csv' || known.has(t.extId!)) continue
+      // gdy każdy wiersz pliku jest już rozpoznany dokładnie (zwykłe ponowienie), kandydatów nie trzeba czytać
+      const exactAll = plan.every(p => known.has(p.extId) || (p.k === 1 && known.has(p.legacy)))
+      for (const t of exactAll ? [] : await db.tx.where('account').anyOf(targets).toArray()) {
+        // kandydatem jest tylko starszy wpis: zapisany według reguły czasu polskiego ma pewną godzinę, więc inna godzina = inna operacja
+        if (!zoneUnsure(t) || claimed.has(t.id!)) continue
         const k = contentKey(t); loose.set(k, [...(loose.get(k) ?? []), t])
       }
-      const claimed = new Set<number>()
-      /** Zapisana operacja o tej samej treści i godzinie różnej o wielokrotność kwadransa, najwyżej o 14 godzin. */
-      const shifted = (account: string, r: CsvRow): Tx | undefined => (loose.get(contentKey({ ...r, account })) ?? []).find(t => {
-        const d = Math.abs(Date.parse(t.date) - Date.parse(r.date))
-        return !claimed.has(t.id!) && d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0
-      })
+      /** Starszy zapisany wpis o tej samej treści i godzinie różnej o wielokrotność kwadransa, najwyżej o 14 godzin. */
+      const shifted = (account: string, r: CsvRow): Tx | undefined => (loose.get(contentKey({ ...r, account })) ?? []).find(t => !claimed.has(t.id!) && zoneShift(t, r.date))
       const probs = new Map<string, ImportProblem[]>()
       const fresh: Tx[] = [], perAccount = new Map<string, number>(), migrate: [number, Partial<Tx>][] = []
       for (const p of plan) {
@@ -438,7 +451,9 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         const old = p.k === 1 ? known.get(p.legacy) : undefined
         if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); same++; continue }
         // #52: wiersz zaimportowany wcześniej na tym urządzeniu według jego strefy – ta sama operacja; zapisany wpis zostaje bez zmian
-        if (p.deviceId && (known.get(p.deviceId) || (p.k === 1 && known.get(p.deviceLegacy!)))) { same++; continue }
+        // – tylko starszy wpis (bez znacznika czasu polskiego), którego nie rozpoznał dokładnie żaden inny wiersz
+        const dev = p.deviceId ? known.get(p.deviceId) ?? (p.k === 1 ? known.get(p.deviceLegacy!) : undefined) : undefined
+        if (dev && zoneUnsure(dev) && !claimed.has(dev.id!)) { claimed.add(dev.id!); same++; continue }
         const twin = shifted(p.account, p.r)
         if (twin) {
           claimed.add(twin.id!)
@@ -468,7 +483,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           }
           continue
         }
-        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch } as Tx)
+        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch, clock: 'pl' } as Tx)
         if (p.r.signFixed !== undefined) { // A01: wpłata/wypłata ze znakiem przeciwnym do typu – zapisana ze znakiem typu, do wglądu w rejestrze
           const r = p.r, list = probs.get(p.account) ?? []
           list.push({ where: `wiersz ${p.i + 2}`, date: r.date, amount: r.amount, currency: r.currency, level: 'warning', extId: p.extId,
@@ -500,7 +515,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
  * Jawna decyzja z karty (`decided`) ma pierwszeństwo przed wszystkim, także przed istnieniem rachunku z pliku.
  * Zapamiętane przypisanie zmienia się tylko po jawnej decyzji.
  */
-async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases = {}, distinct: string[] = []) {
+async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases = {}, distinct: string[] = [], seen: Record<string, string | null> = {}) {
   const accounts = await db.accounts.toArray(), have = new Map(accounts.map(a => [a.key, a]))
   const saved = await getMeta<AccountAliases>('accountAliases', {})
   const choices = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
@@ -518,9 +533,19 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     const mine = csvIds(rows, k => k), theirs = csvIds(rows, k => (k === key ? other : k))
     const idx = rows.map((_, i) => i).filter(i => `${rows[i].broker}|${rows[i].number}` === key)
     const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [theirs[i].extId, theirs[i].legacy, mine[i].extId, mine[i].legacy])).toArray()).map(t => t.extId!))
-    return idx.filter(i => found.has(theirs[i].extId) || (theirs[i].k === 1 && found.has(theirs[i].legacy))).map(i => { const r = rows[i]; return { row: i + 2, id: mine[i].extId,
-      text: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim(),
-      onBoth: found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy)) } })
+    const exact = (i: number) => found.has(theirs[i].extId) || (theirs[i].k === 1 && found.has(theirs[i].legacy))
+    // #71/#52: starsze wpisy na tamtym rachunku mogły zostać zapisane w innej strefie czasowej (np. kopia z innego urządzenia) –
+    // ta sama treść z godziną przesuniętą o strefę liczy się jako możliwe powtórzenie; każdy zapisany wpis najwyżej dla jednego wiersza
+    const older = new Map<string, Tx[]>()
+    for (const t of await db.tx.where('account').equals(other).toArray()) if (zoneUnsure(t) && !found.has(t.extId!)) { const k = contentKey(t); older.set(k, [...(older.get(k) ?? []), t]) }
+    const used = new Set<number>()
+    const twin = (i: number) => { const t = (older.get(contentKey({ ...rows[i], account: other })) ?? []).find(x => !used.has(x.id!) && zoneShift(x, rows[i].date)); if (t) used.add(t.id!); return t }
+    return idx.flatMap(i => { const r = rows[i], hit = exact(i), tw = hit ? undefined : twin(i)
+      if (!hit && !tw) return []
+      return [{ row: i + 2, id: mine[i].extId,
+        text: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
+          + (tw ? ` (zapisany z inną godziną: ${tw.date.slice(0, 16).replace('T', ' ')} UTC)` : ''),
+        onBoth: found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy)), ...(tw ? { shifted: true } : {}) }] })
   }
   const map = new Map<string, string>()
   const unknown: NewFileAccount[] = []
@@ -560,7 +585,7 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     // dawny cel sprzecznego przypisania jest do wyboru także wtedy, gdy nie jest rachunkiem ręcznym
     const offer = [...manual, ...unknown.flatMap(u => (u.conflict && valid(u.conflict.key) && !manual.some(m => m.key === u.conflict!.key) ? [have.get(u.conflict.key)!] : []))]
     for (const a of offer) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
-    throw new ImportNeedsAccount(file, unknown, targets)
+    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])))
   }
   for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
   const moved = [...map].filter(([from, to]) => from !== to)
@@ -582,7 +607,10 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
       const next = { ...cur }
       let changed = false
       for (const [from, to] of map) {
-        if (cur[from] !== saved[from]) {
+        // punkt odniesienia: przypisanie, które użytkownik widział, gdy karta zadała pytanie; bez karty – odczyt z początku tego importu.
+        // Inna karta mogła w tym czasie przypisać ten sam rachunek z pliku gdzie indziej – wtedy decyzja zapadła na nieaktualnym stanie.
+        const base = from in seen ? seen[from] ?? undefined : saved[from]
+        if (cur[from] !== base) {
           // przypisanie tego rachunku zmieniło się po odczycie, na którym oparto podział wierszy
           if ((cur[from] ?? from) !== to) throw new ImportAliasConflict(file, from, label(cur[from] ?? from), label(to))
           continue

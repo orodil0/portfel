@@ -34,6 +34,29 @@ describe('#72: równoległe importy i mapa przypisań', () => {
     }
   })
 
+  it('audyt po #150: ten sam plik na dwóch kartach, wybory A i B zatwierdzone po kolei – druga decyzja zapadła na nieaktualnym stanie i nie zapisuje', async () => {
+    const { ImportNeedsAccount } = await import('../src/importer')
+    // obie karty wyświetlają pytanie, gdy rachunek X nie ma jeszcze przypisania
+    const card1 = await importFile(X()).catch(x => x), card2 = await importFile(X()).catch(x => x)
+    expect(card1).toBeInstanceOf(ImportNeedsAccount)
+    expect(card1.seen).toEqual({ 'X|1': null })
+    expect(await importFile(X(), { accounts: { 'X|1': A.key }, seen: card1.seen })).toMatch(/1 nowych/)
+    const before = await dump()
+    const second = await importFile(X(), { accounts: { 'X|1': B.key }, seen: card2.seen }).catch(x => x)
+    expect(second).toBeInstanceOf(ImportAliasConflict)
+    expect(second.message).toMatch(/Nic nie zapisano/)
+    expect(await dump()).toEqual(before)
+    expect((await db.tx.toArray()).map(t => [t.account, t.amount])).toEqual([[A.key, 100]])
+    expect(await getMeta('accountAliases', {})).toEqual({ 'X|1': A.key })
+    // ta sama decyzja co w pierwszej karcie nie jest sprzecznością: druga karta kończy bez nowych wpisów
+    expect(await importFile(X(), { accounts: { 'X|1': A.key }, seen: card2.seen })).toMatch(/0 nowych/)
+    // ponowne uzgodnienie: po odświeżeniu pytania (nowy stan widziany) świadoma zmiana na B jest możliwa
+    await db.accounts.put({ key: 'X|1', broker: 'X', number: '1', label: 'X 1', wrapper: 'Zwykły' } as any)
+    const again = await importFile(X()).catch(x => x)
+    expect(again).toBeInstanceOf(ImportNeedsAccount)
+    expect(again.seen).toEqual({ 'X|1': A.key })
+  })
+
   it('sprzeczne wybory dla tego samego rachunku z pliku: drugi zapis przerwany z pytaniem, jego operacje nie są zapisane; stan jak po samym pierwszym imporcie', async () => {
     const X2 = () => csv('2026-03-05;X;1;DEPOSIT;;;;PLN;;999\n', 'x2.csv')
     const res = await Promise.allSettled([importFile(X(), { accounts: { 'X|1': A.key } }), importFile(X2(), { accounts: { 'X|1': B.key } })])
@@ -110,7 +133,7 @@ describe('#72: kontrola rachunku raz na rachunek z pliku', () => {
     expect(await importFile(csv(text, 'duzy.csv'))).toMatch(/0 nowych.*10000 już było/)
     expect(get.mock.calls.length).toBe(5)
     console.log(`#72 pomiar: import 10 000 wierszy / 5 rachunków: ${ms} ms, odczytów rachunku: 10 (przed zmianą 10 005)`)
-  }, 60_000)
+  }, 240_000) // baza testowa (fake-indexeddb) czyta 10 tys. wpisów przez indeks ok. 25 s na zapytanie; limit z zapasem na wolniejszą maszynę CI
 
   it('wiersze przekierowane na istniejący rachunek nie tworzą rachunku z pliku; rachunek w archiwum nadal odrzuca nowe operacje', async () => {
     await importFile(X(), { accounts: { 'X|1': A.key } })

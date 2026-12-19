@@ -104,6 +104,8 @@ describe('#52: ponowienie importu na tym samym i na drugim urządzeniu', () => {
     const spy = vi.spyOn(parsers, 'parseCsv').mockReturnValueOnce(old as any)
     expect(await importFile(csv(FILE))).toMatch(/3 nowych/)
     spy.mockRestore()
+    // stare wpisy nie mają znacznika reguły czasu polskiego
+    await db.tx.toCollection().modify(t => { delete t.clock })
     return picture()
   }
 
@@ -134,6 +136,44 @@ describe('#52: ponowienie importu na tym samym i na drugim urządzeniu', () => {
     const issues = await db.issues.toArray()
     expect(issues).toHaveLength(3)
     expect(issues.every(i => /inną godziną .*możliwy wcześniejszy import na urządzeniu w innej strefie/.test(i.reason) && i.proposal?.label === 'Dodaj jako osobną transakcję')).toBe(true)
+  })
+
+  for (const tz of ['Europe/Warsaw', 'Asia/Tokyo', 'America/New_York']) it(`audyt po #150 (${tz}): dwie prawdziwe wpłaty 500 zł tego samego dnia o 08:00 i 16:00 – druga nie znika jako „już była”`, async () => {
+    zone(tz)
+    const R8 = '2026-01-12 08:00;D;A;DEPOSIT;;;;PLN;;500;;;\n', R16 = '2026-01-12 16:00;D;A;DEPOSIT;;;;PLN;;500;;;\n'
+    expect(await importFile(csv(R8, 'rano.csv'))).toMatch(/1 nowych/)
+    expect(await importFile(csv(R8 + R16, 'caly-dzien.csv'))).toMatch(/1 nowych transakcji \(z 2\).*1 już było/)
+    const tx = await db.tx.orderBy('id').toArray()
+    expect(tx.map(t => [t.date, t.amount, t.clock])).toEqual([['2026-01-12T07:00:00.000Z', 500, 'pl'], ['2026-01-12T15:00:00.000Z', 500, 'pl']])
+    // ponowienie rozszerzonego pliku jest neutralne
+    expect(await importFile(csv(R8 + R16, 'caly-dzien.csv'))).toMatch(/0 nowych.*2 już było/)
+    expect(await db.tx.count()).toBe(2)
+    // w rejestrze tylko zwykła uwaga o wierszu znanym z innego pliku – nic o innej godzinie
+    expect((await db.issues.toArray()).map(i => /uznany za tę samą transakcję/.test(i.reason))).toEqual([true])
+  })
+
+  it('audyt po #150: osobny plik z samą wpłatą o 16:00 po zapisanej wpłacie o 08:00 (Tokio) – zapisana jako nowa, bez pytania', async () => {
+    zone('Asia/Tokyo')
+    await importFile(csv('2026-01-12 08:00;D;A;DEPOSIT;;;;PLN;;500;;;\n', 'rano.csv'))
+    expect(await importFile(csv('2026-01-12 16:00;D;A;DEPOSIT;;;;PLN;;500;;;\n', 'popoludnie.csv'))).toMatch(/1 nowych/)
+    expect(await db.tx.count()).toBe(2)
+  })
+
+  it('audyt po #150: starszy wpis rozpoznany dokładnie przez jeden wiersz nie pokrywa drugiego wiersza przez identyfikator ze strefy urządzenia', async () => {
+    // stary import w Tokio jednego wiersza 16:00 (zapis 07:00 UTC); nowy plik ma wiersz 08:00 (07:00 UTC w czasie polskim) i 16:00
+    zone('Asia/Tokyo')
+    const R8 = '2026-01-12 08:00;D;A;DEPOSIT;;;;PLN;;500;;;\n', R16 = '2026-01-12 16:00;D;A;DEPOSIT;;;;PLN;;500;;;\n'
+    const rows = parseCsv(H + R16)
+    const parsers = await import('../src/core/parsers/csv')
+    const spy = vi.spyOn(parsers, 'parseCsv').mockReturnValueOnce(rows.map(({ dateDevice, ...r }) => ({ ...r, date: dateDevice! })) as any)
+    await importFile(csv(R16, 'stary.csv'))
+    spy.mockRestore()
+    await db.tx.toCollection().modify(t => { delete t.clock })
+    expect((await db.tx.toArray()).map(t => t.date)).toEqual(['2026-01-12T07:00:00.000Z'])
+    // zapisany wpis (07:00 UTC) pasuje dokładnie do wiersza 08:00 czasu polskiego i – starą regułą – do wiersza 16:00: przypisany tylko raz
+    const msg = await importFile(csv(R8 + R16, 'nowy.csv'))
+    expect(await db.tx.count()).toBe(2)
+    expect(msg).toMatch(/1 nowych transakcji \(z 2\)/)
   })
 
   it('dwie różne operacje o tej samej treści w odstępie doby (codzienna wpłata) nie są mylone z powtórzeniem', async () => {

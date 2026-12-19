@@ -267,7 +267,7 @@ function AccountChoiceImport({ h }: { h: import('./importer').ImportNeedsAccount
     const imp = await import('./importer')
     const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.suggest ?? u.key]))
     try {
-      let msg = await imp.importFile(h.file, { accounts, distinct })
+      let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen })
       const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
       if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
       importLog.release(h, '✓ ' + msg)

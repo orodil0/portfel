@@ -48,11 +48,22 @@ export async function exportAll() {
     snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray() }
 }
 
-/** A05: bieżący odcisk danych – tabele i ustawienia, które wchodzą do kopii i wpływają na wynik (bez cen i pamięci podręcznych). */
+/** Źródło cen pobieranych automatycznie z pliku notowań – odtwarzalne z sieci, więc poza odciskiem danych. */
+export const FEED_PRICE_SOURCE = 'notowania'
+/**
+ * A05: bieżący odcisk danych – wszystko, co wchodzi do kopii i czego nie da się odtworzyć z sieci: operacje, rachunki, stany, straty,
+ * ustawienia oraz (#135) ceny wpisane ręcznie lub z raportów, rejestr problemów, dzienne wyceny z raportów i lista zaimportowanych danych źródłowych.
+ * Ceny z pliku notowań i pamięci podręczne są poza odciskiem: ich odświeżenie nie czyni kopii nieaktualną.
+ */
 export async function dataPrint(): Promise<DataPrint & { ids: number[] }> {
-  const [tx, accounts, snapshots, losses, settings] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS)])
+  const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
+    db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toCollection().primaryKeys()])
   const ids = tx.map(t => t.id!)
-  return { digest: digestOf([tx, accounts, snapshots, losses, settings.filter(Boolean)]), ids, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
+  const kept = prices.filter(p => p.source !== FEED_PRICE_SOURCE)
+  const parts: unknown[] = [tx, accounts, snapshots, losses, settings.filter(Boolean)]
+  // dodatkowe sekcje wchodzą do skrótu tylko wtedy, gdy coś w nich jest – znacznik kopii sprzed tej zmiany pozostaje zgodny dla danych bez nich
+  if (kept.length || issues.length || valuations.length || raw.length) parts.push({ prices: kept, issues, valuations, raw })
+  return { digest: digestOf(parts), ids, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
     counts: { tx: tx.length, accounts: accounts.length, snapshots: snapshots.length, losses: losses.length } }
 }
 /** A05: zapamiętuje, że kopia danych w obecnym stanie istnieje (po eksporcie albo po przywróceniu z pliku). */
