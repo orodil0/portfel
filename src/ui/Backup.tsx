@@ -14,8 +14,12 @@ export function useBackupStatus(dep: unknown): Status | null {
   useEffect(() => {
     let off = false
     // przypomnienie i karta kopii pytają o to samo – odcisk danych liczony jest raz
-    const t = setTimeout(() => { sharedBackupStatus(dep, mark).then(x => { if (!off) setS(x) }).catch(() => {}) }, 300)
-    return () => { off = true; clearTimeout(t) }
+    // i dopiero w wolnej chwili przeglądarki (najpóźniej po 2 s): odczyt wszystkich tabel nie konkuruje z rysowaniem i obsługą kliknięć
+    const run = () => { if (!off) sharedBackupStatus(dep, mark).then(x => { if (!off) setS(x) }).catch(() => {}) }
+    const idle = typeof requestIdleCallback === 'function'
+    let h: number | undefined
+    const t = setTimeout(() => { if (idle) h = requestIdleCallback(run, { timeout: 2000 }); else run() }, 300)
+    return () => { off = true; clearTimeout(t); if (h !== undefined) cancelIdleCallback(h) }
   }, [dep, mark])
   return s
 }
