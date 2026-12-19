@@ -5,7 +5,10 @@ i liczy podatek Belki: FIFO, kursy NBP D-1, dywidendy zagraniczne, straty z lat 
 symulacja „co jeśli sprzedam”. Działa w przeglądarce, instaluje się na telefonie i komputerze.
 
 **Prywatność:** brak serwera i kont. Dane leżą w IndexedDB przeglądarki użytkownika.
-Jedyne zapytania sieciowe idą do publicznego API NBP (sprawdzone: działa z przeglądarki, CORS OK).
+Aplikacja niczego nie wysyła, ale pobiera dane publiczne z trzech miejsc i każde z nich widzi adres IP oraz to, o co pytasz:
+- serwer, z którego wczytano aplikację – plik notowań: lista instrumentów i osobny plik dla każdego posiadanego symbolu;
+- NBP (api.nbp.pl) – kursy walut: waluty i zakres dat operacji;
+- Eurostat (ec.europa.eu) – inflacja HICP dla Polski od miesiąca pierwszej operacji.
 Raporty PDF zawierają PESEL – parsery go nie czytają.
 
 ## Rozwój
