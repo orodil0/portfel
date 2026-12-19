@@ -5,3 +5,4 @@ test/data/
 public/data/
 test-results/
 playwright-report/
+tsconfig.tsbuildinfo
