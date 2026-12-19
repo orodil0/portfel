@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { capitalConflicts, capitalOf, validEntry, type CapitalEntry, type CapitalFlows } from '../src/core/capital'
+import { capitalConflicts, capitalOf, confirmCapital, validEntry, type CapitalEntry, type CapitalFlows } from '../src/core/capital'
 import { buildManualReport, type ManualRow } from '../src/core/manualReport'
 import { reportHoldings } from '../src/core/reports'
 import { performance } from '../src/core/performance'
@@ -16,7 +16,9 @@ const engine = new TaxEngine([], new Map([[acc.key, acc]]), fx, new Map(), [])
 const row = (p: Partial<ManualRow>): ManualRow => ({ kind: 'units', symbol: 'X', name: 'X', quantity: 10, price: 200, currency: 'PLN', cost: null, ...p })
 /** Rachunek tylko z raportu: papiery 2 000 zł (w tym obligacje z kosztem 1 000 zł) i 50 zł gotówki = 2 050 zł. */
 const snap = buildManualReport(acc, '2026-12-01', [row({ quantity: 5, price: 200 }), row({ symbol: 'EDO1234', name: 'EDO1234', quantity: 10, price: 100, cost: 1000 })], 50, undefined, '2026-12-16')
-const run = (capital: CapitalFlows) => performance(engine, [], reportHoldings(snap, engine, fx), fx, () => true, '2026-12-16', [snap], capital)
+// wpisy z potwierdzoną kompletnością do dnia wyceny (#93 etap 2)
+const run = (capital: CapitalFlows) => performance(engine, [], reportHoldings(snap, engine, fx), fx, () => true, '2026-12-16', [snap], capital,
+  Object.fromEntries(Object.entries(capital).map(([a, e]) => [a, confirmCapital(e, '2026-12-01', '2026-12-16T00:00:00Z')])))
 const E = (mode: CapitalEntry['mode'], when: string, amount: number): CapitalEntry => ({ mode, when, amount })
 
 describe('#93: potwierdzone wpłaty na rachunku z raportów', () => {

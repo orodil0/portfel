@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildManualReport, snapshotPrices, type ManualRow } from '../src/core/manualReport'
 import { amountPriceSuspects } from '../src/core/identity'
-import { settled, capitalOf, type CapitalFlows } from '../src/core/capital'
+import { settled, capitalOf, confirmCapital, type CapitalFlows } from '../src/core/capital'
 import { reportHoldings } from '../src/core/reports'
 import { performance } from '../src/core/performance'
 import { confirmedSeries, periodGain, valueSeries } from '../src/core/history'
@@ -69,7 +69,9 @@ describe('#93: wpłata nowsza niż ostatnia wycena nie tworzy straty', () => {
   const A = acc('A|1')
   const engine = new TaxEngine([], new Map([[A.key, A]]), fx, new Map(), [])
   const state = (day: string, cash: number) => buildManualReport(A, day, [], cash, undefined, '2026-12-18')
-  const run = (snap: ReturnType<typeof state>, capital: CapitalFlows) => performance(engine, [], reportHoldings(snap, engine, fx), fx, () => true, '2026-12-18', [snap], capital)
+  // wpisy z potwierdzoną kompletnością do dnia wyceny (#93 etap 2)
+  const run = (snap: ReturnType<typeof state>, capital: CapitalFlows) => performance(engine, [], reportHoldings(snap, engine, fx), fx, () => true, '2026-12-18', [snap], capital,
+    Object.fromEntries(Object.entries(capital).map(([a, e]) => [a, confirmCapital(e, snap.asOf.slice(0, 10), '2026-12-18T00:00:00Z')])))
   const E = (when: string, amount: number) => ({ mode: 'day' as const, when, amount })
   it('stan 1 000 zł z 1.12, wpłata 1 000 zł z 1.02: wynik 0', () => {
     const p = run(state('2026-12-01', 1000), { [A.key]: [E('2026-02-01', 1000)] })

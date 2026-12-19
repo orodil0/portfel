@@ -5,7 +5,7 @@
  * XIRR = roczna stopa zwrotu z uwzględnieniem terminów wpłat („mój wynik”).
  * TWR (do porównań z benchmarkiem) wymaga historii wycen – etap 3.
  */
-import { coverage, type Capital, type CapitalFlows } from './capital'
+import { coverage, type Capital, type CapitalConfirmed, type CapitalFlows } from './capital'
 import type { Snapshot, Tx } from './types'
 import type { FX } from './fx'
 import type { Holding, TaxEngine } from './tax'
@@ -63,7 +63,7 @@ export interface Performance {
  *             obie strony w zbiorze znoszą się rachunkowo, samotna strona liczy się jak wpłata/wypłata – nigdy jak zysk.
  *             Wynik nie zależy od tego, czy w bazie są inne, niezwiązane rachunki.
  */
-export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = [], capital: CapitalFlows = {}): Performance {
+export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx: FX, keep: (account: string) => boolean, today = new Date().toISOString(), reports: Snapshot[] = [], capital: CapitalFlows = {}, confirmed: CapitalConfirmed = {}): Performance {
   const flows: CashFlow[] = []
   let deposits = 0, withdrawals = 0, transfersIn = 0, openingInKind = 0
   const bal = new Map<string, number>() // klucz: rachunek§waluta
@@ -99,7 +99,7 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   const capitalGaps: Performance['capitalGaps'] = []
   for (const r of rep) {
     // #93: wspólna reguła pokrycia – rachunek wchodzi do wyniku tylko wtedy, gdy ostatnia wycena obejmuje cały zakres wpisów
-    const cov = coverage(capital[r.account], r.asOf)
+    const cov = coverage(capital[r.account], r.asOf, confirmed[r.account])
     // przepływ późniejszy niż ostatnia wycena czeka na nowszy stan (saldo go jeszcze nie obejmuje)
     for (const f of cov.pending) pendingCapital.push({ account: r.account, date: f.date, amount: f.amount, asOf: r.asOf.slice(0, 10) })
     if (cov.capital) cap.set(r.account, cov.capital)

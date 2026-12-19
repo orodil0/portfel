@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { getMeta, setMeta } from '../db'
 import { date, zl } from '../fmt'
 import type { Model } from '../model'
-import { capitalConflicts, capitalOf, coverage, entryLabel, type CapitalEntry, type CapitalFlows } from '../core/capital'
+import { capitalConflicts, capitalOf, capitalSig, confirmCapital, coverage, entryLabel, type CapitalConfirmed, type CapitalEntry, type CapitalFlows } from '../core/capital'
 import { limitFor, WRAPPED, type ManualPaid } from '../core/wrappers'
 import type { Wrapper } from '../core/types'
 import { performance } from '../core/performance'
@@ -12,6 +12,12 @@ const save = async (account: string, entries: CapitalEntry[]) => {
   const next: CapitalFlows = { ...(await getMeta<CapitalFlows>('capitalFlows', {})) }
   if (entries.length) next[account] = entries; else delete next[account]
   await setMeta('capitalFlows', next)
+}
+/** Zapis albo wycofanie potwierdzenia kompletności wpłat rachunku (#93 etap 2). */
+const confirm = async (account: string, entries: CapitalEntry[] | null, through = '') => {
+  const next: CapitalConfirmed = { ...(await getMeta<CapitalConfirmed>('capitalConfirmed', {})) }
+  if (entries) next[account] = confirmCapital(entries, through, new Date().toISOString()); else delete next[account]
+  await setMeta('capitalConfirmed', next)
 }
 const order = (e: CapitalEntry[]) => [...e].sort((a, b) => a.when.localeCompare(b.when))
 
@@ -32,12 +38,14 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
       <p className="small muted">Rachunek znany tylko z raportów brokera ma wycenę, ale nie ma wpłat – dlatego nie wchodzi do wyniku. Wpisz tu, ile na niego wpłaciłeś i wypłaciłeś.
         Wpis zmienia tylko kapitał, od którego liczę wynik; wycena i gotówka z raportu zostają bez zmian. Suma albo kwoty roczne wystarczą do wyniku w złotych; stopa zwrotu w czasie i XIRR wymagają operacji z datami.</p>
       {reports.map(r => {
-        const a = r.account, entries = order(m.capital[a] ?? []), cov = coverage(entries, r.asOf), c = cov.capital
+        const a = r.account, entries = order(m.capital[a] ?? []), conf = m.capitalConfirmed[a], cov = coverage(entries, r.asOf, conf), c = cov.capital, day = r.asOf.slice(0, 10)
+        // potwierdzenie ważne = rachunek w wyniku; inaczej pokazujemy, co potwierdzić (stare wpisy są niepotwierdzone do decyzji)
+        const confirmedNow = !!conf && cov.ok, canConfirm = !cov.ok && (entries.length === 0 || coverage(entries, r.asOf, confirmCapital(entries, day, '')).ok)
         const f = form[a] ?? { mode: 'year' as const, when: String(new Date().getFullYear()), amount: '', out: false }
         const set = (x: Partial<typeof f>) => { setForm({ ...form, [a]: { ...f, ...x } }); setErr({ ...err, [a]: '' }) }
         const w = m.engine.wrapper(a) as Wrapper
         const wrapped = WRAPPED.includes(w)
-        const p = performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital)
+        const p = performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital, m.capitalConfirmed)
         const add = async (e: CapitalEntry) => {
           const bad = capitalConflicts(entries, e, today)
           if (bad.length) { setErr({ ...err, [a]: bad[0] }); return false }
@@ -65,6 +73,10 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
               {c.through < r.asOf.slice(0, 10) && c.dated === false && <span className="muted"> · wpisy sięgają {c.through.split('-').reverse().join('.')} – późniejsze wpłaty dopisz osobno</span>}</p>
               : cov.missing.length ? <p className="small warn" data-gap={a}><b>Rachunek poza wynikiem</b> – wycena ({zl(p.endValue)}) wchodzi do wartości portfela, ale nie liczę z niej zysku ani straty: {cov.missing.join('; ')}.</p>
               : <p className="small warn">Brak wpisów – rachunek jest poza wynikiem.</p>}
+            {confirmedNow && <p className="small" data-confirmed={a}>{conf!.zero ? `Potwierdzono: do ${date(conf!.through)} nie było wpłat ani wypłat (kapitał 0 zł)` : `Kompletność wpisów potwierdzona do ${date(conf!.through)}`} · {date(conf!.at)}. <button className="link" onClick={() => confirm(a, null)}>Cofnij potwierdzenie</button></p>}
+            {canConfirm && (entries.length > 0
+              ? <p className="small"><button data-confirm={a} onClick={() => confirm(a, entries, day)}>Potwierdzam: to wszystkie wpłaty i wypłaty od założenia rachunku do {date(day)}</button> Bez potwierdzenia rachunek zostaje poza wynikiem – pojedynczy wpis nie dowodzi, że nie było innych wpłat. Późniejsza zmiana wpisów albo nowsza wycena wymaga ponownego potwierdzenia.</p>
+              : <p className="small"><button className="link" data-confirm-zero={a} onClick={() => confirm(a, [], day)}>Na ten rachunek nie było żadnych wpłat ani wypłat do {date(day)} (kapitał 0 zł)</button> – po potwierdzeniu cała wycena ({zl(p.endValue)}) policzy się jako wynik.</p>)}
             {p.pendingCapital.length > 0 && <p className="small warn">Ostatnia wycena tego rachunku jest z {date(r.asOf)}, a {p.pendingCapital.length === 1 ? 'wpis' : 'wpisy'} z {p.pendingCapital.map(f => `${date(f.date)} (${f.amount > 0 ? 'wpłata' : 'wypłata'} ${zl(Math.abs(f.amount))})`).join(', ')} {p.pendingCapital.length === 1 ? 'jest późniejszy' : 'są późniejsze'}. Wycena jeszcze {p.pendingCapital.length === 1 ? 'go' : 'ich'} nie obejmuje, więc do czasu nowszego stanu rachunku nie {p.pendingCapital.length === 1 ? 'wchodzi' : 'wchodzą'} do wyniku ani stopy zwrotu.</p>}
             <div className="row" style={{ gap: 6, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
               <select aria-label="Rodzaj wpisu" value={f.mode} style={{ width: 'auto' }} onChange={e => { const mode = e.target.value as CapitalEntry['mode']; set({ mode, when: mode === 'year' ? String(new Date().getFullYear()) : today }) }}>
