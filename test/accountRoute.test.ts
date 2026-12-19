@@ -8,7 +8,7 @@ vi.mock('read-excel-file/universal-single-thread', () => ({ default: async () =>
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 
-const { db, getMeta, setMeta } = await import('../src/db')
+const { db, getMeta, setMeta, exportAll } = await import('../src/db')
 const { importFile, ImportNeedsAccount } = await import('../src/importer')
 const { buildModel } = await import('../src/model')
 const { performance } = await import('../src/core/performance')
@@ -101,5 +101,118 @@ describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () =
     expect(await importFile(file(), { accounts: { 'Fundusz|B': 'Fundusz|B' } })).toMatch(/2 nowych/)
     expect((await getMeta('accountAliases', {}) as any)['Fundusz|B']).toBe('Fundusz|B')
     expect(await importFile(file())).toMatch(/0 nowych/)
+  })
+})
+
+// #71 B (3/4 audytora, 19.12): rachunek z pliku ISTNIEJE, a zapamiętane przypisanie kieruje plik na inny rachunek.
+describe('#71 B: sprzeczne przypisanie rachunku – import wstrzymany, odpowiedź użytkownika respektowana', () => {
+  const B: Account = { key: 'Fundusz|B', broker: 'Fundusz', number: 'B', label: 'Fundusz B', wrapper: 'Zwykły', currency: 'PLN' }
+  const H = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n'
+  const R500 = '2026-03-10;Fundusz;B;DEPOSIT;;;;PLN;;500\n', R300 = '2026-04-10;Fundusz;B;DEPOSIT;;;;PLN;;300\n'
+  const f = (text: string, name = 'wplaty.csv') => new File([H + text], name)
+  const sums = async () => { const tx = await db.tx.toArray(); const of = (a: string) => tx.filter(t => t.account === a).map(t => t.amount).sort((x, y) => x - y); return { A: of(A.key), B: of(B.key), total: tx.reduce((x, t) => x + t.amount, 0) } }
+  const dump = async () => { const e = await exportAll() as any; delete e.exportedAt; return JSON.stringify(e) }
+  beforeEach(async () => {
+    // starsze dane: wpłata 500 zł dopisana do A wyborem B → A; potem w aplikacji istnieje także rachunek B
+    expect(await importFile(f(R500), { accounts: { [B.key]: A.key } })).toMatch(/1 nowych/)
+    await db.accounts.put(B)
+    expect(await getMeta('accountAliases', {})).toEqual({ [B.key]: A.key })
+  })
+
+  it('bez decyzji: import wstrzymany przed zapisem; karta dostaje oba rachunki, liczby operacji i wiersze już zapisane na dawnym celu; dane i przypisania identyczne', async () => {
+    const before = await dump()
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    expect(held).toBeInstanceOf(ImportNeedsAccount)
+    expect(held.message).toMatch(/wcześniej dopisywany do innego rachunku/)
+    expect(held.unknown).toMatchObject([{ key: B.key, rows: 2, suggest: A.key, conflict: { key: A.key, label: 'Mój rachunek', ops: 1, own: 0, ownLabel: 'Fundusz B', overlap: [{ row: 2, onBoth: false }] } }])
+    expect(held.unknown[0].conflict.overlap[0].text).toMatch(/2026-03-10 DEPOSIT 500 PLN/)
+    expect(held.manual.map((m: any) => m.key)).toEqual([A.key])
+    expect(await dump()).toBe(before) // anulowanie = nic nie zrobić: dane i przypisania bez zmian
+    expect(await sums()).toMatchObject({ A: [500], B: [], total: 500 })
+  })
+
+  it('A w archiwum: to samo pytanie, dawny cel bez możliwości wyboru', async () => {
+    await db.accounts.update(A.key, { archived: '2026-05-01' })
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    expect(held).toBeInstanceOf(ImportNeedsAccount)
+    expect(held.unknown[0]).toMatchObject({ conflict: { key: A.key, archived: '2026-05-01', overlap: [{ row: 2 }] } }); expect(held.unknown[0].suggest).toBeUndefined()
+    expect(held.manual).toEqual([])
+    // jawne A przy celu w archiwum nie przechodzi po cichu na B
+    expect(await importFile(f(R500 + R300), { accounts: { [B.key]: A.key } }).catch(x => x)).toBeInstanceOf(ImportNeedsAccount)
+    expect(await sums()).toMatchObject({ A: [500], B: [] })
+  })
+
+  it('jawny wybór A jest respektowany (dziś wygrywał istniejący B): 800 zł, przypisanie zostaje B → A, ponowienie nie pyta i nic nie dopisuje', async () => {
+    expect(await importFile(f(R500 + R300), { accounts: { [B.key]: A.key } })).toMatch(/1 nowych transakcji \(z 2\).*1 już było/)
+    expect(await sums()).toMatchObject({ A: [300, 500], B: [], total: 800 })
+    expect(await getMeta('accountAliases', {})).toEqual({ [B.key]: A.key })
+    expect(await getMeta('importChoices', null)).toEqual({ aliasKept: [B.key], skipped: [] })
+    expect(await importFile(f(R500 + R300))).toMatch(/0 nowych.*2 już było/)
+    expect(await sums()).toMatchObject({ total: 800 })
+    expect((await exportAll() as any).settings.importChoices).toEqual({ aliasKept: [B.key], skipped: [] }) // decyzja jest w kopii
+  })
+
+  it('„osobno na B”: zbieżny wiersz domyślnie niezapisany (800 zł), pominięcie zapamiętane – ponowny import go nie dopisuje', async () => {
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    const id = held.unknown[0].conflict.overlap[0].id
+    expect(await importFile(f(R500 + R300), { accounts: { [B.key]: B.key } })).toMatch(/1 nowych transakcji \(z 2\).*1 pominięto jako zapisane na innym rachunku.*1 do sprawdzenia|1 nowych transakcji \(z 2\).*1 pominięto jako zapisane na innym rachunku/)
+    expect(await sums()).toMatchObject({ A: [500], B: [300], total: 800 })
+    expect(await getMeta('accountAliases', {})).toEqual({ [B.key]: B.key }) // zmiana przypisania tylko po jawnej decyzji
+    expect(await getMeta('importChoices', null)).toEqual({ aliasKept: [], skipped: [id] })
+    expect((await db.issues.toArray()).filter(i => /pominięty/.test(i.reason ?? '')).length).toBe(1) // pominięty wiersz jest w rejestrze z propozycją dodania
+    // ponowienie: bez pytania, bez nowych wpisów, pominięcie nadal obowiązuje
+    expect(await importFile(f(R500 + R300))).toMatch(/0 nowych.*1 już było.*1 pominięto/)
+    expect(await sums()).toMatchObject({ A: [500], B: [300], total: 800 })
+  })
+
+  it('„osobno na B” z jawnym potwierdzeniem zbieżnego wiersza jako odrębnej operacji: 1300 zł', async () => {
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    const id = held.unknown[0].conflict.overlap[0].id
+    expect(await importFile(f(R500 + R300), { accounts: { [B.key]: B.key }, distinct: [id] })).toMatch(/2 nowych/)
+    expect(await sums()).toMatchObject({ A: [500], B: [300, 500], total: 1300 })
+    expect(await getMeta('importChoices', null)).toBeNull()
+    expect(await importFile(f(R500 + R300))).toMatch(/0 nowych.*2 już było/)
+  })
+
+  it('B ma już własne operacje: karta je liczy; wybór B dopisuje tylko nowy wiersz, wybór A zostawia B nietknięte', async () => {
+    await db.tx.add({ account: B.key, date: '2026-02-01T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 50, source: 'manual' })
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    expect(held.unknown[0].conflict).toMatchObject({ ops: 1, own: 1 })
+    expect(await importFile(f(R500 + R300), { accounts: { [B.key]: B.key } })).toMatch(/1 nowych/)
+    expect(await sums()).toMatchObject({ A: [500], B: [50, 300], total: 850 })
+  })
+
+  it('identyczne, odrębne wiersze z jednego pliku nie giną – ani przy A, ani przy B', async () => {
+    // plik: wpłata 500 dwa razy (druga to odrębna operacja) i dwie identyczne wpłaty 300
+    const text = R500 + R500 + R300 + R300
+    const held = await importFile(f(text)).catch(x => x)
+    expect(held.unknown[0].conflict.overlap.map((o: any) => o.row)).toEqual([2]) // na A jest tylko pierwsze wystąpienie
+    expect(await importFile(f(text), { accounts: { [B.key]: B.key } })).toMatch(/3 nowych transakcji \(z 4\)/)
+    expect(await sums()).toMatchObject({ A: [500], B: [300, 300, 500], total: 1600 })
+    expect(await importFile(f(text))).toMatch(/0 nowych/)
+    expect(await sums()).toMatchObject({ total: 1600 })
+  })
+
+  it('identyczne wiersze przy wyborze A: trzy nowe na A, ponowienie bez zmian', async () => {
+    const text = R500 + R500 + R300 + R300
+    expect(await importFile(f(text), { accounts: { [B.key]: A.key } })).toMatch(/3 nowych transakcji \(z 4\).*1 już było/)
+    expect(await sums()).toMatchObject({ A: [300, 300, 500, 500], B: [], total: 1600 })
+    expect(await importFile(f(text))).toMatch(/0 nowych.*4 już było/)
+  })
+
+  it('wcześniejsze podwojenie (wiersz już na A i na B) jest wskazane na karcie, bez usuwania czegokolwiek', async () => {
+    await setMeta('accountAliases', {}) // stan po starszej wersji: przypisanie nadpisane, wiersz dopisany także na B
+    expect(await importFile(f(R500))).toMatch(/1 nowych/)
+    await setMeta('accountAliases', { [B.key]: A.key })
+    const held = await importFile(f(R500 + R300)).catch(x => x)
+    expect(held.unknown[0].conflict).toMatchObject({ ops: 1, own: 1, overlap: [{ row: 2, onBoth: true }] })
+    expect(await sums()).toMatchObject({ A: [500], B: [500] })
+  })
+
+  it('kontrola: historia od początku na B (B → B) – bez pytania, jak dotąd', async () => {
+    await db.tx.clear(); await setMeta('accountAliases', { [B.key]: B.key })
+    expect(await importFile(f(R500))).toMatch(/1 nowych/)
+    expect(await importFile(f(R500 + R300))).toMatch(/1 nowych.*1 już było/)
+    expect(await sums()).toMatchObject({ A: [], B: [300, 500] })
   })
 })
