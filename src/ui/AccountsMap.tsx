@@ -4,6 +4,7 @@ import type { Model } from '../model'
 import { accountRows, type AccountRow } from '../core/accountsOverview'
 import { inCcy, zl, zl0 } from '../fmt'
 import { squarify } from './treemap'
+import { useSort } from './sort'
 
 const signed = (v: number, f: (x: number) => string) => (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + f(Math.abs(v) < 0.005 ? 0 : Math.abs(v))
 const pc = (v: number | null) => (v === null ? '—' : signed(v, x => x.toFixed(2).replace('.', ',') + '%'))
@@ -21,6 +22,7 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
   const [open, setOpen] = useState<string | null>(null)
   const [hl, setHl] = useState<string | null>(null)
   const body = useRef<HTMLTableSectionElement>(null)
+  const srt = useSort(o.rows, { rachunek: r => r.name, rodzaj: r => r.kind, wartosc: r => r.value, wplaty: r => r.netInvested, zysk: r => r.profit, pct: r => r.profitPct, xirr: r => r.xirr, udzial: r => r.share })
   if (o.rows.length < 2) return null
   const tiles = o.rows.filter(r => r.value > 0.005)
   const rects = squarify(tiles.map(r => r.value))
@@ -49,8 +51,8 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
           </div>) })}
       </div>}
       <div className="scroll"><table className="t small acc-table"><thead><tr>
-        <th className="l">Rachunek</th><th className="l wide">Rodzaj</th><th>Wartość</th><th>Wpłaty netto</th><th>Zysk</th><th className="wide">Zysk do wpłat</th><th className="wide" title="Roczna stopa zwrotu z uwzględnieniem terminów wpłat">Stopa roczna (XIRR)</th><th className="wide">Udział</th></tr></thead>
-        <tbody ref={body}>{o.rows.map(r => { const ok = r.status === 'ok', on = open === r.account
+        {srt.th('rachunek', 'Rachunek', 'l')}{srt.th('rodzaj', 'Rodzaj', 'l wide')}{srt.th('wartosc', 'Wartość')}{srt.th('wplaty', 'Wpłaty netto')}{srt.th('zysk', 'Zysk')}{srt.th('pct', 'Zysk do wpłat', 'wide')}{srt.th('xirr', 'Stopa roczna (XIRR)', 'wide', 'Roczna stopa zwrotu z uwzględnieniem terminów wpłat')}{srt.th('udzial', 'Udział', 'wide')}</tr></thead>
+        <tbody ref={body}>{srt.rows.map(r => { const ok = r.status === 'ok', on = open === r.account
           const xirr = !ok ? '—' : r.xirr !== null ? pc(r.xirr * 100) : r.undated ? '— (brak dat)' : '—'
           const share = (r.share * 100).toFixed(1).replace('.', ',') + '%'
           return [

@@ -108,3 +108,7 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .acc-table .narrow, .acc-table .narrow-row { display: none } .acc-table tr.acc-hl td { background: color-mix(in srgb, var(--accent) 14%, transparent) }
 @media (max-width: 480px) { .acc-table .wide { display: none } .acc-table .narrow { display: block } .acc-table .narrow-row { display: table-row } .acc-more { text-decoration: underline dotted } }
 .treemap.acc .tile b { flex-shrink: 0 } @media (max-width: 360px) { .acc-table { font-size: 12px } .acc-table th, .acc-table td { padding: 6px 2px } }
+/* sortowanie tabel: nagłówek kolumny jest przyciskiem; strzałka pokazuje kierunek */
+.t th button.sort { all: unset; cursor: pointer; font: inherit; font-weight: inherit; color: inherit; display: inline; } .t th button.sort:hover { text-decoration: underline } .t th button.sort.on { color: var(--accent) }
+.t th button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px }
+.t th button.sort:not(.on)::after { content: ' ↕'; opacity: .35; font-weight: 400 }
