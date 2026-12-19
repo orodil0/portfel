@@ -3,3 +3,5 @@ dist
 test/data/
 *.local
 public/data/
+test-results/
+playwright-report/
