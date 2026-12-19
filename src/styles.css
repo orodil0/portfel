@@ -101,3 +101,10 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 /* zalecenie 01: potwierdzenie zapisu i wyróżnienie pokazanego wpisu */
 .card.saved { border-color: var(--accent); flex-wrap: wrap }
 .list .row.pinned { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px }
+/* mapa rachunków: proporcje 4:3 na telefonie, 16:10 na szerokim ekranie; wąski ekran chowa kolumny do rozwinięcia wiersza */
+.treemap.acc { width: 100%; height: auto; aspect-ratio: 4 / 3; min-height: 220px } @media (min-width: 600px) { .treemap.acc { aspect-ratio: 16 / 10 } } @media (min-width: 900px) { .treemap.acc { aspect-ratio: auto; height: 360px } }
+.treemap.acc .tile a { color: inherit; text-decoration: underline }
+.acc-more { all: unset; cursor: pointer; font-weight: 600; min-height: 28px; display: inline-flex; align-items: center } .acc-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.acc-table .narrow, .acc-table .narrow-row { display: none } .acc-table tr.acc-hl td { background: color-mix(in srgb, var(--accent) 14%, transparent) }
+@media (max-width: 480px) { .acc-table .wide { display: none } .acc-table .narrow { display: block } .acc-table .narrow-row { display: table-row } .acc-more { text-decoration: underline dotted } }
+.treemap.acc .tile b { flex-shrink: 0 } @media (max-width: 360px) { .acc-table { font-size: 12px } .acc-table th, .acc-table td { padding: 6px 2px } }
