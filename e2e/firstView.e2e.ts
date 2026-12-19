@@ -59,3 +59,23 @@ test('symulacja sprzedaży: pozycja znana tylko z raportu dostaje wyjaśnienie z
   await expect(sim.locator('.kpis')).toHaveCount(0)
   await expect(sim).not.toContainText('Brakuje')
 })
+
+test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Razem, sortowanie po niej', async ({ page }) => {
+  await start(page, {
+    accounts: [acc(1, 'Alfa')],
+    tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 5000 }), tx('Test|1', '2025-01-15', 'BUY', { symbol: 'AAA.PL', quantity: 10, price: 100 }), tx('Test|1', '2025-01-16', 'BUY', { symbol: 'BBB.PL', quantity: 10, price: 100 })],
+    prices: [{ symbol: 'AAA.PL', price: 150, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }, { symbol: 'BBB.PL', price: 90, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
+  })
+  const table = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('table')
+  const head = table.getByRole('button', { name: 'Zysk %' })
+  await expect(head).toBeVisible()
+  const cells = table.locator('td[data-col="zysk-pc"]')
+  await head.click()
+  const first = await cells.allInnerTexts()
+  expect([...first].sort()).toEqual(['+50,00%', '-10,00%'])
+  await head.click()
+  await expect(cells).toHaveText([...first].reverse())
+  await expect(table.locator('tfoot th').last()).toHaveText('+20,00%')
+  // wiersz wolnych środków ma tyle samo kolumn co pozycje
+  expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
+})
