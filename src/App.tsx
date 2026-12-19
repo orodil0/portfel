@@ -1,3 +1,4 @@
+import { csvFile } from './core/csvOut'
 import { isAssetId, symLabel } from './core/assetId'
 import { AssetIdsCard } from './ui/AssetIds'
 import { createPortal } from 'react-dom'
@@ -862,8 +863,8 @@ function TaxView({ m }: { m: Model }) {
             <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
-      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, '﻿data;rachunek;symbol;ilosc;przychod_pln;koszt_pln;dochod_pln\n' +
-        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)].join(';')).join('\n'), 'text/csv')}>Pobierz zestawienie CSV</button>
+      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln'],
+        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)])), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
   )
 }
@@ -1145,7 +1146,6 @@ const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowa
 const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
 const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
   db.issues.update(i.id!, { status, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
-const csvCell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
 
 /** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
 function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
@@ -1154,8 +1154,8 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
   if (!all.length) return null
   const open = all.filter(i => i.status === 'open')
   const list = (show === 'open' ? open : all).sort((a, b) => (a.file + a.where).localeCompare(b.file + b.where, 'pl', { numeric: true }))
-  const exportCsv = () => download('rejestr_importu.csv', '\ufeff' + [['plik', 'broker', 'rachunek', 'miejsce w pliku', 'data', 'papier', 'kwota', 'waluta', 'rodzaj', 'powód', 'treść wiersza', 'status', 'import'].join(';'),
-    ...all.map(i => [i.file, i.broker, i.account ? m.engine.label(i.account) : '', i.where, i.date?.slice(0, 10), i.symbol, i.amount, i.currency, LEVEL_PL[i.level], i.reason, i.raw, STATUS_PL[i.status], i.at.slice(0, 16)].map(csvCell).join(';'))].join('\n'), 'text/csv')
+  const exportCsv = () => download('rejestr_importu.csv', csvFile(['plik', 'broker', 'rachunek', 'miejsce w pliku', 'data', 'papier', 'kwota', 'waluta', 'rodzaj', 'powód', 'treść wiersza', 'status', 'import'],
+    all.map(i => [i.file, i.broker, i.account ? m.engine.label(i.account) : '', i.where, i.date?.slice(0, 10), i.symbol, i.amount, i.currency, LEVEL_PL[i.level], i.reason, i.raw, STATUS_PL[i.status], i.at.slice(0, 16)])), 'text/csv')
   return (
     <div className={`card${open.length ? ' warn' : ''}`}>
       <div className="row"><h3>Do poprawy ({open.length})</h3>
