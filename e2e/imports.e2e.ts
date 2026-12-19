@@ -1,5 +1,5 @@
 /** #72 w przeglądarce: importy uruchomione jednocześnie w dwóch kartach nie gubią przypisań rachunków, a sprzeczne wybory przerywają zapis. */
-import { test, expect, start, state, meta, importFiles, acc } from './helpers'
+import { test, expect, start, state, meta, importFiles, acc, tab, type State } from './helpers'
 import type { Page } from '@playwright/test'
 
 const H = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n'
@@ -57,4 +57,61 @@ test('dwie karty, ten sam rachunek z pliku przypisany sprzecznie: żadna operacj
     expect(alias).toEqual({ 'X|1': ok1 ? A.key : B.key })
   }
   await second.close()
+})
+
+/** Uzbraja błąd zapisu w podanej tabeli (prawdziwa IndexedDB): każda próba dodania, zmiany albo usunięcia wiersza kończy się wyjątkiem. */
+const fault = (page: Page, store: string | null) => page.evaluate(store => {
+  const w = window as any, P = IDBObjectStore.prototype as any
+  w.__faultOrig ??= { add: P.add, put: P.put, delete: P.delete }
+  w.__faultHits = 0
+  for (const op of ['add', 'put', 'delete']) P[op] = store === null ? w.__faultOrig[op] : function (this: IDBObjectStore, ...a: unknown[]) {
+    if (this.name === store) { w.__faultHits++; throw new DOMException('wymuszony błąd zapisu', 'UnknownError') }
+    return w.__faultOrig[op].apply(this, a)
+  }
+}, store)
+const hits = (page: Page) => page.evaluate(() => (window as any).__faultHits as number)
+
+const FILE = '2026-03-01;X;1;DEPOSIT;;;;PLN;;1000\n2026-03-02;X;1;BUY;ABC;2;100;PLN;1;\n2026-03-03;X;1;DIVIDEND;ABC;;;PLN;;7\n'
+const OLD = { account: A.key, date: '2026-01-05T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 50, source: 'manual' }
+const CASES: { name: string; seed: State; must: string[]; run: (page: Page) => Promise<void> }[] = [
+  { name: 'dopisanie do rachunku wybranego na karcie', seed: { accounts: [A], tx: [OLD] }, must: ['tx', 'meta'],
+    run: async (page: Page) => { await (await stage(page, 'plik.csv', FILE, A.key)).click() } },
+  { name: 'nowy rachunek zakładany z pliku', seed: {}, must: ['tx', 'accounts'],
+    run: async (page: Page) => { await importFiles(page, [{ name: 'plik.csv', text: H + FILE }]) } },
+]
+for (const c of CASES) test(`#8/#72: błąd zapisu w dowolnej tabeli podczas importu (${c.name}) niczego nie zostawia – pełny stan z ustawieniami bez zmian; ponowienie bez błędu zapisuje całość`, async ({ page }) => {
+  await start(page, c.seed)
+  const before = await state(page)
+  const written: string[] = []
+  /** Stan bez rejestru problemów: przerwany import zostawia w nim jedynie wpis o błędzie pliku (sprawdzany tutaj). */
+  const data = async () => { const s = await state(page); for (const i of s.issues) expect(i, 'wpis rejestru po przerwanym imporcie').toMatchObject({ file: 'plik.csv', level: 'error', status: 'open', reason: expect.stringContaining('wymuszony błąd zapisu') }); return { ...s, issues: [] } }
+  for (const store of ['tx', 'raw', 'accounts', 'meta', 'issues', 'prices', 'snapshots', 'valuations']) {
+    await tab(page, /Więcej/)
+    await fault(page, store)
+    await c.run(page)
+    // import kończy się komunikatem: błędem albo (gdy tabela nie bierze udziału w zapisie) powodzeniem
+    await expect(page.getByText(/wymuszony błąd zapisu|nowych transakcji/).first()).toBeVisible()
+    const n = await hits(page)
+    await fault(page, null)
+    if (n === 0) {
+      // ta tabela nie jest zapisywana przy takim imporcie: import się udał – wracamy do stanu wyjściowego przed kolejną fazą
+      expect((await state(page)).tx.length, `tabela ${store} bez zapisu: import powinien się udać`).toBe(before.tx.length + 3)
+      await page.evaluate(() => new Promise<void>(res => { indexedDB.deleteDatabase('portfel').onsuccess = () => res() }))
+      await start(page, c.seed)
+      expect(await state(page)).toEqual(before)
+      continue
+    }
+    written.push(store)
+    expect(await data(), `błąd zapisu w tabeli ${store}: stan po przerwanym imporcie`).toEqual(before)
+    await page.reload() // po ponownym otwarciu też nic z przerwanego importu
+    expect(await data(), `błąd zapisu w tabeli ${store}: stan po ponownym otwarciu`).toEqual(before)
+  }
+  test.info().annotations.push({ type: 'tabele z wymuszonym błędem', description: written.join(', ') })
+  expect(written).toEqual(expect.arrayContaining(c.must))
+  await tab(page, /Więcej/)
+  await c.run(page)
+  await expect(page.getByText(/3 nowych transakcji/)).toBeVisible()
+  const after = await state(page)
+  expect(after.tx.slice(before.tx.length).map(t => t.type)).toEqual(['DEPOSIT', 'BUY', 'DIVIDEND'])
+  expect(new Set(after.tx.slice(before.tx.length).map(t => t.account)).size).toBe(1)
 })
