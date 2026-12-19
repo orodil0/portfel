@@ -1,5 +1,6 @@
 name: Sprawdzenie PR
 # Plan A3: testy, kontrola typów i budowanie przy każdym PR – osobno od publikacji (Deploy działa tylko na main).
+# Audyt #74 pkt 1: po zbudowaniu testy produkcyjnego buildu w Chromium z prawdziwą IndexedDB (dane fikcyjne, sieć pod kontrolą testu).
 on:
   pull_request: {}
   workflow_dispatch: {}
@@ -15,8 +16,12 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - name: Kontrola typów
-        run: npx tsc --noEmit -p .
+        run: npx tsc --noEmit -p . && npx tsc --noEmit -p e2e
       - name: Testy
         run: npm test
       - name: Budowanie
         run: npm run build
+      - name: Chromium do testów w przeglądarce
+        run: npx playwright install --with-deps chromium
+      - name: Testy w przeglądarce (produkcyjny build)
+        run: npm run test:e2e

@@ -13,6 +13,7 @@ Raporty PDF zawierają PESEL – parsery go nie czytają.
 npm install
 npm run dev        # http://localhost:5173
 npm test           # testy (zgodność z wersją Python na prywatnych plikach w test/data – nie commitować!)
+npm run build && npm run test:e2e   # testy produkcyjnego buildu w Chromium (e2e/, dane fikcyjne, sieć zablokowana); jednorazowo: npx playwright install chromium
 npm run build      # statyczne pliki w dist/
 ```
 
