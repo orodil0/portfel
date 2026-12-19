@@ -154,7 +154,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
     const breaks = new Map<string, string>()
     for (const [s, v] of views) { const br = data.prices.get(s)?.splits === undefined ? null : splitBreak(v.pending, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
-    for (const x of data.prices.values()) if (x.source.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
+    for (const x of data.prices.values()) if (x.source?.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
     const priceAt = (s: string, d: string, account?: string) => {
       const c = cur.get(ck(account, s))
       if (c && d === today) return c

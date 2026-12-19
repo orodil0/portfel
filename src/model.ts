@@ -114,8 +114,11 @@ export async function buildModel(): Promise<Model> {
   for (const p of prices) add(p.currency, today)
   // #57: cena przypisana do rachunku może mieć walutę, której nie ma w operacjach ani we wspólnej tabeli cen
   for (const p of Object.values(await getMeta<AccountPrices>('accountPrices', {}))) if (p?.currency) add(p.currency, today)
+  // A03: pamięć kursów zapisujemy tylko wtedy, gdy doszły nowe kursy – nie przy każdym przeliczeniu
+  let fxSaved = JSON.stringify(cache)
+  const saveFx = async () => { const now = JSON.stringify(fx.cache); if (now !== fxSaved) { await setMeta('fx', fx.cache); fxSaved = now } }
   for (const [c, [a, b]] of ranges) await fx.ensure(c, a, b > today ? b : today)
-  await setMeta('fx', fx.cache)
+  await saveFx()
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
@@ -139,7 +142,7 @@ export async function buildModel(): Promise<Model> {
         .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
       hypo.holdings()
       performance(engine, txIn, holdings, fx, () => true, today, reports, capital) // próba: salda gotówki i raportów też wymagają kursów
-      await setMeta('fx', fx.cache)
+      await saveFx()
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
       return { engine, hypo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {

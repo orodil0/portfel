@@ -3,6 +3,7 @@ import { db, getMeta, setMeta } from './db'
 import { feedIdFor, feedIndex, feedSeries, type FeedIndex } from './core/sources/feed'
 import { eurostatHicp } from './core/sources/eurostat'
 import type { Series } from './core/sources/types'
+import type { Price } from './core/types'
 
 const f = (url: string) => fetch(url)
 /** Indeks sprawdzamy zawsze na serwerze (bez kopii przeglądarki) – po dociągnięciu historii widać zmiany od razu. */
@@ -84,7 +85,8 @@ export async function loadInflation(from: string = HICP_FROM): Promise<Series | 
 const synced = new Set<string>()
 /** Ceny pozycji z pliku notowań, jeśli są nowsze niż zapisane. Cena nowsza albo ręczna z tej samej daty zostaje. */
 export async function syncPrices(symbols: string[]) {
-  let n = 0
+  // A03: najpierw zbieramy wszystkie nowe ceny, potem jeden zapis zbiorczy – każdy osobny zapis budził pełne przeliczenie portfela
+  const found: { s: string; last: { date: string; value: number }; currency?: string }[] = []
   for (const s of symbols) {
     if (synced.has(s)) continue
     const id = await feedIdOf(s)
@@ -94,12 +96,18 @@ export async function syncPrices(symbols: string[]) {
     if (stale.has(id) || stale.has('index')) continue // stara kopia podczas awarii to nie odświeżenie – spróbujemy ponownie
     synced.add(s)
     if (!series || !last) continue
-    const cur = await db.prices.get(s)
-    if (cur && cur.asOf.slice(0, 10) >= last.date) continue
-    await db.prices.put({ symbol: s, price: last.value, currency: series.currency ?? cur?.currency ?? 'PLN', asOf: last.date, source: 'notowania' })
-    n++
+    found.push({ s, last, currency: series.currency })
   }
-  return n
+  if (!found.length) return 0
+  const current = await db.prices.bulkGet(found.map(x => x.s))
+  const puts: Price[] = []
+  found.forEach((x, i) => {
+    const cur = current[i]
+    if (cur && cur.asOf.slice(0, 10) >= x.last.date) return
+    puts.push({ symbol: x.s, price: x.last.value, currency: x.currency ?? cur?.currency ?? 'PLN', asOf: x.last.date, source: 'notowania' })
+  })
+  if (puts.length) await db.prices.bulkPut(puts)
+  return puts.length
 }
 
 export interface QuotesRefresh { ok: boolean; updated: number; at: string; failed: number }

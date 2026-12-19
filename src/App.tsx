@@ -1,7 +1,7 @@
 import { isAssetId, symLabel } from './core/assetId'
 import { AssetIdsCard } from './ui/AssetIds'
 import { createPortal } from 'react-dom'
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { activeAccounts, newAccountKey, accountCurrency, viewCurrency } from './core/accounts'
 import { accountState, type AccountState } from './core/accountState'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from './core/validate'
@@ -61,6 +61,8 @@ function UnpricedCard({ m }: { m: Model }) {
   )
 }
 
+/** A03: odstęp, w którym kolejne zmiany danych łączą się w jedno przeliczenie. */
+const REBUILD_DELAY_MS = 150
 export default function App() {
   const [tab, setTab] = useState<Tab>('portfel')
   const [model, setModel] = useState<Model | null>(null)
@@ -76,12 +78,18 @@ export default function App() {
   const accepted = useLive(() => getMeta('accepted', false))
   // przelicz przy każdej zmianie danych
   const stamp = useLive(async () => { await modelInputs(); return Math.random() })
+  const hadModel = useRef(false)
   useEffect(() => {
     if (stamp === undefined) return
     const id = ++buildSeq
     setBusy(true)
-    buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
-      .catch(e => { if (id === buildSeq) { setErr(String(e)); setStale(true) } }).finally(() => { if (id === buildSeq) setBusy(false) })
+    // A03: seria zmian danych (import, notowania, kilka zapisów pod rząd) daje jedno przeliczenie, nie jedno na każdy zapis
+    const timer = setTimeout(() => {
+      buildModel().then(m => { if (id === buildSeq) { setModel(m); setErr(null); setStale(false); setBuilt(new Date().toISOString()) } })
+        .catch(e => { if (id === buildSeq) { setErr(String(e)); setStale(true) } }).finally(() => { if (id === buildSeq) setBusy(false) })
+    }, hadModel.current ? REBUILD_DELAY_MS : 0)
+    hadModel.current = true
+    return () => clearTimeout(timer)
   }, [stamp])
 
   // raz na sesję: bieżące ceny pozycji z dziennego pliku notowań

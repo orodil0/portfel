@@ -154,3 +154,27 @@ describe('nowszy zestaw danych rynkowych czeka na przycisk', () => {
     idx = before
   })
 })
+
+describe('A03: odświeżenie notowań zapisuje ceny jednym zapisem', () => {
+  it('trzy nowe ceny budzą obserwatora danych raz, nie trzy razy', async () => {
+    vi.resetModules(); await db.meta.clear(); await db.prices.clear()
+    idx = { ...idx, count: 3, items: [...idx.items.filter(i => i.id !== 'CCC.WA'), { id: 'CCC.WA', label: 'CCC', kind: 'akcja', currency: 'PLN' }] }
+    const { liveQuery } = await import('dexie')
+    const mod = await import('../src/feedData')
+    let seen = 0
+    const sub = liveQuery(() => db.prices.toArray()).subscribe(() => { seen++ })
+    await new Promise(r => setTimeout(r, 30))
+    const before = seen
+    const put = vi.spyOn(db.prices, 'put')
+    expect(await mod.syncPrices(['AAA.PL', 'BBB.PL', 'CCC.PL'])).toBe(3)
+    await new Promise(r => setTimeout(r, 30))
+    sub.unsubscribe()
+    expect(put).not.toHaveBeenCalled()
+    expect(seen - before).toBe(1)
+    expect(await db.prices.count()).toBe(3)
+    // drugi przebieg bez nowych danych nie zapisuje niczego
+    const bulk = vi.spyOn(db.prices, 'bulkPut')
+    expect((await mod.refreshQuotes(['AAA.PL', 'BBB.PL', 'CCC.PL'])).updated).toBe(0)
+    expect(bulk).not.toHaveBeenCalled()
+  })
+})
