@@ -261,6 +261,42 @@ export function twr(points: ValuePoint[]): Point[] {
   return out
 }
 
+export interface RealResult {
+  /** Wartość portfela ponad wpłaty urealnione, w % tych wpłat, dzień po dniu (0 = dokładnie inflacja). */
+  line: Point[]
+  /** Wpłaty urealnione na koniec: wartość początkowa okresu i każda wpłata lub wypłata powiększone o inflację od własnej daty. */
+  indexed: number
+  value: number
+  /** Wartość minus wpłaty urealnione (zł): tyle portfel zarobił ponad inflację albo stracił wobec niej. */
+  excess: number
+  /** `excess` w % wpłat urealnionych; null, gdy wpłaty urealnione nie są dodatnie (wypłacono więcej, niż wniesiono). */
+  pct: number | null
+}
+/**
+ * Porównanie z benchmarkiem ważone pieniądzem: każda złotówka rośnie z benchmarkiem (inflacją albo indeksem) od dnia,
+ * w którym weszła do portfela, więc lata, gdy kapitał był mały, nie obciążają pieniędzy wpłaconych później.
+ * (Stopa ważona czasem liczy każdy dzień tak samo, bez względu na kwotę.) Dla indeksu: „gdyby te same wpłaty trafiały w indeks”.
+ * @param level poziom benchmarku w danym dniu w zł (dowolna stała podstawa); liczy się tylko stosunek poziomów. Brak poziomu = brak wyniku.
+ */
+export function realResult(points: ValuePoint[], level: (date: string) => number): RealResult | null {
+  if (points.length < 2) return null
+  const l0 = level(points[0].date)
+  if (!(l0 > 0)) return null
+  let units = points[0].value / l0 // kapitał w „cenach stałych”: kwota podzielona przez poziom cen z dnia wniesienia
+  const line: Point[] = []
+  let indexed = points[0].value, missing = false // brak poziomu w dniu przepływu albo na końcu: wynik byłby po cichu zaniżony albo zawyżony
+  points.forEach((p, i) => {
+    if (i > 0) for (const f of p.flows ?? (p.flow ? [{ date: p.date, amount: p.flow }] : [])) { const l = level(f.date); if (l > 0) units += f.amount / l; else missing = true }
+    const l = level(p.date)
+    if (!(l > 0)) { if (i === points.length - 1) missing = true; return }
+    indexed = units * l
+    if (indexed > 1e-6) line.push({ date: p.date, value: (p.value / indexed - 1) * 100 })
+  })
+  if (missing) return null
+  const value = points[points.length - 1].value, excess = value - indexed
+  return { line, indexed, value, excess, pct: indexed > 1e-6 ? (excess / indexed) * 100 : null }
+}
+
 /** Zysk w zł w okresie: wartość końcowa − początkowa − przepływy w trakcie. */
 export function periodGain(points: ValuePoint[]): number {
   if (points.length < 2) return 0

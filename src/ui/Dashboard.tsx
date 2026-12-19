@@ -10,7 +10,7 @@ import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, type ValuePoint } from '../core/history'
+import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -116,6 +116,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   let failed = ''
   const valuations = useLive(() => db.valuations.toArray())
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = '', estShare = 0
+  /** Porównanie ważone pieniądzem: wartość wobec tych samych wpłat rosnących z benchmarkiem, każda od swojej daty. */
+  let real: RealResult | null = null
   const splitNote: string[] = [], oldMethod: string[] = []
   const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date.slice(0, 10)).sort()[0] ?? today
   const coverage = data ? [...data.prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] : undefined
@@ -195,21 +197,27 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     if (b?.points.length) try {
       if (bench === 'HICP') {
         bl = dates.map(d => ({ date: d, value: cumulativeInflation(b.points, from, d) })).filter(p => !isNaN(p.value))
+        if (hasResult && trackedPts.length > 1) real = realResult(trackedPts, d => 1 + cumulativeInflation(b.points, from, d) / 100)
         const last = b.points.at(-1)!.date
-        note += ` Linia inflacji pokazuje, o ile wzrosły ceny (HICP, Eurostat) – tyle portfel musiał zarobić, żeby nie stracić siły nabywczej.`
+        note += real ? ` Inflacja (HICP, Eurostat) jest liczona dla każdej wpłaty i wypłaty od jej własnej daty: „wpłaty urealnione” to kwota, którą trzeba mieć dziś, żeby wniesione pieniądze zachowały siłę nabywczą.` : ` Linia inflacji pokazuje, o ile wzrosły ceny (HICP, Eurostat) – tyle portfel musiał zarobić, żeby nie stracić siły nabywczej.`
         if (last < today.slice(0, 7)) note += ` Inflacja znana do ${last}; za późniejsze miesiące przyjęto brak zmian cen.`
       }
       else {
         const fx = (d: string) => (meta.fx === 'PLN' ? 1 : m.fx.rate(meta.fx, d, false))
         const v0 = pointAt(b.points, from, 10)
         if (v0) { const base = v0 * fx(from); bl = dates.flatMap(d => { const v = pointAt(b.points, d, 10); return v === null ? [] : [{ date: d, value: (v * fx(d) / base - 1) * 100 }] }) }
+        if (hasResult && trackedPts.length > 1) real = realResult(trackedPts, d => { const v = pointAt(b.points, d, 10); return v === null ? NaN : v * fx(d) })
+        if (real) note += ` Porównanie zakłada, że każda Twoja wpłata i wypłata trafiała w tym samym dniu w indeks ${meta.label} (w zł).`
       }
     } catch { bl = [] }
   }
   const my = mine.at(-1)?.value ?? null, bv = bl.at(-1)?.value ?? null
   /** #63: istotna część portfela bez notowań w okresie – stopa to szacunek, porównanie z indeksem ukryte. */
   const estimated = estShare > EST_LIMIT
-  const diff = my !== null && bv !== null && !estimated ? my - bv : null
+  /** Porównanie ważone pieniądzem (w % kwoty, którą dałyby te same wpłaty w benchmarku); bez danych benchmarku dla którejś wpłaty: różnica stóp ważonych czasem (pp). */
+  const weighted = real !== null
+  const infl = bench === 'HICP'
+  const diff = estimated ? null : weighted ? real!.pct : my !== null && bv !== null ? my - bv : null
 
   // --- wartość w czasie (z wpłatami i wypłatami) w wybranej walucie, po średnim kursie NBP z danego dnia
   let valLine: Point[] = [], paidLine: Point[] = [], valNote = '', looseCh = 0, flowCh = 0, resCh = 0
@@ -275,7 +283,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     tiles: (<div key="tiles" className="tiles">
         <section className="kpi"><span>Zysk od początku{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete ? zl(perf.result) : '—'}</b>
           <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">{perf.xirr !== null ? <>{pc(perf.xirr * 100)} rocznie</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
-        <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
+        <section className="kpi"><span>vs {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : weighted ? pc(diff) : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{weighted && !estimated ? `${real!.excess >= 0 ? '+' : '−'}${zl(Math.abs(real!.excess))} ${infl ? (real!.excess >= 0 ? 'ponad inflację' : 'poniżej inflacji') : (real!.excess >= 0 ? 'więcej niż w indeksie' : 'mniej niż w indeksie')}` : estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
         {summary ? <>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{zl(pit.taxTotal)}</b><span>{save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
         </> : <>
@@ -287,14 +295,16 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
       </div>),
     trend: (<div key="trend" className="card">
-        <div className="row"><h3>Trend vs benchmark</h3>{diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}{estimated && <b className="small muted">szacunek</b>}</div>
+        <div className="row"><h3>Trend vs benchmark</h3>{weighted && !estimated ? <b className={'num small ' + cls(real!.excess)} data-real>{infl ? (real!.excess >= 0 ? 'ponad inflację o ' : 'poniżej inflacji o ') : (real!.excess >= 0 ? 'lepiej o ' : 'gorzej o ')}{zl(Math.abs(real!.excess))}{real!.pct !== null && ` (${pc(real!.pct)})`}</b> : diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}{estimated && <b className="small muted">szacunek</b>}</div>
         {<div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
         {periodPicker}
-        {mine.length > 1 ? <LineChart lines={[{ name: estimated ? 'Portfel (szacunek)' : 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
+        {weighted && <p className="small" data-real-sum>Wartość {zl(real!.value)} · {infl ? 'wpłaty urealnione o inflację' : `te same wpłaty w ${meta.label}`} {zl(real!.indexed)}{reportedNames.length > 0 && ' · bez rachunków znanych tylko z raportów'}</p>}
+        {weighted && real!.line.length > 1 ? <LineChart lines={[{ name: estimated ? `Portfel wobec ${infl ? 'inflacji' : meta.label} (szacunek)` : `Portfel wobec ${infl ? 'inflacji' : meta.label}`, color: real!.excess < 0 ? 'var(--neg)' : 'var(--pos)', points: real!.line }, { name: infl ? 'Inflacja (wpłaty urealnione)' : `${meta.label} (te same wpłaty)`, color: 'var(--s2)', points: real!.line.map(p => ({ date: p.date, value: 0 })), dash: true }]} />
+          : mine.length > 1 ? <LineChart lines={[{ name: estimated ? 'Portfel (szacunek)' : 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
           : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
         {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
         {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
-        <p className="small muted">Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają, więc da się go porównać z indeksem{summary ? '' : ' także dla pojedynczego portfela'}. {bondNames.length > 0 && `Obligacje z rachunków znanych tylko z raportów (${bondNames.join(', ')}) wchodzą do wyniku według nazwy serii: zakup w miesiącu wynikającym z terminu wykupu, po 100 zł za sztukę, a wartość między zakupem a dziś rozkładam równomiernie (to założenie, nie historia z rachunku). `}{reportedNames.length > 0 && hasResult && (reportedNames.some(n => bondNames.includes(n)) ? `Pozostała część tych rachunków (papiery bez daty zakupu, gotówka) zostaje poza wynikiem – dokładny wynik policzę po wpisaniu wpłat w karcie „Wpłaty na rachunki bez historii”. ` : `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `)}{note}
+        <p className="small muted">{weighted ? 'Porównanie jest ważone pieniądzem: liczy się, kiedy i ile wpłaciłeś. Linia pokazuje, o ile procent wartość portfela jest powyżej albo poniżej kwoty, którą dałyby te same wpłaty w benchmarku; zero oznacza wynik równy benchmarkowi. Procent przy wartości portfela u góry to stopa ważona czasem (TWR): ocenia dobór inwestycji bez wpływu terminów wpłat.' : `Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają, więc da się go porównać z indeksem${summary ? '' : ' także dla pojedynczego portfela'}.`} {bondNames.length > 0 && `Obligacje z rachunków znanych tylko z raportów (${bondNames.join(', ')}) wchodzą do wyniku według nazwy serii: zakup w miesiącu wynikającym z terminu wykupu, po 100 zł za sztukę, a wartość między zakupem a dziś rozkładam równomiernie (to założenie, nie historia z rachunku). `}{reportedNames.length > 0 && hasResult && (reportedNames.some(n => bondNames.includes(n)) ? `Pozostała część tych rachunków (papiery bez daty zakupu, gotówka) zostaje poza wynikiem – dokładny wynik policzę po wpisaniu wpłat w karcie „Wpłaty na rachunki bez historii”. ` : `Wynik i linia portfela nie obejmują rachunków znanych tylko z raportów (${reportedNames.join(', ')}) – bez historii wpłat nie da się policzyć ich stopy zwrotu; wpłaty możesz wpisać w karcie „Wpłaty na rachunki bez historii”. `)}{note}
           {atCost.length > 0 && <> Bez notowań historycznych, każda partia szacowana liniowo od kosztu zakupu do dzisiejszej ceny (bez tej ceny: po koszcie): {atCost.slice(0, 5).join(', ')}{atCost.length > 5 && '…'}.</>}
           {estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
       </div>),
