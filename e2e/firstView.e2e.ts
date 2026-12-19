@@ -110,3 +110,15 @@ test('aktualne pozycje: „% zwrotu kosztu akcji w dywidendach” – dywidendy 
   expect(back.slice(0, 2)).toEqual(order.slice(0, 2).reverse())
   expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
 })
+
+for (const wrapper of ['IKE', 'IKZE', 'OKI', 'Zwykły']) test(`zwrot kosztu w dywidendach na rachunku ${wrapper}: wypłata bez zapisanego podatku liczona w całości`, async ({ page }) => {
+  await start(page, {
+    accounts: [acc(1, 'Alfa', { wrapper })],
+    tx: [tx('Test|1', '2024-01-10', 'DEPOSIT', { amount: 5000 }), tx('Test|1', '2024-01-15', 'BUY', { symbol: 'AAA.PL', quantity: 10, price: 100 }),
+      tx('Test|1', '2024-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 500 }), tx('Test|1', '2025-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 450 })],
+    prices: [{ symbol: 'AAA.PL', price: 120, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
+  })
+  const cell = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('tbody td[data-col="zwrot-dywidendy"]').first()
+  await expect(cell).toContainText('95,0%')
+  await expect(cell).toContainText('950,00 zł')
+})

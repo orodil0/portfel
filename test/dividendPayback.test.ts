@@ -29,4 +29,21 @@ describe('zwrot kosztu otwartej pozycji w dywidendach', () => {
     expect(dividendPayback([part(300, '2022-01-01')], [ev('2023-01-01', 'DIVIDEND', 10)], false)).toEqual({ net: 10, pct: null })
     expect(dividendPayback([part(300, '2022-01-01')], [])).toEqual({ net: 0, pct: 0 })
   })
+  for (const wrapper of ['IKE', 'IKZE', 'OKI']) it(`${wrapper}: bez zapisanego podatku wypłata brutto = netto (żadnej stawki 19%)`, () => {
+    const cash = [{ ...ev('2024-08-01', 'DIVIDEND', 500), wrapper }, { ...ev('2025-08-01', 'DIVIDEND', 450), wrapper }]
+    expect(dividendPayback([part(1000, '2022-05-10')], cash)).toEqual({ net: 950, pct: 95 })
+  })
+  it('IKE z papierem zagranicznym: odejmowany tylko podatek faktycznie pobrany u źródła (zapisany w operacjach)', () => {
+    const cash = [{ ...ev('2024-08-01', 'DIVIDEND', 200), wrapper: 'IKE' }, { ...ev('2024-08-01', 'WHT', -30), wrapper: 'IKE' }]
+    expect(dividendPayback([part(1000, '2022-05-10')], cash)).toEqual({ net: 170, pct: 17 })
+  })
+  it('rachunek zwykły: netto = wypłata minus zapisany podatek; bez zapisu podatku nic nie jest odejmowane', () => {
+    expect(dividendPayback([part(1000, '2022-05-10')], [ev('2024-08-01', 'DIVIDEND', 500), ev('2024-08-01', 'WHT', -95)])).toEqual({ net: 405, pct: 40.5 })
+    expect(dividendPayback([part(1000, '2022-05-10')], [ev('2024-08-01', 'DIVIDEND', 405)])).toEqual({ net: 405, pct: 40.5 })
+  })
+  it('pozycja znana tylko z raportu stanu: liczą się też wypłaty sprzed dnia raportu', () => {
+    const cash = [ev('2023-08-01', 'DIVIDEND', 300), ev('2026-08-01', 'DIVIDEND', 100)]
+    expect(dividendPayback([{ ...part(1000, '2026-01-31'), fromReport: '2026-01-31T12:00:00.000Z' }], cash)).toEqual({ net: 400, pct: 40 })
+    expect(dividendPayback([part(1000, '2026-01-31')], cash)).toEqual({ net: 100, pct: 10 })
+  })
 })
