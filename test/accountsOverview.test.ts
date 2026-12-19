@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accountRows } from '../src/core/accountsOverview'
+import { accountRows, mapTiles, type AccountRow } from '../src/core/accountsOverview'
 import { confirmCapital, type CapitalEntry, type CapitalFlows, type CapitalConfirmed } from '../src/core/capital'
 import { buildManualReport } from '../src/core/manualReport'
 import { reportHoldings } from '../src/core/reports'
@@ -110,5 +110,45 @@ describe('mapa rachunków: wiersz „Razem”', () => {
     const o = accountRows(m, a => a !== A.key, today)
     expect(o.rows.map(r => r.name)).toEqual(['B', 'C'])
     expect([o.total.value, o.total.covered, o.total.count]).toEqual([1450, 1, 2])
+  })
+})
+
+describe('mapa rachunków: rachunki o udziale poniżej 3% jako „Pozostałe”', () => {
+  const r = (name: string, value: number, total: number, extra: Partial<AccountRow> = {}): AccountRow => ({ account: name + '|1', name, kind: 'Zwykły', value, missingPrices: 0, currency: null, valueCcy: null,
+    status: 'ok', netInvested: value * 0.8, profit: value * 0.2, profitPct: 25, xirr: null, undated: false, pending: 0, gap: [], share: value / total, ...extra })
+
+  it('dwa małe rachunki łączą się w jeden kafelek z sumą wartości, udziału, wpłat i zysku; duże zostają osobno', () => {
+    const rows = [r('Duży', 9000, 10000), r('Średni', 600, 10000), r('Mały', 250, 10000), r('Drobny', 150, 10000)]
+    const { tiles, rest } = mapTiles(rows)
+    expect(tiles.map(t => t.name)).toEqual(['Duży', 'Średni'])
+    expect(rest).toMatchObject({ value: 400, covered: 2, netInvested: 320, profit: 80, profitPct: 25 })
+    expect(rest!.accounts.map(t => t.name)).toEqual(['Mały', 'Drobny'])
+    expect(rest!.share).toBeCloseTo(0.04)
+    // nic nie ginie: kafelki razem mają wartość wszystkich rachunków
+    expect(tiles.reduce((s, t) => s + t.value, 0) + rest!.value).toBe(10000)
+  })
+
+  it('próg: udział dokładnie 3% ma własny kafelek, 2,99% już nie', () => {
+    const rows = [r('A', 9102, 10000), r('B', 300, 10000), r('C', 299, 10000), r('D', 299, 10000)]
+    const { tiles, rest } = mapTiles(rows)
+    expect(tiles.map(t => t.name)).toEqual(['A', 'B'])
+    expect(rest!.accounts.map(t => t.name)).toEqual(['C', 'D'])
+  })
+
+  it('jeden mały rachunek zostaje pod własną nazwą; brak małych – brak kafelka zbiorczego', () => {
+    expect(mapTiles([r('A', 9900, 10000), r('B', 100, 10000)])).toMatchObject({ tiles: [{ name: 'A' }, { name: 'B' }], rest: null })
+    expect(mapTiles([r('A', 6000, 10000), r('B', 4000, 10000)]).rest).toBeNull()
+  })
+
+  it('mały rachunek bez wyniku: suma wartości pełna, wpłaty tylko z rachunków z wynikiem, bez procentu', () => {
+    const rows = [r('A', 9700, 10000), r('B', 200, 10000), r('C', 100, 10000, { status: 'unknown', netInvested: null, profit: null, profitPct: null })]
+    const { rest } = mapTiles(rows)
+    expect(rest).toMatchObject({ value: 300, covered: 1, netInvested: 160, profit: 40, profitPct: null })
+  })
+
+  it('rachunek o wartości 0 nie ma kafelka i nie wchodzi do „Pozostałych”', () => {
+    const { tiles, rest } = mapTiles([r('A', 9800, 10000), r('B', 100, 10000), r('C', 100, 10000), r('Pusty', 0, 10000)])
+    expect(tiles.map(t => t.name)).toEqual(['A'])
+    expect(rest!.accounts.map(t => t.name)).toEqual(['B', 'C'])
   })
 })
