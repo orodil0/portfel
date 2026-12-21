@@ -44,12 +44,12 @@ export function Optimize({ m }: { m: Model }) {
           <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
         </div>}
         {sim && <div className="kpis">
-          <div className="kpi"><span>Przychód</span><b>{zl(sim.revenue)}</b></div>
-          <div className="kpi"><span>Dochód</span><b className={sign(sim.gain)}>{zl(sim.gain)}</b></div>
-          <div className="kpi hl"><span>Zmiana podatku</span><b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b></div>
+          <div className="kpi"><span>Przychód</span><b>{sim.short > 1e-9 ? '—' : zl(sim.revenue)}</b></div>
+          <div className="kpi"><span>Dochód</span><b className={sim.short > 1e-9 ? '' : sign(sim.gain)}>{sim.short > 1e-9 ? '—' : zl(sim.gain)}</b></div>
+          <div className="kpi hl"><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b>}</div>
         </div>}
         {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
-        {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze – uzupełnij historię.</p>}
+        {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
         {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
       </div>
     </>

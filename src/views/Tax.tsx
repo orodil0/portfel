@@ -46,6 +46,7 @@ export function TaxView({ m }: { m: Model }) {
       </div>}
       <div className="card small">
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
+        <p className="muted small" style={{ margin: '0 0 6px' }}>Straty z lat ubiegłych liczę metodą „do 50% straty w roku, przez 5 lat”. Wariant jednorazowego odliczenia (do 5 mln zł, przy spełnieniu warunków) nie jest tu wybierany, więc przy jednej większej stracie odliczenie może wyjść niższe niż w Twoim PIT-38.</p>
         <div className="row"><span>Podstawa opodatkowania</span><b>{zl(p.base)}</b></div>
         <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
         <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
