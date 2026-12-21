@@ -18,7 +18,10 @@ export function Optimize({ m }: { m: Model }) {
   useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? '') }, [sel, h?.symbol])
   // #74: pozycja znana tylko z raportu nie ma partii zakupu – zamiast „brakuje sztuk w rejestrze” wyjaśniamy to przed symulacją
   const reportOnly = !!h?.fromReport
-  const sim = h && !reportOnly && q !== '' && price !== '' ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
+  // #165: błędna ilość lub cena = komunikat przy polu i żadnych kwot; cena 0 jest jawnie dozwolona (sprzedaż za zero), puste pole to brak ceny
+  const qErr = q === '' ? null : !Number.isFinite(q) || q <= 0 ? 'Ilość musi być większa od zera.' : null
+  const pErr = price === '' ? null : !Number.isFinite(price) || price < 0 ? 'Cena nie może być ujemna.' : null
+  const sim = h && !reportOnly && q !== '' && price !== '' && !qErr && !pErr ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
   return (
     <>
       <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {zl(p.income)}, podatek {zl(p.taxTotal)}.</p>
@@ -36,9 +39,10 @@ export function Optimize({ m }: { m: Model }) {
         <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
           {m.holdings.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
         <div className="two">
-          <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} /></label>
-          <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} /></label>
+          <label>Ilość<input type="number" inputMode="decimal" value={q} max={h?.quantity} aria-invalid={!!qErr} aria-describedby={qErr ? 'sym-q-err' : undefined} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} />{qErr && <span id="sym-q-err" className="small neg" role="alert">{qErr}</span>}</label>
+          <label>Cena ({h?.priceCurrency ?? '?'})<input type="number" inputMode="decimal" value={price} aria-invalid={!!pErr} aria-describedby={pErr ? 'sym-p-err' : undefined} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} />{pErr && <span id="sym-p-err" className="small neg" role="alert">{pErr}</span>}</label>
         </div>
+        {price === 0 && !pErr && <p className="small muted">Cena 0 oznacza sprzedaż za zero (np. wygaśnięcie papieru albo darowiznę) – przychód 0, strata w wysokości kosztu. Puste pole to brak ceny i wtedy nic nie liczę.</p>}
         {reportOnly && h && <div className="held small" id="symulacja-raport">
           <p><b>Tej pozycji nie da się zasymulować.</b> „{symLabel(h.symbol)}” na rachunku {h.label} jest znana tylko z raportu stanu z {date(h.fromReport!)}. Aplikacja nie ma historii jej zakupu, więc nie zna dat ani kosztu partii, od których zależą dochód i podatek.</p>
           <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
