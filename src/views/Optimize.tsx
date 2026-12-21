@@ -30,7 +30,7 @@ export function Optimize({ m }: { m: Model }) {
           <div className="kpi hl"><span>Maks. oszczędność</span><b>{zl(usable * 0.19)}</b></div>
         </div>
         <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić
-          (uwaga na prowizje i spread). Wycena po bieżących kursach.</p></div>
+          (uwaga na prowizje i spread). Wycena po bieżących kursach; przy braku kursu NBP pokazuję, jakiego użyto.</p></div>
       <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
         <div className="list">{taxed.map(x => (
           <div key={x.account + x.symbol} className="row"><div><b>{symLabel(x.symbol)}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
@@ -52,6 +52,10 @@ export function Optimize({ m }: { m: Model }) {
           <div className="kpi"><span>Dochód</span><b className={sim.short > 1e-9 ? '' : sign(sim.gain)}>{sim.short > 1e-9 ? '—' : zl(sim.gain)}</b></div>
           <div className="kpi hl"><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b>}</div>
         </div>}
+        {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
+          ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Więcej)`
+          : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
+        {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
         {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
         {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
         {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}

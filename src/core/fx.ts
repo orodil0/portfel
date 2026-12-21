@@ -110,9 +110,12 @@ export class FX {
     }
   }
 
-  rate(ccy: string, when: string, dayBefore = true): number {
+  rate(ccy: string, when: string, dayBefore = true): number { return this.lookup(ccy, when, dayBefore).rate }
+
+  /** Kurs wraz ze źródłem: tabela NBP, najbliższy znany kurs (brak tabeli z tego dnia) albo kurs zapasowy ustawiony przez użytkownika. */
+  lookup(ccy: string, when: string, dayBefore = true): { rate: number; source: 'pln' | 'nbp' | 'nearest' | 'fallback'; day?: string } {
     ccy = ccy.toUpperCase()
-    if (ccy === 'PLN') return 1
+    if (ccy === 'PLN') return { rate: 1, source: 'pln' }
     const key = when.slice(0, 10)
     const series = this.cache[ccy] ?? {}
     // ostatnia data < dnia (podatek: D−1) albo ≤ dnia (wycena) – wyszukiwanie binarne w posortowanych datach
@@ -129,11 +132,11 @@ export class FX {
         this.noted.add(ccy)
         this.errors.push(`Kurs ${ccy} na ${key}: użyto tabeli z ${best}; nowszych tabel NBP nie udało się potwierdzić (sprawdzono do ${cov.to})`)
       }
-      return series[best]
+      return { rate: series[best], source: 'nbp', day: best }
     }
     if (this.fallback[ccy]) {
       this.errors.push(`Brak kursu NBP ${ccy} na ${key}, użyto zapasowego ${this.fallback[ccy]}`)
-      return this.fallback[ccy]
+      return { rate: this.fallback[ccy], source: 'fallback' }
     }
     // Zlecenie właściciela (18.12): brak kursu z danego dnia nie wyłącza wyceny – tymczasowo bierzemy najbliższy znany kurs
     // (najpierw ostatni wcześniejszy, inaczej pierwszy późniejszy) i zapisujemy to do adnotacji w widoku.
@@ -141,7 +144,7 @@ export class FX {
     if (sub) {
       const k = `${ccy} ${key}`
       if (!this.staleSeen.has(k)) { this.staleSeen.add(k); this.stale.push({ ccy, day: key, from: sub }) }
-      return series[sub]
+      return { rate: series[sub], source: 'nearest', day: sub }
     }
     throw new Error(`Brak kursu ${ccy} na ${key}`)
   }

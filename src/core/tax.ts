@@ -209,12 +209,12 @@ export class TaxEngine {
       const take = Math.min(need, l.qty)
       cost += take * l.unitPln; used.push({ date: l.date, qty: take, cost: take * l.unitPln }); need -= take
     }
-    const rate = this.fx.rate(currency, on)
+    const fxr = this.fx.lookup(currency, on), rate = fxr.rate
     const revenue = (qty - need) * price * rate
     const gain = revenue - cost
     const wrapper = this.wrapper(account)
     const year = +on.slice(0, 4)
     const taxDelta = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal - this.pit38(year).taxTotal : 0
-    return { revenue, cost, gain, taxDelta, used, short: need, wrapper }
+    return { revenue, cost, gain, taxDelta, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr } }
   }
 }
