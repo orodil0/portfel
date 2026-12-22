@@ -11,6 +11,8 @@ import { TX_PL, TX_TYPES, type ImportIssue, type Tx, type TxType } from '../core
 import { n2, qty, date } from '../fmt'
 import { offerUndo } from '../ui/Undo'
 import { defaultAccount } from '../core/txDefaults'
+import { accountState } from '../core/accountState'
+import { purchaseShortfall, type Shortfall } from '../core/purchaseCash'
 import { download } from './shared'
 
 /* ------------------------------------------------------------------ transakcje */
@@ -36,7 +38,9 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
   const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
   // zalecenie 01: waluta nowej operacji podąża za rachunkiem, dopóki użytkownik nie zmieni jej ręcznie
   const [ccyTouched, setCcyTouched] = useState(false)
-  const set = (k: keyof Tx, v: any) => { if (k === 'currency') setCcyTouched(true); setT(k === 'account' && !t.id && !ccyTouched && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v }) }
+  // zakup ponad wolne środki: pytamy, zamiast zapisać po cichu (np. wpłata nie jest jeszcze widoczna w portfelu)
+  const [short, setShort] = useState<Shortfall | null>(null)
+  const set = (k: keyof Tx, v: any) => { setShort(null); if (k === 'currency') setCcyTouched(true); setT(k === 'account' && !t.id && !ccyTouched && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v }) }
   const target = m.accounts.get(t.account)
   const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
   const [err, setErr] = useState<string | null>(null)
@@ -48,7 +52,7 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
   const effect = amountOf(t.amount || 1) < 0 ? 'zmniejszy gotówkę na rachunku' : 'zwiększy gotówkę na rachunku'
   // #107: podział nie przechowuje kwoty, ceny ani prowizji – zanim zapis je wyzeruje, pokazujemy, co zniknie
   const zeroed = split ? splitCashFields(t as unknown as Record<string, unknown>) : []
-  const save = async () => {
+  const save = async (opt: { top?: boolean; skipCash?: boolean } = {}) => {
     try {
       // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
       const { at: _at, ...clean } = t
@@ -56,7 +60,16 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
-      const id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
+      if (!t.id && !opt.skipCash && !opt.top) {
+        const st = accountState(m, t.account), sf = purchaseShortfall(row as unknown as Tx, st.cash, st.cashUnknown)
+        if (sf) { setShort(sf); setErr(null); return }
+      }
+      let id: number
+      if (!t.id && opt.top && short) {
+        // dopisujemy brakującą wpłatę minutę przed zakupem i zakup – razem albo wcale
+        const dep: Tx = { account: t.account, date: new Date(Date.parse(row.date) - 60000).toISOString(), type: 'DEPOSIT', quantity: 0, price: 0, currency: short.currency, fee: 0, amount: short.missing, note: 'uzupełnienie salda przy ręcznym zakupie', source: 'manual' }
+        id = await db.transaction('rw', db.tx, async () => { await db.tx.add(dep); return (await db.tx.add({ ...row, source: 'manual' })) as number })
+      } else id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
       onSaved?.(id, { ...row, id } as Tx, !t.id)
       onDone()
     } catch (e: any) { setErr(e.message) }
@@ -88,10 +101,16 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
       <label>Notatka<input value={t.note ?? ''} onChange={e => set('note', e.target.value)} /></label>
       {zeroed.length > 0 && <p className="small warn">⚠ Zapis wyzeruje: {zeroed.map(z => `${z.label} ${n2(z.value)} ${t.currency}`).join(', ')}. Podział zmienia tylko liczbę sztuk, więc te wartości już teraz nie wchodzą do wyliczeń. Jeśli to była osobna operacja pieniężna (np. wypłata za ułamki akcji), zanotuj kwotę i dodaj ją osobną operacją – po zapisie nie będzie jej tutaj widać.</p>}
       {err && <p className="small warn">⚠ {err}</p>}
+      {short && <div className="held small" id="brak-gotowki" role="alert">
+        <p><b>Na rachunku brakuje {n2(short.missing)} {short.currency}.</b> Zakup kosztuje {n2(short.need)} {short.currency}, a wolnych środków w tej walucie jest {n2(short.have)} {short.currency}.</p>
+        <p className="muted">Jeśli dokonałeś wpłaty, której nie widać w portfelu, możesz ją teraz dopisać. Albo popraw ilość, cenę lub rachunek.</p>
+        <div className="row"><button className="primary" onClick={() => save({ top: true })}>Dopisz wpłatę {n2(short.missing)} {short.currency} i zapisz zakup</button>
+          <button onClick={() => save({ skipCash: true })} title="Gotówka na rachunku zejdzie poniżej zera">Zapisz zakup bez wpłaty</button>
+          <button onClick={() => setShort(null)}>Popraw dane</button></div></div>}
       <div className="row">
         {t.id && t.source !== 'xtb' && <button className="danger push" onClick={async () => { await deleteTx(t.id!); onDone() }}>Usuń</button>}
         <button className={t.id && t.source !== 'xtb' ? '' : 'push'} onClick={onDone}>Anuluj</button>
-        <button className="primary" onClick={save} disabled={!target} title={target ? '' : 'Najpierw wybierz rachunek'}>{t.id || !target ? 'Zapisz' : `Zapisz na ${target.label}`}</button></div>
+        <button className="primary" onClick={() => save()} disabled={!target} title={target ? '' : 'Najpierw wybierz rachunek'}>{t.id || !target ? 'Zapisz' : `Zapisz na ${target.label}`}</button></div>
     </div>
   )
 }
