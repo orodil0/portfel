@@ -22,7 +22,12 @@ export function TaxView({ m }: { m: Model }) {
   const dv = m.engine.dividends(y)
   const brokers = m.engine.byBroker(y)
   // sprzedaże, w których XTB wskazał partię inną niż najstarsza – wynik roku różni się od FIFO
-  const picks = sales.filter(s => s.picked), pf = picks.length && m.fifo ? m.fifo.pit38(y) : null
+  const picks = sales.filter(s => s.picked)
+  // #163: wcześniejszy wybór partii w XTB zmienia koszt pozostałych partii także w roku bez nowego wyboru – wtedy porównanie też pokazujemy, o ile coś się różni
+  const fifoY = m.fifo ? m.fifo.pit38(y) : null
+  const differs = !!fifoY && (Math.abs(p.cost - fifoY.cost) > 0.005 || Math.abs(p.income - fifoY.income) > 0.005 || Math.abs(p.taxTotal - fifoY.taxTotal) > 0.005)
+  const pf = fifoY && (picks.length || differs) ? fifoY : null
+  const pickYears = [...new Set(m.engine.sales.filter(s => s.picked && s.wrapper === 'Zwykły' && s.year < y).map(s => s.year))].sort()
   const brSort = useSort(brokers, { broker: b => b.broker, przychod: b => b.revenue, koszt: b => b.cost, dochod: b => b.income })
   const dvSort = useSort(dv, { symbol: d => symLabel(d.symbol), brutto: d => d.gross, pobrany: d => d.wht, doplata: d => d.due })
   return (
@@ -36,13 +41,14 @@ export function TaxView({ m }: { m: Model }) {
         <div className="kpi"><span>Dochód</span><b className={sign(p.income)}>{zl(p.income)}</b></div>
         <div className="kpi hl"><span>Podatek</span><b>{zl(p.taxTotal)}</b></div>
       </div>
-      {pf && <div className="card small" id="wybor-pozycji"><b>Sprzedaż wskazanych pozycji (XTB): {picks.length}</b>
-        <p style={{ marginTop: 4 }}>W {y} r. {picks.length === 1 ? 'jedna sprzedaż zamknęła' : `${picks.length} sprzedaże zamknęły`} w XTB wskazaną pozycję, a nie najstarszą. Koszt liczę według wskazanej pozycji (identyfikator pozycji z eksportu XTB) – tak, jak zamknął ją broker.</p>
+      {pf && <div className="card small" id="wybor-pozycji"><b>{picks.length ? `Sprzedaż wskazanych pozycji (XTB): ${picks.length}` : 'Wynik różni się od FIFO przez wcześniejszy wybór pozycji (XTB)'}</b>
+        {picks.length > 0 ? <p style={{ marginTop: 4 }}>W {y} r. {picks.length === 1 ? 'jedna sprzedaż zamknęła' : `${picks.length} sprzedaże zamknęły`} w XTB wskazaną pozycję, a nie najstarszą. Koszt liczę według wskazanej pozycji (identyfikator pozycji z eksportu XTB) – tak, jak zamknął ją broker.{pickYears.length > 0 && ` Na wynik wpływają też wcześniejsze wybory pozycji (${pickYears.join(', ')}).`}</p>
+          : <p style={{ marginTop: 4 }}>W {y} r. żadna sprzedaż nie miała wskazanej pozycji, ale w {pickYears.length === 1 ? 'roku' : 'latach'} {pickYears.join(', ')} XTB zamykał pozycje inne niż najstarsze. Przez to do sprzedaży w {y} r. zostały inne partie niż przy zwykłym FIFO, więc koszt, dochód i podatek różnią się o kwoty z tabeli.</p>}
         <div className="scroll"><table className="t small"><thead><tr><th className="l">Metoda</th><th className="r">Koszty</th><th className="r">Dochód</th><th className="r">Podatek</th></tr></thead>
           <tbody><tr><td className="l">według wskazanych pozycji (przyjęta)</td><td className="r">{zl(p.cost)}</td><td className={'r ' + sign(p.income)}>{zl(p.income)}</td><td className="r">{zl(p.taxTotal)}</td></tr>
             <tr><td className="l">zawsze najstarsze (FIFO)</td><td className="r">{zl(pf.cost)}</td><td className={'r ' + sign(pf.income)}>{zl(pf.income)}</td><td className="r">{zl(pf.taxTotal)}</td></tr>
             <tr><td className="l"><b>różnica</b></td><td className="r">{zl(p.cost - pf.cost)}</td><td className={'r ' + sign(p.income - pf.income)}>{zl(p.income - pf.income)}</td><td className="r"><b>{zl(p.taxTotal - pf.taxTotal)}</b></td></tr></tbody></table></div>
-        <p className="muted">{picks.slice(0, 6).map(s => `${symLabel(s.symbol)} ${date(s.date)}`).join(', ')}{picks.length > 6 ? '…' : ''}. Różnica przesuwa się w czasie: partie pominięte dziś zostaną rozliczone przy późniejszej sprzedaży. Porównaj kwoty z PIT-8C od XTB; przepisy (art. 30b ust. 7 ustawy o PIT) każą stosować FIFO, gdy nie da się wskazać zbywanych papierów – to nie jest porada podatkowa.</p>
+        <p className="muted">{picks.slice(0, 6).map(s => `${symLabel(s.symbol)} ${date(s.date)}`).join(', ')}{picks.length > 6 ? '…' : ''}{picks.length > 0 && '. '}Różnica przesuwa się w czasie: partie pominięte dziś zostaną rozliczone przy późniejszej sprzedaży. Porównaj kwoty z PIT-8C od XTB; przepisy (art. 30b ust. 7 ustawy o PIT) każą stosować FIFO, gdy nie da się wskazać zbywanych papierów – to nie jest porada podatkowa.</p>
       </div>}
       <div className="card small">
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
@@ -51,7 +57,7 @@ export function TaxView({ m }: { m: Model }) {
         <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
         <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
         {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach</span><b>{zl(p.lossToCarry)}</b></div>}
-        <p className="muted">FIFO w ramach rachunku, kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
+        <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
