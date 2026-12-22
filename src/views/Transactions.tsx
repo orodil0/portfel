@@ -34,7 +34,7 @@ export async function deleteLoss(year: number) {
   offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
 }
 
-export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx, isNew: boolean) => void }) {
+export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx) => void }) {
   const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
   const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
   // zalecenie 01: waluta nowej operacji podąża za rachunkiem, dopóki użytkownik nie zmieni jej ręcznie
@@ -78,7 +78,7 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
         const dep: Tx = { account: t.account, date: new Date(Date.parse(row.date) - 60000).toISOString(), type: 'DEPOSIT', quantity: 0, price: 0, currency: short.currency, fee: 0, amount: short.missing, note: 'uzupełnienie salda przy ręcznym zakupie', source: 'manual' }
         id = await db.transaction('rw', db.tx, async () => { await db.tx.add(dep); return (await db.tx.add({ ...row, source: 'manual' })) as number })
       } else id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
-      onSaved?.(id, { ...row, id } as Tx, !t.id)
+      onSaved?.(id, { ...row, id } as Tx)
       onDone()
     } catch (e: any) { setErr(e.message) }
   }
@@ -207,7 +207,7 @@ export function Transactions({ m }: { m: Model }) {
     if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); scrolled.current = pin }
   }, [pin, acc, f, m.tx])
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
-    onSaved={(id, row, isNew) => {
+    onSaved={(id, row) => {
       setPin(null)
       setSaved({ id, account: row.account, text: `Zapisano: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} · ${['BUY', 'SELL'].includes(row.type) ? `${qty(row.quantity)} × ${n2(row.price)} ${row.currency}` : row.type === 'SPLIT' ? '' : `${n2(row.amount)} ${row.currency}`} na ${m.accounts.get(row.account)?.label ?? row.account}` })
       if (fixing) db.issues.update(fixing.id!, { status: 'fixed', fixTxId: id, history: [...(fixing.history ?? []), { at: new Date().toISOString(), status: 'fixed', why: 'poprawione transakcją z propozycji' }] }) }} />

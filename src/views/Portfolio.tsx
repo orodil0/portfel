@@ -433,7 +433,6 @@ function SplitSection({ id, title, note, items, total, sumLabel, hideSum = false
 }
 
 function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) => boolean }) {
-  const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
   const accs = [...m.accounts.keys()].filter(keep)
   const ccy = viewCurrency(m.accounts.values(), m.tx, keep), ccyRate = ccy ? rateNow(m, ccy) : null

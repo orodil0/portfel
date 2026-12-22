@@ -74,7 +74,6 @@ export interface Valuation { account: string; date: string; cash: number; instru
 export interface XtbClosed { symbol: string; name: string; quantity: number; openTime: string; closeTime: string; purchaseValue: number; saleValue: number; commission: number; profit: number; positionId: string }
 export interface XtbCash { kind: string; time: string; amount: number; symbol?: string; comment?: string }
 export interface XtbLot { symbol: string; name: string; positionId: string; quantity: number; openTime: string; cost: number; value: number }
-export interface XtbImport { number: string; currency: string; asOf: string; closed: XtbClosed[]; cash: XtbCash[]; lots: XtbLot[]; snapshot: Snapshot }
 
 export interface Price { symbol: string; price: number; currency: string; asOf: string; source: string }
 export interface Loss { year: number; amount: number; usedBefore: number }
