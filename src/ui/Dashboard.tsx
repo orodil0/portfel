@@ -277,7 +277,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const oldest = priced.reduce((x, h) => !x || h.priceAsOf! < x.priceAsOf! ? h : x, priced[0])
 
   const periodPicker = (<>
-    <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}
+    <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}
       <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
         <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
           onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
@@ -301,7 +301,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       </div>),
     trend: (<div key="trend" className="card">
         <div className="row"><h3>Trend vs benchmark</h3>{weighted && !estimated ? <b className={'num small ' + cls(real!.excess)} data-real>{infl ? (real!.excess >= 0 ? 'ponad inflację o ' : 'poniżej inflacji o ') : (real!.excess >= 0 ? 'lepiej o ' : 'gorzej o ')}{zl(Math.abs(real!.excess))}{real!.pct !== null && ` (${pc(real!.pct)})`}</b> : diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}{estimated && <b className="small muted">szacunek</b>}</div>
-        {<div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
+        {<div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} aria-pressed={bench === b.id} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
         {periodPicker}
         {weighted && <p className="small" data-real-sum>Wartość {zl(real!.value)} · {infl ? 'wpłaty urealnione o inflację' : `te same wpłaty w ${meta.label}`} {zl(real!.indexed)}{reportedNames.length > 0 && ' · bez rachunków znanych tylko z raportów'}</p>}
         {weighted && real!.line.length > 1 ? <LineChart lines={[{ name: estimated ? `Portfel wobec ${infl ? 'inflacji' : meta.label} (szacunek)` : `Portfel wobec ${infl ? 'inflacji' : meta.label}`, color: real!.excess < 0 ? 'var(--neg)' : 'var(--pos)', points: real!.line }, { name: infl ? 'Inflacja (wpłaty urealnione)' : `${meta.label} (te same wpłaty)`, color: 'var(--s2)', points: real!.line.map(p => ({ date: p.date, value: 0 })), dash: true }]} />
@@ -330,9 +330,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     // mapa rachunków stoi tuż przed mapą wyników, w tej samej sekcji układu pulpitu
     map: (<Fragment key="map"><AccountsMap m={m} keep={keep} />{tiles.length > 0 && <div className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">
-          <button className={mapMode === 'buy' ? 'on' : ''} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
-          <button className={mapMode === 'period' ? 'on' : ''} onClick={() => setMapMode('period')}>Wynik w okresie {periodLabel}</button>
-          <button className={bondsTogether ? 'on' : ''} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
+          <button className={mapMode === 'buy' ? 'on' : ''} aria-pressed={mapMode === 'buy'} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
+          <button className={mapMode === 'period' ? 'on' : ''} aria-pressed={mapMode === 'period'} onClick={() => setMapMode('period')}>Wynik w okresie {periodLabel}</button>
+          <button className={bondsTogether ? 'on' : ''} aria-pressed={bondsTogether} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
         </div>
         <div className="treemap" role="img" aria-label={`Pozycje według wartości; kolor to ${mapMode === 'buy' ? 'wynik od zakupu' : 'wynik pozycji w okresie'}`}>
           {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / cap); return (
@@ -366,7 +366,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
         <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
-        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} onClick={() => setPeriod(id)}>{id}</button>)}</div>
+        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       <SignCheckNote m={m} keep={keep} />
       <SplitCashCard m={m} keep={keep} />

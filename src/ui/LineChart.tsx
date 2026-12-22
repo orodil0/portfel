@@ -49,6 +49,14 @@ export function LineChart({ lines, height = 200, fmt = pct, tipFmt, tick = tickP
   const ends = lines.map(l => ({ l, v: l.points.at(-1)?.value ?? 0 })).sort((a, b) => b.v - a.v)
   let lastY = -Infinity
   const labelY = ends.map(e => { const yy = Math.max(y(e.v), lastY + 14); lastY = yy; return { ...e, yy } })
+  // z klawiatury: strzałki przesuwają kursor po datach, Escape go chowa
+  const onKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') return setHover(null)
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    const step = e.key === 'ArrowLeft' ? -1 : 1
+    setHover(h => h === null ? dates.length - 1 : Math.min(dates.length - 1, Math.max(0, h + step)))
+  }
   const onMove = (e: React.PointerEvent<SVGRectElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const px = ((e.clientX - r.left) / r.width) * (W - L - R) + L
@@ -59,7 +67,7 @@ export function LineChart({ lines, height = 200, fmt = pct, tipFmt, tick = tickP
   return (
     <div className="chart">
       <div className="legend small">{lines.map(l => <span key={l.name}><i style={l.dash ? { borderTop: `2px dashed ${l.color}`, height: 0, borderRadius: 0 } : { background: l.color }} />{l.name}</span>)}</div>
-      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={lines.map(l => `${l.name}: ${fmt(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" tabIndex={0} onKeyDown={onKey} onBlur={() => setHover(null)} aria-label={lines.map(l => `${l.name}: ${fmt(l.points.at(-1)?.value ?? 0)}`).join(', ')}>
         {ticks.map(v => <g key={v}><line x1={L} x2={W - R} y1={y(v)} y2={y(v)} className={v === 0 && zero ? 'zero' : 'grid'} />
           <text x={L - 6} y={y(v) + 4} textAnchor="end" className="ax">{tick(v)}</text></g>)}
         {xticks.map(t => <text key={t.date} x={x(t.date)} y={H - 6} textAnchor="middle" className="ax">{t.label}</text>)}

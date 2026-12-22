@@ -1,6 +1,6 @@
-:root { --bg:#f6f6f4; --card:#fff; --text:#1c1c1c; --muted:#6b6b6b; --line:#e6e6e2; --accent:#257de0; --pos:#0a7a2f; --neg:#c0392b; --warn:#fff6df; --warnline:#f0d27a;
+:root { --bg:#f6f6f4; --card:#fff; --text:#1c1c1c; --muted:#6b6b6b; --line:#e6e6e2; --accent:#257de0; --accent-bg:#1f5fbf; --link:#1f5fbf; --pos:#0a7a2f; --neg:#c0392b; --warn:#fff6df; --warnline:#f0d27a;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; color: var(--text); background: var(--bg); -webkit-text-size-adjust:100% }
-@media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1e1e1e; --text:#efefef; --muted:#9c9c9c; --line:#2e2e2e; --accent:#338ced; --pos:#3fbf6a; --neg:#ff6b5b; --warn:#2b2615; --warnline:#6b5a1f } }
+@media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1e1e1e; --text:#efefef; --muted:#9c9c9c; --line:#2e2e2e; --accent:#338ced; --accent-bg:#1c64c8; --link:#8ab8ff; --pos:#3fbf6a; --neg:#ff6b5b; --warn:#2b2615; --warnline:#6b5a1f } }
 * { box-sizing: border-box } body { margin:0 }
 .app { max-width: 1100px; margin: 0 auto; padding: env(safe-area-inset-top) 12px calc(76px + env(safe-area-inset-bottom)) }
 .app.center { display:flex; min-height:100vh; align-items:center; justify-content:center }
@@ -20,15 +20,15 @@ header { display:flex; align-items:baseline; gap:12px } h1 { font-size: 26px; ma
 .tap { cursor: pointer } .muted { color: var(--muted) } .small { font-size: 13px } .pos { color: var(--pos) } .neg { color: var(--neg) }
 table.t { width:100%; border-collapse: collapse; font-size: 14px } .t th, .t td { text-align:right; padding: 6px 4px; border-bottom:1px solid var(--line) } .t th:first-child, .t td:first-child { text-align:left }
 button, .btn { font: inherit; padding: 9px 14px; border-radius: 9px; border: 1px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; display:inline-block }
-button.primary { background: var(--accent); color:#fff; border-color: var(--accent) } button.danger { color: var(--neg) } button:disabled { opacity:.5 }
+button.primary, a.btn.primary { background: var(--accent-bg); color:#fff; border-color: var(--accent-bg) } button.danger { color: var(--neg) } button:disabled { opacity:.5 }
 input, select { font: inherit; font-size: 16px; padding: 8px 10px; border-radius: 8px; border:1px solid var(--line); background: var(--bg); color: var(--text); min-width: 0 }
 label { display:flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); margin: 6px 0; flex: 1 }
 .two, .three { display:grid; gap: 10px } .two { grid-template-columns: repeat(2, minmax(0,1fr)) } .three { grid-template-columns: repeat(3, minmax(0,1fr)) }
 .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align:center; color: var(--text); cursor:pointer } .drop input { display:none }
-details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
+details { margin-top: 8px } summary { cursor:pointer; color: var(--link) }
 .tabbar { position: fixed; left:0; right:0; bottom:0; display:flex; background: var(--card); border-top:1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10 }
 .tabbar button { flex:1; border:0; border-radius:0; background:none; padding: 8px 0 10px; font-size: 11px; color: var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px }
-.tabbar button.on { color: var(--accent) } .ico { font-size: 18px; line-height: 1 }
+.tabbar button.on { color: var(--link) } .ico { font-size: 18px; line-height: 1 }
 @media (min-width: 900px) { .tabbar { position: sticky; top: 0; max-width: 1100px; margin: 0 auto; border: 0; border-bottom: 1px solid var(--line) } .app { padding-bottom: 30px } }
 
 .issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; gap: 4px; }
@@ -40,7 +40,7 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--accent) }
 .chart .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; color: var(--muted) }
 .chart i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px }
 .chart .tip { position: absolute; top: 24px; left: 52px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; pointer-events: none }
-.seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--accent); color: var(--accent) }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--link); color: var(--link) }
 .staged { display: grid; gap: 6px; margin: 8px 0; }
 .staged .row { justify-content: space-between; align-items: center; }
 /* Pulpit B 2.0 */
@@ -110,7 +110,7 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .treemap.acc .tile b { flex-shrink: 0 } @media (max-width: 360px) { .acc-table { font-size: 12px } .acc-table th, .acc-table td { padding: 6px 2px } }
 .acc-table .amt-short, .acc-table .xs { display: none } @media (max-width: 360px) { .acc-table .amt-full { display: none } .acc-table .amt-short { display: inline } .acc-table .mid { display: none } .acc-table .xs { display: inline } .acc-table td.l { overflow-wrap: break-word; hyphens: auto } .acc-table .amt-short { white-space: nowrap } .acc-table td.l button { hyphens: auto } }
 /* sortowanie tabel: nagłówek kolumny jest przyciskiem; strzałka pokazuje kierunek */
-.t th button.sort { all: unset; cursor: pointer; font: inherit; font-weight: inherit; color: inherit; display: inline; } .t th button.sort:hover { text-decoration: underline } .t th button.sort.on { color: var(--accent) }
+.t th button.sort { all: unset; cursor: pointer; font: inherit; font-weight: inherit; color: inherit; display: inline; } .t th button.sort:hover { text-decoration: underline } .t th button.sort.on { color: var(--link) }
 .t th button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px }
 .t th button.sort:not(.on)::after { content: ' ↕'; opacity: .35; font-weight: 400 }
 .row label.grow{flex:1;min-width:0}.row label.grow input{width:100%}
@@ -124,3 +124,18 @@ label.check { flex-direction: row; align-items: center; gap: 6px; flex: 0 0 auto
 .split-total { font-weight: 600; border-top: 2px solid var(--line, #8886); margin-top: 6px; padding-top: 4px }
 @media (max-width: 560px) { .split-cols { grid-template-columns: 1fr } }
 tr.sel td { font-weight: 600; }
+
+/* #08 + A10: odnośniki, fokus z klawiatury i cele dotyku */
+a { color: var(--link); text-decoration: underline } a.btn { text-decoration: none }
+.hero a { color: #8ab8ff }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px }
+.hero :focus-visible { outline-color: #8ab8ff }
+.t tr:focus-visible, .list .row:focus-visible { outline-offset: -2px }
+.chart svg:focus-visible { outline-offset: 0; border-radius: 6px }
+@media (max-width: 899px), (pointer: coarse) {
+  button, .btn, select, input:not([type=checkbox]):not([type=radio]):not([type=file]), summary, label.check { min-height: 44px }
+  button, .btn { min-width: 44px }
+  summary { padding: 11px 0 }
+  .t th button.sort { min-height: 44px; min-width: 0 }
+  .seg[aria-label^="Okres"] { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity } .seg[aria-label^="Okres"] > * { flex: 0 0 auto; scroll-snap-align: start }
+}

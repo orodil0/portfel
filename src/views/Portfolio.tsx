@@ -356,8 +356,8 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
     <div className="card">
       <h3>Zamknięte pozycje <span className="muted small">– zysk zrealizowany</span></h3>
       {years.length > 0 && <div className="seg" role="group" aria-label="Okres zamkniętych pozycji">
-        <button className={year === 'all' ? 'on' : ''} onClick={() => setYear('all')}>Cały okres</button>
-        {years.map(y => <button key={y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>{y}</button>)}</div>}
+        <button className={year === 'all' ? 'on' : ''} aria-pressed={year === 'all'} onClick={() => setYear('all')}>Cały okres</button>
+        {years.map(y => <button key={y} className={year === y ? 'on' : ''} aria-pressed={year === y} onClick={() => setYear(y)}>{y}</button>)}</div>}
       {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
           <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('okres', 'Okres', 'l')}{srt.th('sprzedano', 'Sprzedano', 'r')}{srt.th('przychod', 'Przychód', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('waluta', 'Zysk w walucie', 'r')}{srt.th('zysk', 'Zysk zrealizowany (zł, PIT-38)', 'r')}{srt.th('dyw', 'Dywidendy sprzedanej części', 'r', 'Dywidendy netto przypadające na sprzedane sztuki')}</tr></thead>
