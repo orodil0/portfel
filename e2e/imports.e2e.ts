@@ -59,6 +59,87 @@ test('dwie karty, ten sam rachunek z pliku przypisany sprzecznie: żadna operacj
   await second.close()
 })
 
+/**
+ * #72 (audyt f73a015): rachunek z pliku powstaje w jednej karcie po tym, jak druga wyświetliła pytanie i wskazała inny cel.
+ * Druga karta nie może zapisać operacji na rachunku innym niż wybrany: zatrzymuje zapis i pokazuje aktualne cele.
+ */
+const X = 'X|1'
+const deposit = (amount: number, day = '2026-03-01') => `${day};X;1;DEPOSIT;;;;PLN;;${amount}\n`
+const saved = async (page: Page) => (await state(page)).tx.map(t => [t.account, t.amount]).sort((a, b) => Number(a[1]) - Number(b[1]) || String(a[0]).localeCompare(String(b[0])))
+/** Zapisane operacje widoczne na ekranie „Transakcje” po ponownym otwarciu aplikacji: [rachunek, kwota] z wierszy tabeli. */
+async function onScreen(page: Page, expected: [string, string][]) {
+  await page.reload()
+  await expect(page.locator('.app')).toBeVisible()
+  await tab(page, /Transakcje/)
+  for (const [label, amount] of expected) await expect(page.getByRole('button', { name: new RegExp(`Edytuj: Wpłata z .*, ${label}$`) }).filter({ hasText: `${amount},00 PLN` })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: /Edytuj: Wpłata z/ })).toHaveCount(expected.length)
+}
+
+for (const same of [false, true]) {
+  const second700 = same ? 500 : 700, kind = same ? 'identyczny plik' : 'różne kwoty'
+
+  test(`#72 ${kind}: pierwsza karta tworzy osobny X, druga wybrała A – druga zatrzymana, pokazuje aktualne cele, po ponownym wyborze zapis zgodny z wyborem (także po przeładowaniu)`, async ({ page, context }) => {
+    await start(page, { accounts: [A] })
+    const second = await context.newPage()
+    await second.goto('./')
+    const go1 = await stage(page, 'x1.csv', deposit(500), X)
+    const go2 = await stage(second, 'x2.csv', deposit(second700, same ? '2026-03-01' : '2026-03-03'), A.key)
+    await go1.click()
+    await expect(page.getByText(/1 nowych transakcji/)).toBeVisible()
+    const before = await state(page)
+    await go2.click()
+    // druga karta: nic nie zapisano, nowe pytanie z informacją o powstałym rachunku i aktualnymi celami
+    await expect(second.getByText(/rachunki zmieniły się od wyświetlenia pytania/)).toBeVisible()
+    const held = second.locator('.held').first()
+    await expect(held.getByText(/rachunek wskazany w pliku powstał w aplikacji/)).toBeVisible()
+    await expect(held.locator('[data-appeared]')).toContainText(same ? 'Wierszy tego pliku zapisanych już na nim: 1' : 'Żaden wiersz tego pliku nie jest jeszcze na nim zapisany')
+    await expect(held.locator('select option')).toHaveText([/Na rachunku z pliku: X/, /Dopisz do: Ręczny A/])
+    expect(await state(page)).toEqual(before)
+    expect(await saved(page)).toEqual([[X, 500]])
+    // świadomy ponowny wybór A
+    await held.locator('select').selectOption(A.key)
+    await held.getByRole('button', { name: 'Zaimportuj' }).click()
+    await expect(second.locator('.held')).toHaveCount(0)
+    if (same) {
+      // ten sam wiersz jest już na X: bez jawnego potwierdzenia odrębności nie zapisuje się drugi raz
+      await expect(second.getByText(/0 nowych transakcji.*1 pominięto jako zapisane na innym rachunku/)).toBeVisible()
+      expect(await saved(page)).toEqual([[X, 500]])
+      await onScreen(second, [['X …1', '500']])
+    } else {
+      await expect(second.getByText(/1 nowych transakcji/)).toBeVisible()
+      expect(await saved(page)).toEqual([[X, 500], [A.key, 700]])
+      expect(await meta(page, 'accountAliases')).toEqual({ [X]: A.key })
+      await onScreen(second, [['X …1', '500'], ['Ręczny A', '700']])
+    }
+    // ponowny import drugiego pliku po przeładowaniu: bez pytania, bez nowych wpisów
+    const settled = await saved(second)
+    await importFiles(second, [{ name: 'x2.csv', text: H + deposit(second700, same ? '2026-03-01' : '2026-03-03') }])
+    await expect(second.getByText(/0 nowych transakcji/)).toBeVisible()
+    expect(await saved(second)).toEqual(settled)
+    await second.close()
+  })
+
+  test(`#72 ${kind}: odwrotna kolejność (pierwsza karta: A, druga: osobny X) – druga zatrzymana, nic nie zapisuje (także po przeładowaniu)`, async ({ page, context }) => {
+    await start(page, { accounts: [A] })
+    const second = await context.newPage()
+    await second.goto('./')
+    const go1 = await stage(page, 'x1.csv', deposit(500), A.key)
+    const go2 = await stage(second, 'x2.csv', deposit(second700, same ? '2026-03-01' : '2026-03-03'), X)
+    await go1.click()
+    await expect(page.getByText(/1 nowych transakcji/)).toBeVisible()
+    const before = await state(page, ['importFailures'])
+    await go2.click()
+    await expect(second.getByText(/inny import przypisał rachunek X\|1 z pliku.*Nic nie zapisano/)).toBeVisible()
+    const after = await state(page, ['importFailures'])
+    expect(after.tx).toEqual(before.tx)
+    expect(after.accounts).toEqual(before.accounts)
+    expect(await saved(page)).toEqual([[A.key, 500]])
+    expect(await meta(page, 'accountAliases')).toEqual({ [X]: A.key })
+    await onScreen(second, [['Ręczny A', '500']])
+    await second.close()
+  })
+}
+
 /** Uzbraja błąd zapisu w podanej tabeli (prawdziwa IndexedDB): każda próba dodania, zmiany albo usunięcia wiersza kończy się wyjątkiem. */
 const fault = (page: Page, store: string | null) => page.evaluate(store => {
   const w = window as any, P = IDBObjectStore.prototype as any

@@ -119,6 +119,103 @@ describe('#72: równoległe importy i mapa przypisań', () => {
   })
 })
 
+describe('#72: rachunek z pliku powstaje po wyświetleniu pytania (audyt f73a015)', () => {
+  const X500 = () => csv('2026-03-01;X;1;DEPOSIT;;;;PLN;;500\n', 'x500.csv'), X700 = () => csv('2026-03-03;X;1;DEPOSIT;;;;PLN;;700\n', 'x700.csv')
+  const rows = async () => (await db.tx.toArray()).map(t => [t.account, t.amount]).sort((a, b) => +a[1]! - +b[1]! || String(a[0]).localeCompare(String(b[0])))
+  const ask = async (f: File) => { const { ImportNeedsAccount } = await import('../src/importer'); const c = await importFile(f).catch(x => x); expect(c).toBeInstanceOf(ImportNeedsAccount); return c as InstanceType<typeof ImportNeedsAccount> }
+  const go = (f: File, c: { seen: Record<string, string | null>; existed: string[] }, to: string, distinct: string[] = []) => importFile(f, { accounts: { 'X|1': to }, seen: c.seen, existed: c.existed, distinct })
+
+  it('różne kwoty, pierwsza karta: osobny X, druga: dopisz do A – druga nie zapisuje na X, pyta ponownie z aktualnymi celami; po ponownym wyborze A wpłata jest na A', async () => {
+    const { ImportNeedsAccount } = await import('../src/importer')
+    const c1 = await ask(X500()), c2 = await ask(X700())
+    expect(c1.existed).toEqual([])
+    expect(await go(X500(), c1, 'X|1')).toMatch(/1 nowych/)
+    const before = await dump()
+    const again = await go(X700(), c2, A.key).catch(x => x)
+    expect(again).toBeInstanceOf(ImportNeedsAccount)
+    expect(again.message).toMatch(/powstał w aplikacji po wyświetleniu pytania/)
+    expect(again.unknown[0].appeared).toEqual({ label: 'X …1', ops: 1, overlap: [] })
+    expect(again.existed).toEqual(['X|1'])
+    expect(again.manual.map((m: any) => m.key)).toEqual([A.key, B.key])
+    expect(await dump()).toEqual(before) // pytanie niczego nie zapisało
+    // ponowiony wybór na odświeżonej karcie: użytkownik widzi, że X istnieje, i świadomie dopisuje do A
+    expect(await go(X700(), again, A.key)).toMatch(/1 nowych.*dopisano do: Ręczny A/)
+    expect(await rows()).toEqual([['X|1', 500], [A.key, 700]])
+    expect(await getMeta('accountAliases', {})).toEqual({ 'X|1': A.key })
+    // ponowienie obu plików bez pytania i bez nowych wpisów
+    const settled = await dump()
+    expect(await importFile(X700())).toMatch(/0 nowych/)
+    expect(await dump()).toEqual(settled)
+  })
+
+  it('różne kwoty, na odświeżonej karcie wybór „na rachunku z pliku”: obie wpłaty na X, bez przypisania', async () => {
+    const c1 = await ask(X500()), c2 = await ask(X700())
+    await go(X500(), c1, 'X|1')
+    const again = await go(X700(), c2, A.key).catch(x => x)
+    expect(await go(X700(), again, 'X|1')).toMatch(/1 nowych/)
+    expect(await rows()).toEqual([['X|1', 500], ['X|1', 700]])
+    expect(await getMeta('accountAliases', {})).toEqual({})
+  })
+
+  it('odwrotna kolejność wyborów (pierwsza: A, druga: osobny X): druga zatrzymana, nic nie zapisuje', async () => {
+    const c1 = await ask(X500()), c2 = await ask(X700())
+    await go(X500(), c1, A.key)
+    const before = await dump()
+    await expect(go(X700(), c2, 'X|1')).rejects.toBeInstanceOf(ImportAliasConflict)
+    expect(await dump()).toEqual(before)
+    expect(await rows()).toEqual([[A.key, 500]])
+  })
+
+  it('identyczny plik, pierwsza: osobny X, druga: A – druga pyta ponownie i pokazuje wiersz już zapisany na X; wybór A nie dopisuje go drugi raz bez potwierdzenia', async () => {
+    const { ImportNeedsAccount } = await import('../src/importer')
+    const c1 = await ask(X500()), c2 = await ask(X500())
+    await go(X500(), c1, 'X|1')
+    const before = await dump()
+    const again = await go(X500(), c2, A.key).catch(x => x)
+    expect(again).toBeInstanceOf(ImportNeedsAccount)
+    expect(again.unknown[0].appeared.overlap).toMatchObject([{ row: 2, text: '2026-03-01 DEPOSIT 500 PLN' }])
+    expect(await dump()).toEqual(before)
+    expect(await go(X500(), again, A.key)).toMatch(/0 nowych.*1 pominięto jako zapisane na innym rachunku/)
+    expect(await rows()).toEqual([['X|1', 500]])
+    // ponowny import: nadal jedna wpłata
+    expect(await importFile(X500())).toMatch(/0 nowych/)
+    expect(await rows()).toEqual([['X|1', 500]])
+  })
+
+  it('identyczny plik, wiersz jawnie oznaczony jako odrębna operacja: zapisany także na A', async () => {
+    const c1 = await ask(X500()), c2 = await ask(X500())
+    await go(X500(), c1, 'X|1')
+    const again = await go(X500(), c2, A.key).catch(x => x)
+    expect(await go(X500(), again, A.key, again.unknown[0].appeared.overlap.map((o: any) => o.id))).toMatch(/1 nowych/)
+    expect(await rows()).toEqual([[A.key, 500], ['X|1', 500]])
+  })
+
+  it('identyczny plik, odwrotna kolejność (pierwsza: A, druga: osobny X): druga zatrzymana, jedna wpłata na A', async () => {
+    const c1 = await ask(X500()), c2 = await ask(X500())
+    await go(X500(), c1, A.key)
+    await expect(go(X500(), c2, 'X|1')).rejects.toBeInstanceOf(ImportAliasConflict)
+    expect(await rows()).toEqual([[A.key, 500]])
+  })
+
+  it('obie karty wybierają osobny X: zgodne wybory, obie wpłaty na X; identyczny plik – jedna', async () => {
+    const c1 = await ask(X500()), c2 = await ask(X700()), c3 = await ask(X500())
+    await go(X500(), c1, 'X|1')
+    expect(await go(X700(), c2, 'X|1')).toMatch(/1 nowych/)
+    expect(await go(X500(), c3, 'X|1')).toMatch(/0 nowych.*1 już było/)
+    expect(await rows()).toEqual([['X|1', 500], ['X|1', 700]])
+  })
+
+  it('rachunek z pliku powstaje między podziałem wierszy a zapisem: zapis na A przerwany w transakcji, baza bez operacji tego pliku', async () => {
+    const c2 = await ask(X700())
+    const add = db.tx.bulkAdd.bind(db.tx)
+    vi.spyOn(db.tx, 'bulkAdd').mockImplementationOnce((async (r: any) => { await db.accounts.put({ key: 'X|1', broker: 'X', number: '1', label: 'X 1', wrapper: 'Zwykły' } as any); return add(r) }) as any)
+    const err = await go(X700(), c2, A.key).catch(x => x)
+    expect(err).toBeInstanceOf(ImportAliasConflict)
+    expect(await db.tx.count()).toBe(0)
+    expect(await getMeta('accountAliases', {})).toEqual({})
+  })
+})
+
 describe('#72: kontrola rachunku raz na rachunek z pliku', () => {
   it('10 tys. wierszy na 5 nowych rachunkach: 10 odczytów rachunku (5 kontroli istnienia + 5 kontroli archiwum) zamiast 10 005; drugi import tego samego pliku – 5', async () => {
     await db.accounts.clear() // bez rachunków ręcznych: nowe rachunki powstają bez pytania
