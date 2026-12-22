@@ -12,6 +12,7 @@ import { n2, qty, date } from '../fmt'
 import { offerUndo } from '../ui/Undo'
 import { defaultAccount } from '../core/txDefaults'
 import { accountState } from '../core/accountState'
+import { waitUntil, maxTxId } from '../core/waitUntil'
 import { purchaseShortfall, type Shortfall } from '../core/purchaseCash'
 import { download } from './shared'
 
@@ -40,6 +41,13 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
   const [ccyTouched, setCcyTouched] = useState(false)
   // zakup ponad wolne środki: pytamy, zamiast zapisać po cichu (np. wpłata nie jest jeszcze widoczna w portfelu)
   const [short, setShort] = useState<Shortfall | null>(null)
+  // model liczy się asynchronicznie po zapisie do bazy: zanim sprawdzimy gotówkę, czekamy, aż uwzględni ostatnią zapisaną operację (inaczej drugi zakup z rzędu liczyłby na starym saldzie)
+  const latest = useRef(m); latest.current = m
+  const freshModel = async (): Promise<Model> => {
+    const last = (await db.tx.orderBy(':id').last())?.id
+    if (last !== undefined) await waitUntil(() => maxTxId(latest.current.tx) >= last)
+    return latest.current
+  }
   const set = (k: keyof Tx, v: any) => { setShort(null); if (k === 'currency') setCcyTouched(true); setT(k === 'account' && !t.id && !ccyTouched && m.accounts.get(v)?.currency ? { ...t, account: v, currency: m.accounts.get(v)!.currency! } : { ...t, [k]: v }) }
   const target = m.accounts.get(t.account)
   const cashType = !['BUY', 'SELL', 'SPLIT'].includes(t.type), split = t.type === 'SPLIT'
@@ -61,7 +69,7 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
       if (!t.id && !opt.skipCash && !opt.top) {
-        const st = accountState(m, t.account), sf = purchaseShortfall(row as unknown as Tx, st.cash, st.cashUnknown)
+        const st = accountState(await freshModel(), t.account), sf = purchaseShortfall(row as unknown as Tx, st.cash, st.cashUnknown)
         if (sf) { setShort(sf); setErr(null); return }
       }
       let id: number
