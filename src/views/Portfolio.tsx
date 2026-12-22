@@ -2,6 +2,7 @@ import { symLabel } from '../core/assetId'
 import { AssetIdsCard } from '../ui/AssetIds'
 import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
+import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { useMemo, useState } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
@@ -205,7 +206,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           <th className={'r ' + sign(tot.gain)}>{zl(tot.gain)}</th><th className={'r ' + sign(tot.gain)}>{pct(tot.cost ? (tot.gain / tot.cost) * 100 : null)}</th>
           <th className="r" data-col="zwrot-dywidendy">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
       </table></div>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Pojawi się w wyniku dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku portfela, a do PIT-38 trafia dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
     </div>)
 }
 
@@ -405,6 +406,21 @@ function rateNow(m: Model, ccy: string): number | null { try { return m.fx.rate(
 /** Wypłaty z rachunku razem z przelewami własnymi na zewnątrz widoku (liczba dodatnia). */
 const paidOut = (p: Performance) => Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn))
 
+/** Jedna sekcja rozbicia: po lewej pozycje zwiększające (+), po prawej zmniejszające (−), sumy pod kolumnami i wynik sekcji (#162). */
+function SplitSection({ id, title, note, items, total, sumLabel, hideSum = false }: { id: string; title: string; note: string; items: SplitItem[]; total: number; sumLabel: string; hideSum?: boolean }) {
+  const s = splitItems(items, total)
+  const list = (xs: SplitItem[], sign: '+' | '−') => <ul>{xs.map(i => <li key={i.label}><span>{i.label}{i.hint && <span className="muted small" title={i.hint}> · {i.hint}</span>}</span><b className="num">{sign}{zl(i.v)}</b></li>)}</ul>
+  return (
+    <section className="split" id={id} aria-label={title}>
+      <h4>{title} <span className="muted small">– {note}</span></h4>
+      <div className="split-cols">
+        <div><div className="split-h">Zwiększa (+)</div>{s.plus.length ? list(s.plus, '+') : <p className="muted small">brak</p>}<div className="row split-sum"><span>Razem</span><b className="num">+{zl(s.plusSum)}</b></div></div>
+        <div><div className="split-h">Zmniejsza (−)</div>{s.minus.length ? list(s.minus, '−') : <p className="muted small">brak</p>}<div className="row split-sum"><span>Razem</span><b className="num">−{zl(s.minusSum)}</b></div></div>
+      </div>
+      <div className="row split-total"><span>{sumLabel} <span className="muted small">= zwiększa − zmniejsza</span></span><b className={'num ' + (id === 'rozbicie-wynik' ? sign(s.net) : '')}>{hideSum ? '—' : `${s.net < 0 ? '−' : ''}${zl(Math.abs(s.net))}`}</b></div>
+    </section>)
+}
+
 function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) => boolean }) {
   const row = (label: string, v: number, hint?: string, flow = false) => <div className="row"><span>{label}{hint && <span className="muted small"> · {hint}</span>}</span><b className={flow ? '' : sign(v)}>{zl(v)}</b></div>
   const tracked = p.endValue - p.untracked
@@ -423,7 +439,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         <div className="kpi"><span>Wpłaty netto</span><b>{zl(p.netInvested)}</b><span className="muted">wpłacono {zl(p.paidIn)} · wypłacono {zl(paidOut(p))}</span></div>
         <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
-          : <div className="kpi hl"><span>Zysk{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
+          : <div className="kpi hl"><span>{p.result < 0 ? 'Wynik' : 'Zysk'}{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
         <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted">XIRR: uwzględnia, kiedy wpłacałeś</span></div>
       </div>
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
@@ -437,15 +453,19 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
           <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
       </tbody></table><p className="small muted">Przelew własny liczy się na rachunku jako wpłata lub wypłata. Gdy w widoku są obie strony, w sumie się znoszą.</p></div>}
       <details className="small" open={!p.incomplete}><summary>Skąd ten wynik{p.incomplete > 0 && ' (niepełny – bez pozycji bez ceny)'}</summary>
-        {row('Wpłaty', p.deposits, undefined, true)}{row('Wypłaty', p.withdrawals, undefined, true)}
-        {p.transfersIn !== 0 && row('Przelewy własne (saldo)', p.transfersIn, p.transfers.lone.length ? 'strony bez pary w tym widoku liczone jak wpłata lub wypłata' : 'różnice dat i kursów między stronami przelewów', true)}
-        {p.openingInKind !== 0 && row('Papiery wniesione', p.openingInKind, 'bilans otwarcia i pozycje z raportu o znanym koszcie, np. obligacje po 100 zł', true)}
-        <hr />
-        {row('Zysk zrealizowany na sprzedaży', p.parts.realized, 'po prowizjach')}
-        {row('Zysk niezrealizowany', p.parts.unrealized, 'bieżące ceny')}
-        {row('Dywidendy', p.parts.dividends)}{row('Odsetki', p.parts.interest)}
-        {row('Opłaty', p.parts.fees)}{row('Podatki pobrane (u źródła, od odsetek)', p.parts.taxes)}
-        {row('Różnice kursowe i inne', p.parts.other, 'kurs gotówki walutowej, przewalutowania, braki danych')}
+        <SplitSection id="rozbicie-kapital" title="Kapitał" note="wpłaty i wypłaty to nie zysk"
+          items={[{ label: 'Wpłaty', v: p.deposits }, { label: 'Wypłaty', v: p.withdrawals },
+            { label: 'Przelewy własne (saldo)', v: p.transfersIn, hint: p.transfers.lone.length ? 'strony bez pary w tym widoku liczone jak wpłata lub wypłata' : 'różnice dat i kursów między stronami przelewów' },
+            { label: 'Bilans otwarcia (papiery i gotówka)', v: p.openingInKind, hint: 'papiery o znanym koszcie z bilansu otwarcia lub raportu (np. obligacje po 100 zł) oraz gotówka z bilansu otwarcia' }]}
+          total={p.netInvested} sumLabel="Wpłaty netto" />
+        <SplitSection id="rozbicie-wynik" title="Wynik inwestycji" note="zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku"
+          items={[{ label: 'Zysk zrealizowany na sprzedaży', v: p.parts.realized, hint: 'po prowizjach' },
+            { label: 'Zmiana wyceny (niezrealizowana)', v: p.parts.unrealized, hint: 'bieżące ceny; zysk lub strata na pozycjach, których jeszcze nie sprzedałeś' },
+            { label: 'Dywidendy', v: p.parts.dividends }, { label: 'Odsetki', v: p.parts.interest },
+            { label: 'Opłaty', v: p.parts.fees }, { label: 'Podatki pobrane (u źródła, od odsetek)', v: p.parts.taxes },
+            { label: 'Różnice kursowe i inne', v: p.parts.other, hint: 'kurs gotówki walutowej, przewalutowania, braki danych' }]}
+          total={p.result} sumLabel="Wynik" hideSum={p.incomplete > 0} />
+        {p.incomplete === 0 && <div className="row split-total"><span>Wartość portfela = wpłaty netto + wynik</span><b>{zl(cents(p.netInvested) + cents(p.result))}</b></div>}
       </details>
       {p.incomplete > 0 ? <p className="small warn">{p.incomplete} {p.incomplete === 1 ? 'pozycja kupiona w historii nie ma' : 'pozycji kupionych w historii nie ma'} ceny, więc nie znamy {p.incomplete === 1 ? 'jej' : 'ich'} wartości. Wynik, procent i XIRR nie są pokazywane, bo brak ceny to nie strata. Uzupełnij ceny w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>
         : p.missingPrices > 0 && <p className="small warn">{p.missingPrices} pozycji z raportu bez ceny – nie wchodzą do wartości ani do wyniku. Uzupełnij je w tabeli <a href="#brakujace-ceny">„Brakujące ceny”</a> na górze.</p>}
