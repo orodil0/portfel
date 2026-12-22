@@ -85,7 +85,7 @@ export async function state(page: Page, skipMeta: string[] = []): Promise<State>
   return out
 }
 
-export const tab = (page: Page, name: RegExp) => page.getByRole('button', { name }).first().click()
+export const tab = (page: Page, name: RegExp) => page.locator('.tabbar').getByRole('button', { name }).click()
 
 /** Wybór plików w karcie „Import plików” i uruchomienie importu. */
 export async function importFiles(page: Page, files: { name: string; text: string }[]) {

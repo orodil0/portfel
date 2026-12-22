@@ -311,17 +311,17 @@ function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => vo
       <h3>Stan rachunku {a.label} na dzień</h3>
       {cur && <p className="small muted">Obecny stan: {date(cur.asOf)}{cur.manual ? ' (wpisany ręcznie)' : ` (raport ${cur.broker})`}. Zapis zastąpi go nowym{cur.previous && !prevForeign ? '; poprzedni można przywrócić' : ''}.</p>}
       <label>Dzień<input type="date" value={asOf} onChange={e => setAsOf(e.target.value)} /></label>
-      <div className="scroll"><table className="t small"><thead><tr><th className="l">Rodzaj</th><th className="l">Symbol</th><th className="l">Nazwa</th><th>Jednostki</th><th>Cena / kwota</th><th>Waluta</th><th>Koszt (zł)</th><th></th></tr></thead><tbody>
+      <div className="scroll"><table className="t small stack"><thead><tr><th className="l">Rodzaj</th><th className="l">Symbol</th><th className="l">Nazwa</th><th>Jednostki</th><th>Cena / kwota</th><th>Waluta</th><th>Koszt (zł)</th><th></th></tr></thead><tbody>
         {rows.map((r, i) => <tr key={i}>
-          <td className="l">{r.kind === 'amount' ? 'kwota' : 'jednostki'}</td>
-          <td>{r.kind === 'amount' ? <span className="muted" title="Aktywo wyceniane kwotą ma własny identyfikator – nie łączy się z papierem o podobnej nazwie">{r.symbol && !isAssetId(r.symbol) ? r.symbol : '—'}</span>
+          <td data-label="Rodzaj" className="l">{r.kind === 'amount' ? 'kwota' : 'jednostki'}</td>
+          <td data-label="Symbol">{r.kind === 'amount' ? <span className="muted" title="Aktywo wyceniane kwotą ma własny identyfikator – nie łączy się z papierem o podobnej nazwie">{r.symbol && !isAssetId(r.symbol) ? r.symbol : '—'}</span>
             : <input value={r.symbol} onChange={e => upd(i, 'symbol', e.target.value)} placeholder="np. CDR.PL" />}</td>
-          <td><input value={r.name} onChange={e => upd(i, 'name', e.target.value)} placeholder={r.kind === 'amount' ? 'np. Lokata 6M' : ''} /></td>
-          <td>{r.kind === 'units' ? <input type="number" value={r.quantity || ''} onChange={e => upd(i, 'quantity', +e.target.value)} /> : '—'}</td>
-          <td><input type="number" value={r.price ?? ''} placeholder="brak ceny" onChange={e => upd(i, 'price', num(e.target.value))} /></td>
-          <td><select value={r.currency} onChange={e => upd(i, 'currency', e.target.value)}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></td>
-          <td><input type="number" value={r.cost ?? ''} placeholder="nieznany" onChange={e => upd(i, 'cost', num(e.target.value))} /></td>
-          <td><button onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button></td>
+          <td data-label="Nazwa"><input value={r.name} onChange={e => upd(i, 'name', e.target.value)} placeholder={r.kind === 'amount' ? 'np. Lokata 6M' : ''} /></td>
+          <td data-label="Jednostki">{r.kind === 'units' ? <input type="number" value={r.quantity || ''} onChange={e => upd(i, 'quantity', +e.target.value)} /> : '—'}</td>
+          <td data-label="Cena / kwota"><input type="number" value={r.price ?? ''} placeholder="brak ceny" onChange={e => upd(i, 'price', num(e.target.value))} /></td>
+          <td data-label="Waluta"><select value={r.currency} onChange={e => upd(i, 'currency', e.target.value)}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></td>
+          <td data-label="Koszt (zł)"><input type="number" value={r.cost ?? ''} placeholder="nieznany" onChange={e => upd(i, 'cost', num(e.target.value))} /></td>
+          <td><button aria-label="Usuń wiersz" onClick={() => setRows(rows.filter((_, j) => j !== i))}>✕</button></td>
         </tr>)}
       </tbody></table></div>
       <button onClick={() => setRows([...rows, blankRow('units')])}>+ Papier (jednostki × cena)</button>{' '}
