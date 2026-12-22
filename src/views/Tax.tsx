@@ -1,12 +1,13 @@
 import { csvFile } from '../core/csvOut'
 import { symLabel } from '../core/assetId'
 import { useState } from 'react'
-import { getMeta, setMeta } from '../db'
+import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { zl, n2, date, sign } from '../fmt'
 import { StaleRates } from '../ui/Prices'
 import { UncostedSales } from '../ui/Uncosted'
+import { LossCard } from '../ui/Losses'
 import { YEAR, download, groupSum } from './shared'
 
 /* ------------------------------------------------------------------ podatek */
@@ -17,6 +18,7 @@ export function TaxView({ m }: { m: Model }) {
   const p = m.engine.pit38(y)
   /** #160: w roku są sprzedaże bez zakupu w historii – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
   const unc = p.uncosted > 0
+  const losses = useLive(() => db.losses.toArray()) ?? []
   const issues = m.engine.dividendIssues(y)
   const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
   const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
@@ -57,7 +59,7 @@ export function TaxView({ m }: { m: Model }) {
       </div>}
       <div className="card small">
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
-        <p className="muted small" style={{ margin: '0 0 6px' }}>Straty z lat ubiegłych liczę metodą „do 50% straty w roku, przez 5 lat”. Wariant jednorazowego odliczenia (do 5 mln zł, przy spełnieniu warunków) nie jest tu wybierany, więc przy jednej większej stracie odliczenie może wyjść niższe niż w Twoim PIT-38.</p>
+        <p className="muted small" style={{ margin: '0 0 6px' }}>{p.lossPending.length > 0 ? <span className="warn" data-loss-pending-note>Strata z historii czeka na uwzględnienie – <a href="#straty">zobacz „Straty z lat ubiegłych” ›</a></span> : <>Rozkład odliczenia na poszczególne straty, odliczenie jednorazowe i kwoty z zeznań: <a href="#straty">„Straty z lat ubiegłych” ›</a></>}</p>
         <div className="row"><span>Podstawa opodatkowania{unc && <span className="warn"> (niepełna: sprzedaż bez znanego kosztu)</span>}</span><b>{unc && '≤ '}{zl(p.base)}</b></div>
         <div className="row"><span>Podatek od zbycia (19%){unc && <span className="warn"> (niepełny)</span>}</span><b>{unc && '≤ '}{zl(p.taxSales)}</b></div>
         <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
@@ -66,6 +68,7 @@ export function TaxView({ m }: { m: Model }) {
         <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
+      <LossCard m={m} year={y} losses={losses} />
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
         <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
           <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}{b.uncosted > 0 && <div className="small warn">niepełne: sprzedaż bez znanego kosztu ({b.uncosted})</div>}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}{b.uncosted > 0 && ' + ?'}</td><td className={b.uncosted ? '' : sign(b.income)}>{b.uncosted > 0 && '≤ '}{zl(b.income)}</td></tr>)}</tbody></table></div></div>

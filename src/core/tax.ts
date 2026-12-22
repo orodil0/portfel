@@ -3,13 +3,14 @@
  * - FIFO w ramach rachunku (art. 24 ust. 10 i art. 30b ust. 7 ustawy o PIT); sprzedaż XTB ze wskazaną pozycją zdejmuje tę pozycję,
  * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
  * - IKE/IKZE/OKI poza PIT-38,
- * - strata: 5 kolejnych lat, max 50% straty w roku,
+ * - strata: 5 kolejnych lat, do 50% straty w roku albo jednorazowo do 5 mln zł; strata z historii dopiero po potwierdzeniu (core/losses.ts),
  * - dywidendy zagraniczne: 19% minus podatek u źródła.
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
+import { CARRY_YEARS, MIN_LOSS, lossChain, lossItems, type LossItem } from './losses'
 
 export const RATE = 0.19
 const TAXED = new Set(['Zwykły'])
@@ -36,11 +37,31 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   costManual?: boolean
   /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana. 'lots' = dwa ISIN na tym samym rachunku (niepewne też partie). */
   ambiguous?: 'price' | 'lots' }
+/** Wykorzystanie jednej straty z lat ubiegłych w rozliczeniu roku. */
+export interface LossUse { lossYear: number; amount: number; origin: 'aplikacja' | 'zeznanie'; usedThisYear: number; usedBefore: number; left: number; expiresAfter: number }
+/** Strata z historii, która czeka na potwierdzenie; `taxEffect` – o ile spadnie podatek roku po jej uwzględnieniu. */
+export interface LossPending { year: number; amount: number; taxEffect: number; /** Była potwierdzona w tej kwocie – historia się zmieniła. */ changedFrom?: number }
+/** Wiersz karty „Straty z lat ubiegłych” dla wybranego roku rozliczenia. */
+export interface LossRow extends LossUse { confirmed: boolean; changedFrom?: number; /** Okno 5 lat minęło przed rokiem rozliczenia. */ expired: boolean
+  oneOff?: { year: number; amount: number }; filed?: Record<number, number>
+  /** Strata niepotwierdzona: o ile spadnie podatek roku po uwzględnieniu. */ taxEffect?: number
+  /** O ile spadnie podatek roku, gdy pozostała część zostanie odliczona jednorazowo w tym roku (tylko gdy daje to korzyść). */ oneOffEffect?: number
+  /** Historia zaczyna się w roku straty – strata może być niepełna (data pierwszej operacji). */ partialFrom?: string
+  /** Strata wynika z samych opłat, bez żadnej sprzedaży w roku – wykazanie jej w zeznaniu bywa kwestionowane. */ feesOnly?: boolean
+  /** #160: w roku straty jest sprzedaż bez znanego kosztu – po uzupełnieniu zakupu strata będzie większa. */ incomplete?: boolean }
+/** Próbna zmiana ustawień strat – do policzenia skutku podatkowego bez zapisu. */
+export interface LossPatch { confirm?: number; oneOff?: { lossYear: number; year: number; amount: number } }
 export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number
   /** Wypłaty, których nie da się rozliczyć bez decyzji użytkownika (źródło nieznane, podatek bez dywidendy) – szacunek jest niepełny (#61). */
   dividendsToVerify: number
   /** #160: sprzedaże roku bez znanego kosztu części albo całości sztuk – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
-  uncosted: number; /** Przychód (zł) ze sztuk bez znanego kosztu: dochód jest zawyżony najwyżej o tę kwotę. */ uncostedRevenue: number }
+  uncosted: number; /** Przychód (zł) ze sztuk bez znanego kosztu: dochód jest zawyżony najwyżej o tę kwotę. */ uncostedRevenue: number
+  /** A02: potwierdzone straty dostępne w tym roku (z lat rok−5…rok−1) i ich wykorzystanie. */
+  lossUsage: LossUse[]
+  /** A02: straty z historii jeszcze nieuwzględnione (bez potwierdzenia nie obniżają podatku). */
+  lossPending: LossPending[]
+  /** A02: ostrzeżenia łańcucha odliczeń dla tego roku (np. kwota z zeznania ponad limit). */
+  lossWarnings: string[] }
 
 /** Źródło dywidendy: krajowa (podatek pobrany u źródła, bez PIT-38) albo zagraniczna (dopłata do 19%). */
 export type DivSource = 'PL' | 'zagranica'
@@ -64,7 +85,9 @@ export class TaxEngine {
     /** Źródło dywidend potwierdzone przez użytkownika: symbol → kraj (#61). */
     private divSource: Record<string, DivSource> = {},
     /** true = zawsze najstarsze partie, bez względu na wskazanie brokera – do porównania metod. */
-    private fifoOnly = false) {
+    private fifoOnly = false,
+    /** A02: symulacja („gdyby wszystko było zwykłe”) – straty z historii liczą się bez potwierdzenia. */
+    private lossesAssumed = false) {
     this.run()
   }
 
@@ -124,9 +147,59 @@ export class TaxEngine {
     return out.sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
   }
 
-  lossAvailable(year: number) {
-    return this.losses.filter(l => l.year >= year - 5 && l.year <= year - 1)
-      .reduce((s, l) => s + Math.max(0, Math.min(0.5 * l.amount, l.amount - (l.usedBefore || 0))), 0)
+  private incomes = new Map<number, number>()
+  /** Dochód ze zbycia w roku przed odliczeniem strat (ujemny = strata roku). */
+  private rawIncome(year: number) {
+    let v = this.incomes.get(year)
+    if (v === undefined) {
+      const s = this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))
+      v = s.reduce((a, x) => a + x.revenue - x.cost, 0) - this.fees(year)
+      this.incomes.set(year, v)
+    }
+    return v
+  }
+
+  /** A02: straty wynikające z historii – rok → kwota (zaokrąglona do grosza, od 1 zł). */
+  lossCandidates(): Map<number, number> {
+    const years = new Set<number>()
+    for (const s of this.sales) if (TAXED.has(s.wrapper)) years.add(s.year)
+    for (const e of this.cash) if (e.type === 'FEE' && TAXED.has(e.wrapper)) years.add(e.year)
+    const out = new Map<number, number>()
+    for (const y of years) { const inc = this.rawIncome(y); if (inc < 0 && -inc >= MIN_LOSS) out.set(y, Math.round(-inc * 100) / 100) }
+    return out
+  }
+
+  /** A02: straty brane pod uwagę (wpisy z zeznań i kandydaci z historii), opcjonalnie z próbną zmianą ustawień. */
+  lossList(patch?: LossPatch): LossItem[] {
+    const items = lossItems(this.losses, this.lossCandidates(), this.lossesAssumed)
+    if (!patch) return items
+    return items.map(i => ({ ...i, ...(patch.confirm === i.year ? { confirmed: true } : {}), ...(patch.oneOff?.lossYear === i.year ? { oneOff: { year: patch.oneOff.year, amount: patch.oneOff.amount } } : {}) }))
+  }
+
+  /** A02: karta strat dla roku rozliczenia – wszystkie straty sprzed tego roku, także wygasłe i niepotwierdzone. */
+  lossTable(year: number): LossRow[] {
+    const items = this.lossList().filter(i => i.year < year)
+    const chain = lossChain(items, t => this.rawIncome(t), year)
+    const taxNow = this.pit38(year).taxTotal
+    const first = this.tx.filter(t => TAXED.has(this.wrapper(t.account))).reduce<string | undefined>((m, t) => (!m || t.date < m ? t.date : m), undefined)
+    return items.map(i => {
+      const expired = i.year < year - CARRY_YEARS, usedBefore = chain.usedBefore(i.year, year), usedThisYear = chain.used(i.year, year)
+      const left = Math.max(0, Math.round((i.amount - usedBefore - usedThisYear) * 100) / 100)
+      const row: LossRow = { lossYear: i.year, amount: i.amount, origin: i.origin, usedThisYear, usedBefore, left, expiresAfter: i.year + CARRY_YEARS, confirmed: i.confirmed, expired,
+        ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}), ...(i.oneOff ? { oneOff: i.oneOff } : {}), ...(i.filed ? { filed: i.filed } : {}) }
+      if (i.origin === 'aplikacja') {
+        if (first && +first.slice(0, 4) === i.year) row.partialFrom = first.slice(0, 10)
+        const sales = this.sales.filter(s => s.year === i.year && TAXED.has(s.wrapper))
+        if (!sales.length) row.feesOnly = true
+        if (sales.some(s => s.missing)) row.incomplete = true
+      }
+      if (!expired && !i.confirmed) row.taxEffect = Math.max(0, taxNow - this.pit38(year, 0, { confirm: i.year }).taxTotal)
+      if (!expired && i.confirmed && left > 0 && i.oneOff === undefined && i.filed?.[year] === undefined) {
+        const gain = taxNow - this.pit38(year, 0, { oneOff: { lossYear: i.year, year, amount: Math.min(i.amount - usedBefore, 5_000_000) } }).taxTotal
+        if (gain > 0) row.oneOffEffect = gain
+      }
+      return row
+    })
   }
 
   private divGroups(year: number) {
@@ -183,17 +256,30 @@ export class TaxEngine {
     return -this.cash.filter(e => e.year === year && e.type === 'FEE' && TAXED.has(e.wrapper)).reduce((s, e) => s + e.pln, 0)
   }
 
-  pit38(year: number, extraIncome = 0): Pit38 {
+  pit38(year: number, extraIncome = 0, patch?: LossPatch): Pit38 {
     const s = this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))
     const revenue = s.reduce((a, x) => a + x.revenue, 0)
     const cost = s.reduce((a, x) => a + x.cost, 0) + this.fees(year)
     const income = revenue - cost + extraIncome
-    const lossDeduction = Math.min(this.lossAvailable(year), Math.max(0, income))
+    // A02: łańcuch odliczeń rok po roku; dochód symulowany (extraIncome) dotyczy tylko tego roku, lata przeszłe się nie zmieniają
+    const items = this.lossList(patch)
+    const chain = lossChain(items, t => this.rawIncome(t) + (t === year ? extraIncome : 0), year)
+    // odliczenie nie tworzy straty: także kwota wpisana z zeznania nie obniża podstawy poniżej zera
+    const lossDeduction = Math.min(chain.deduction(year), Math.max(0, income))
+    const inWindow = items.filter(i => i.year >= year - CARRY_YEARS && i.year <= year - 1)
+    const lossUsage: LossUse[] = inWindow.filter(i => i.confirmed).map(i => {
+      const usedBefore = chain.usedBefore(i.year, year), usedThisYear = chain.used(i.year, year)
+      return { lossYear: i.year, amount: i.amount, origin: i.origin, usedThisYear, usedBefore, left: Math.max(0, Math.round((i.amount - usedBefore - usedThisYear) * 100) / 100), expiresAfter: i.year + CARRY_YEARS }
+    })
     const base = rnd(Math.max(0, income - lossDeduction))
     const taxSales = rnd(base * RATE)
     const taxDividends = rnd(this.dividends(year).reduce((a, d) => a + (d.due ?? 0), 0))
-    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length,
-      uncosted: s.filter(x => x.missing).length, uncostedRevenue: s.reduce((a, x) => a + (x.missingRevenue ?? 0), 0) }
+    const taxTotal = taxSales + taxDividends
+    // skutek potwierdzenia = różnica dwóch pełnych wyliczeń; w wyliczeniu próbnym (patch) już nie zagłębiamy
+    const lossPending: LossPending[] = patch ? [] : inWindow.filter(i => !i.confirmed).map(i => ({ year: i.year, amount: i.amount,
+      taxEffect: Math.max(0, taxTotal - this.pit38(year, extraIncome, { confirm: i.year }).taxTotal), ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}) }))
+    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length,
+      uncosted: s.filter(x => x.missing).length, uncostedRevenue: s.reduce((a, x) => a + (x.missingRevenue ?? 0), 0), lossUsage, lossPending, lossWarnings: chain.warnings(year) }
   }
 
   byBroker(year: number) {

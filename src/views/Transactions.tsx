@@ -27,12 +27,6 @@ export async function deleteTx(id: number) {
   await db.tx.delete(id)
   offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
 }
-export async function deleteLoss(year: number) {
-  const row = await db.losses.get(year)
-  if (!row) return
-  await db.losses.delete(year)
-  offerUndo(`Usunięto stratę za ${year} r.`, () => db.losses.put(row))
-}
 
 export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx, isNew: boolean) => void }) {
   const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model

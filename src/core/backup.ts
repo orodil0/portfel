@@ -5,6 +5,7 @@
 
 import { validConfirmation, validEntry } from './capital'
 import { editProblems, splitCash, txProblems } from './validate'
+import { lossProblems } from './losses'
 
 export const BACKUP_VERSION = 2
 
@@ -191,7 +192,7 @@ export function checkRows(d: Record<string, unknown>): string[] {
     for (const k of ['cash', 'instruments', 'foreign', 'total']) if (v[k] !== undefined && !fin(v[k])) out.push(`wycena nr ${i + 1}: pole ${k} nie jest liczbą`)
   })
   rows('accounts').forEach((a, i) => { for (const k of ['label', 'wrapper']) if (typeof a[k] !== 'string') out.push(`rachunek nr ${i + 1}: brak pola ${k}`) })
-  rows('losses').forEach((l, i) => { if (!fin(l.amount) || (l.usedBefore !== undefined && !fin(l.usedBefore))) out.push(`strata nr ${i + 1}: kwota nie jest liczbą`) })
+  rows('losses').forEach((l, i) => { for (const e of lossProblems(l)) out.push(`strata nr ${i + 1}: ${e}`) }) // A02: stary i nowy format
   rows('prices').forEach((p, i) => { if (!fin(p.price) || !okDate(p.asOf) || typeof p.currency !== 'string' || !p.currency) out.push(`cena nr ${i + 1}: błędna cena, waluta lub data`) })
   return out
 }

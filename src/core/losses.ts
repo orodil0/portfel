@@ -1,0 +1,140 @@
+/**
+ * A02: strata z lat ubiegłych (art. 9 ust. 3 ustawy o PIT; broszura MF do PIT-38, część D).
+ *
+ * - Stratę odlicza się w 5 kolejnych latach: do 50% straty w roku albo jednorazowo do 5 mln zł w jednym z tych lat,
+ *   a resztę do 50% w pozostałych. Odliczenie obniża tylko dochód ze zbycia i nie może go przekroczyć.
+ * - Strata wyliczona z historii („aplikacja”) wchodzi do odliczeń dopiero po potwierdzeniu przez użytkownika: odliczyć można
+ *   stratę wykazaną w złożonym zeznaniu, a historia w aplikacji bywa niepełna (decyzja właściciela z 19.12.2026).
+ *   Zmiana kwoty po potwierdzeniu (np. import) wymaga ponownego potwierdzenia.
+ * - Wpis „zeznanie” (kwota z PIT-38, np. obejmująca innych brokerów) zastępuje kandydata z historii i jest potwierdzony z definicji.
+ * - Łańcuch liczony rok po roku, najstarsza strata pierwsza (wcześniej wygasa). Kwoty faktycznie odliczone w złożonych
+ *   zeznaniach (`filed`) mają pierwszeństwo przed wyliczeniem.
+ * Szacunek, nie doradztwo podatkowe.
+ */
+import type { Loss } from './types'
+
+export const CARRY_YEARS = 5
+export const ONE_OFF_MAX = 5_000_000
+/** Straty poniżej złotówki pomijamy. */
+export const MIN_LOSS = 1
+/** Dopuszczalna różnica między kwotą potwierdzoną a bieżącą kwotą z historii. */
+const CONFIRM_TOLERANCE = 1
+const r2 = (x: number) => Math.round(x * 100) / 100
+
+/** Stary wpis { year, amount, usedBefore } = kwota z zeznania z częścią odliczoną w nieznanych latach. */
+export function normLoss(l: Loss): Loss {
+  if (l.origin) return l
+  const { usedBefore, ...rest } = l
+  return { ...rest, origin: 'zeznanie', ...(usedBefore ? { usedUnknown: usedBefore } : {}) }
+}
+
+export interface LossItem {
+  year: number; amount: number; origin: 'aplikacja' | 'zeznanie'
+  /** Czy strata wchodzi do odliczeń. */
+  confirmed: boolean
+  /** Strata z historii była potwierdzona w innej kwocie – wymaga ponownego potwierdzenia. */
+  changedFrom?: number
+  oneOff?: { year: number; amount: number }
+  filed?: Record<number, number>
+  usedUnknown: number
+}
+
+/**
+ * Straty brane pod uwagę: wpisy „zeznanie” oraz kandydaci z historii (rok → kwota straty) z ustawieniami zapisanymi dla danego roku.
+ * @param assumeConfirmed symulacja („gdyby wszystko było zwykłe”): kandydaci liczą się bez potwierdzenia.
+ */
+export function lossItems(rows: Loss[], candidates: Map<number, number>, assumeConfirmed = false): LossItem[] {
+  const saved = new Map(rows.map(normLoss).map(l => [l.year, l]))
+  const out: LossItem[] = []
+  for (const year of new Set([...saved.keys(), ...candidates.keys()])) {
+    const row = saved.get(year), cand = candidates.get(year)
+    const extras = { oneOff: row?.oneOff, filed: row?.filed, usedUnknown: Math.max(0, row?.usedUnknown ?? 0) }
+    if (row?.origin === 'zeznanie') { if (row.amount >= MIN_LOSS) out.push({ year, amount: r2(row.amount), origin: 'zeznanie', confirmed: true, ...extras }); continue }
+    if (cand === undefined || cand < MIN_LOSS) continue
+    const ok = row?.confirmedAmount !== undefined && Math.abs(row.confirmedAmount - cand) <= CONFIRM_TOLERANCE
+    out.push({ year, amount: r2(cand), origin: 'aplikacja', confirmed: assumeConfirmed || ok,
+      ...(row?.confirmedAmount !== undefined && !ok ? { changedFrom: row.confirmedAmount } : {}), ...extras })
+  }
+  return out.sort((a, b) => a.year - b.year)
+}
+
+export interface LossChain {
+  /** Odliczenie w roku `t` (suma ze wszystkich strat). */
+  deduction(t: number): number
+  /** Ile straty z roku `lossYear` odliczono w roku `t`. */
+  used(lossYear: number, t: number): number
+  /** Ile straty z roku `lossYear` odliczono przed rokiem `t` (razem z częścią z nieznanych lat). */
+  usedBefore(lossYear: number, t: number): number
+  /** Ostrzeżenia dla roku `t`: kwoty z zeznania przekraczające limity, sprzeczne ustawienia. */
+  warnings(t: number): string[]
+}
+
+/**
+ * Łańcuch odliczeń do roku `upTo` włącznie. `income(t)` – dochód ze zbycia w roku t przed odliczeniem strat (może być ujemny).
+ * W roku t dostępne są potwierdzone straty z lat t−5…t−1. Limit jednej straty w roku: przy wybranym odliczeniu jednorazowym
+ * w tym roku min(kwota jednorazowa, 5 mln, pozostało), w innym roku min(50% straty, pozostało). Suma ≤ max(0, dochód).
+ * Rok, dla którego wpisano kwoty z zeznania (`filed`), przyjmuje dokładnie te kwoty; strata bez wpisu w takim roku = 0.
+ */
+export function lossChain(items: LossItem[], income: (t: number) => number, upTo: number): LossChain {
+  const use = new Map<string, number>(), warn = new Map<number, string[]>(), total = new Map<number, number>()
+  const k = (y: number, t: number) => `${y}:${t}`
+  const before = (i: LossItem, t: number) => { let s = i.usedUnknown; for (let y = i.year + 1; y < t; y++) s += use.get(k(i.year, y)) ?? 0; return s }
+  const live = items.filter(i => i.confirmed)
+  const first = Math.min(...live.map(i => i.year), upTo)
+  for (let t = first + 1; t <= upTo; t++) {
+    const avail = live.filter(i => i.year >= t - CARRY_YEARS && i.year <= t - 1)
+    if (!avail.length) continue
+    const room0 = Math.max(0, income(t)), notes: string[] = []
+    let sum = 0
+    if (avail.some(i => i.filed?.[t] !== undefined)) {
+      for (const i of avail) {
+        const v = Math.max(0, i.filed?.[t] ?? 0), left = Math.max(0, i.amount - before(i, t))
+        if (i.oneOff?.year === t) notes.push(`strata z ${i.year} r.: dla ${t} r. wpisano kwotę z zeznania – wybrane odliczenie jednorazowe nie jest stosowane`)
+        if (v > left + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza pozostałą część straty`)
+        else if (v > 0.5 * i.amount + 0.005 && v > 0) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza 50% straty (odliczenie jednorazowe?)`)
+        if (v) use.set(k(i.year, t), r2(v))
+        sum += v
+      }
+      if (sum > room0 + 0.005) notes.push(`odliczenia z zeznania za ${t} r. przekraczają dochód z historii w aplikacji`)
+    } else {
+      let room = room0
+      for (const i of avail) {
+        if (room <= 0) break
+        const left = Math.max(0, i.amount - before(i, t))
+        const limit = i.oneOff?.year === t ? Math.min(i.oneOff.amount, ONE_OFF_MAX, left) : Math.min(0.5 * i.amount, left)
+        const take = r2(Math.max(0, Math.min(limit, room)))
+        if (take) { use.set(k(i.year, t), take); room -= take; sum += take }
+      }
+    }
+    total.set(t, r2(sum))
+    if (notes.length) warn.set(t, notes)
+  }
+  return {
+    deduction: t => total.get(t) ?? 0,
+    used: (y, t) => use.get(k(y, t)) ?? 0,
+    usedBefore: (y, t) => { const i = items.find(x => x.year === y); return i ? r2(before(i, t)) : 0 },
+    warnings: t => warn.get(t) ?? [],
+  }
+}
+
+/** Sprawdzenie pól straty (formularz i kopia). Zwraca opisy błędów. */
+export function lossProblems(l: Record<string, any>): string[] {
+  const out: string[] = [], fin = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  if (!Number.isInteger(l.year)) out.push('rok nie jest liczbą całkowitą')
+  if (!fin(l.amount) || l.amount < 0) out.push('kwota nie jest liczbą nieujemną')
+  for (const f of ['usedBefore', 'usedUnknown', 'confirmedAmount']) if (l[f] !== undefined && (!fin(l[f]) || l[f] < 0)) out.push(`pole ${f} nie jest liczbą nieujemną`)
+  if (l.origin !== undefined && l.origin !== 'aplikacja' && l.origin !== 'zeznanie') out.push('nieznane źródło straty')
+  if (l.oneOff !== undefined) {
+    const o = l.oneOff
+    if (!o || typeof o !== 'object' || !Number.isInteger(o.year) || !fin(o.amount) || o.amount <= 0) out.push('odliczenie jednorazowe: błędny rok albo kwota')
+    else {
+      if (o.amount > ONE_OFF_MAX) out.push('odliczenie jednorazowe przekracza 5 000 000 zł')
+      if (Number.isInteger(l.year) && (o.year < l.year + 1 || o.year > l.year + CARRY_YEARS)) out.push(`odliczenie jednorazowe poza latami ${l.year + 1}–${l.year + CARRY_YEARS}`)
+    }
+  }
+  if (l.filed !== undefined) {
+    if (!l.filed || typeof l.filed !== 'object' || Array.isArray(l.filed)) out.push('odliczenia z zeznań: błędny zapis')
+    else for (const [y, v] of Object.entries(l.filed)) if (!/^\d{4}$/.test(y) || !fin(v) || (v as number) < 0) out.push(`odliczenie z zeznania za ${y}: błędna kwota`)
+  }
+  return out
+}
