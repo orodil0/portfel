@@ -18,3 +18,14 @@ describe('simulateSale: walidacja wejścia (#165)', () => {
     expect(eng().simulateSale('A|1', 'ABC', 1, 0, 'PLN').gain).toBeCloseTo(-200)
   })
 })
+
+describe('simulateSale: źródło kursu (#140)', () => {
+  const eurBuy: Tx = { ...buy, currency: 'EUR', price: 100, quantity: 10 }
+  it('kurs zapasowy jest oznaczony jako zapasowy, kurs z tabeli jako nbp z datą', () => {
+    const fb = new TaxEngine([eurBuy], accounts, new FX({}, { EUR: 4 }), new Map(), []).simulateSale('A|1', 'ABC', 10, 150, 'EUR')
+    expect(fb.fx).toMatchObject({ currency: 'EUR', rate: 4, source: 'fallback' }); expect(fb.revenue).toBe(6000)
+    const day = new Date(Date.now() - 864e5).toISOString().slice(0, 10)
+    const nbp = new TaxEngine([eurBuy], accounts, new FX({ EUR: { '2026-01-01': 4, [day]: 4.25 } }, {}), new Map(), []).simulateSale('A|1', 'ABC', 10, 150, 'EUR')
+    expect(nbp.fx).toMatchObject({ rate: 4.25, source: 'nbp', day }); expect(nbp.revenue).toBe(6375)
+  })
+})
