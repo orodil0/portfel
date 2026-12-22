@@ -9,6 +9,7 @@ import { zl, n2, date, sign } from '../fmt'
 import { StaleRates } from '../ui/Prices'
 import { UncostedSales } from '../ui/Uncosted'
 import { LossCard } from '../ui/Losses'
+import { csvLine } from '../core/csvOut'
 import { YEAR, download, groupSum } from './shared'
 
 /* ------------------------------------------------------------------ podatek */
@@ -22,6 +23,15 @@ export function TaxView({ m }: { m: Model }) {
   const losses = useLive(() => db.losses.toArray()) ?? []
   const issues = m.engine.dividendIssues(y)
   const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
+  // A13: opłaty roku i decyzja „koszt podatkowy” (zapisana poza wpisem, pod identyfikatorem z importu – przetrwa ponowny import)
+  const fees = m.engine.feeRows(y)
+  const feeCost = useLive(() => getMeta<Record<string, boolean>>('feeCost', {})) ?? {}
+  const setFeeCost = (key: string, v: boolean) => setMeta('feeCost', { ...feeCost, [key]: v })
+  /** A13: zestawienie CSV dostaje na końcu wiersze opłat pobranych osobno (te same kwoty co w karcie PIT-38). */
+  const downloadWithFees = (name: string, text: string, type: string) => download(name, p.fees === 0 && p.feesToVerify === 0 ? text : [text,
+    csvLine(['', '', 'opłaty w kosztach', '', '', n2(p.fees), '', '', 'opłaty pobrane osobno (poza prowizjami w koszcie transakcji)']),
+    csvLine(['', '', 'w tym opłaty poza transakcjami', '', '', n2(p.feesOther), '', '', '']),
+    ...(p.feesToVerify > 0 ? [csvLine(['', '', 'opłaty do sprawdzenia', '', '', '', '', '', `${p.feesToVerify} opłat nieznanego rodzaju na ${n2(p.feesToVerifyAmount)} zł – poza kosztami do decyzji`])] : [])].join('\n'), type)
   const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
@@ -59,6 +69,8 @@ export function TaxView({ m }: { m: Model }) {
         <p className="muted">{picks.slice(0, 6).map(s => `${symLabel(s.symbol)} ${date(s.date)}`).join(', ')}{picks.length > 6 ? '…' : ''}{picks.length > 0 && '. '}Różnica przesuwa się w czasie: partie pominięte dziś zostaną rozliczone przy późniejszej sprzedaży. Porównaj kwoty z PIT-8C od XTB; przepisy (art. 30b ust. 7 ustawy o PIT) każą stosować FIFO, gdy nie da się wskazać zbywanych papierów – to nie jest porada podatkowa.</p>
       </div>}
       <div className="card small">
+        {(p.fees !== 0 || p.feesToVerify > 0) && <div className="row" data-fees-row><span>Opłaty w kosztach{p.feesToVerify > 0 && <span className="warn"> (niepełne: {p.feesToVerify} do sprawdzenia, {zl(p.feesToVerifyAmount)} poza kosztami – <a href="#oplaty">sprawdź ›</a>)</span>}</span><b>{zl(p.fees)}</b></div>}
+        {(p.fees !== 0 || p.feesToVerify > 0) && <div className="row" data-fees-other><span className="muted">w tym opłaty poza transakcjami</span><b>{zl(p.feesOther)}</b></div>}
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
         <p className="muted small" style={{ margin: '0 0 6px' }}>{p.lossPending.length > 0 ? <span className="warn" data-loss-pending-note>Strata z historii czeka na uwzględnienie – <a href="#straty">zobacz „Straty z lat ubiegłych” ›</a></span> : <>Rozkład odliczenia na poszczególne straty, odliczenie jednorazowe i kwoty z zeznań: <a href="#straty">„Straty z lat ubiegłych” ›</a></>}</p>
         <div className="row"><span>Podstawa opodatkowania{unc && <span className="warn"> (niepełna: sprzedaż bez znanego kosztu)</span>}</span><b>{unc && '≤ '}{zl(p.base)}</b></div>
@@ -73,6 +85,16 @@ export function TaxView({ m }: { m: Model }) {
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
         <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
           <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}{b.uncosted > 0 && <div className="small warn">niepełne: sprzedaż bez znanego kosztu ({b.uncosted})</div>}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}{b.uncosted > 0 && ' + ?'}</td><td className={b.uncosted ? '' : sign(b.income)}>{b.uncosted > 0 && '≤ '}{zl(b.income)}</td></tr>)}</tbody></table></div></div>
+      {fees.length > 0 && <div className="card" id="oplaty"><h3>Opłaty w kosztach</h3>
+        {p.feesToVerify > 0 && <p className="small warn" data-fees-verify><b>⚠ {p.feesToVerify} {p.feesToVerify === 1 ? 'opłata nieznanego rodzaju' : 'opłat nieznanego rodzaju'} ({zl(p.feesToVerifyAmount)}) – do sprawdzenia.</b> Nie wliczam ich do kosztów, dopóki nie zdecydujesz. Zaznacz „koszt podatkowy”, jeśli to opłata związana z rachunkiem albo transakcją; odznacz i zostaw, jeśli nie.</p>}
+        <div className="scroll"><table className="t small"><thead><tr><th className="l">Data</th><th className="l">Rachunek</th><th className="l">Opis</th><th className="l">Rodzaj</th><th className="r">Kwota (zł)</th><th className="l">Koszt podatkowy</th></tr></thead>
+          <tbody>{fees.map((f, i) => <tr key={f.key || i} data-fee={f.key}>
+            <td className="l">{date(f.date)}</td><td className="l">{f.label}</td><td className="l">{f.note || '—'}</td>
+            <td className="l">{f.kind}{f.kind === 'nieznana' && f.chosen === undefined && <span className="warn"> · do sprawdzenia</span>}</td><td className="r">{n2(-f.pln)}</td>
+            <td className="l">{f.key ? <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" aria-label={`Koszt podatkowy: opłata z ${date(f.date)}`} checked={f.cost} onChange={e => setFeeCost(f.key, e.target.checked)} />{f.cost ? 'tak' : 'nie'}{f.chosen !== undefined && <span className="muted"> (Twój wybór)</span>}</label> : (f.cost ? 'tak' : 'nie')}</td></tr>)}</tbody></table></div>
+        {sales.length === 0 && p.fees > 0 && <p className="small muted" data-fees-nosales>W {y} r. nie ma sprzedaży, a opłaty są kosztem, więc powstaje strata. Praktyka urzędów w takiej sytuacji jest niejednolita – sprawdź przed wpisaniem do zeznania.</p>}
+        <p className="small muted">Kosztem są prowizje oraz opłaty związane z prowadzeniem lub założeniem rachunku (broszura MF do PIT-38, część C). Prowizje pobrane przy zakupie i sprzedaży są już w koszcie transakcji i tu ich nie ma. Szacunek, nie doradztwo podatkowe.</p>
+      </div>}
       <div className="card"><h3>Wynik wg instrumentu</h3>
         <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
           <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span>{uncSym.has(k) && <span className="small warn"> · koszt części sztuk nieznany</span>}</div><b className={uncSym.has(k) ? '' : sign(v)}>{uncSym.has(k) && '≤ '}{zl(v)}</b></div>) })}</div></div>
@@ -87,7 +109,7 @@ export function TaxView({ m }: { m: Model }) {
             <td data-label="Dopłata">{d.due === null ? '?' : n2(d.due)}</td></ExpandRow>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
-      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
+      <button onClick={() => downloadWithFees(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
         // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
         sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), s.missing ? '' : n2(s.cost), s.missing ? '' : n2(s.income), s.missing ?? '',
           s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
