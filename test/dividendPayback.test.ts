@@ -47,3 +47,33 @@ describe('zwrot kosztu otwartej pozycji w dywidendach', () => {
     expect(dividendPayback([part(1000, '2026-01-31')], cash)).toEqual({ net: 100, pct: 10 })
   })
 })
+
+// #164: wypłaty sprzed sprzedaży części akcji mogły przypadać na sprzedane sztuki – wskaźnik dostaje znacznik `mixed`
+const sale = (date: string, symbol = 'BANK.PL', account = 'A') => ({ account, symbol, date: date + 'T10:00:00.000Z' })
+describe('znacznik wypłat sprzed sprzedaży (#164)', () => {
+  const cash = [ev('2024-08-01', 'DIVIDEND', 150)]
+  it('bez sprzedaży i ze sprzedażą przed dywidendą: bez znacznika; ze sprzedażą po dywidendzie: znacznik, liczby bez zmian', () => {
+    expect(dividendPayback([part(10000, '2024-01-15')], cash)).toEqual({ net: 150, pct: 1.5 })
+    expect(dividendPayback([part(10000, '2024-01-15')], cash, true, [sale('2024-09-01')])).toMatchObject({ mixed: true })
+    expect(dividendPayback([part(10000, '2024-01-15')], cash, true, [sale('2024-07-01')])).toEqual({ net: 150, pct: 1.5 })
+  })
+  it('częściowa sprzedaż po dywidendzie: koszt maleje, procent rośnie, a znacznik ostrzega (150 ÷ 100 = 150%)', () => {
+    const r = dividendPayback([part(100, '2024-01-15')], cash, true, [sale('2024-09-01')])
+    expect(r.pct).toBeCloseTo(150, 9); expect(r.mixed).toBe(true)
+  })
+  it('sprzedaż innego waloru, innego rachunku albo sprzed najstarszego otwartego zakupu nie ustawia znacznika', () => {
+    expect(dividendPayback([part(100, '2024-01-15')], cash, true, [sale('2024-09-01', 'INNA.PL'), sale('2024-09-01', 'BANK.PL', 'B'), sale('2023-01-01')]).mixed).toBeUndefined()
+  })
+  it('ponowny zakup po sprzedaży: firstLot to najstarszy otwarty zakup, więc wcześniejsza sprzedaż nie liczy się; późniejsza tak', () => {
+    expect(dividendPayback([part(100, '2024-10-01')], [ev('2024-11-01', 'DIVIDEND', 20)], true, [sale('2024-09-01')]).mixed).toBeUndefined()
+    expect(dividendPayback([part(100, '2024-10-01')], [ev('2024-11-01', 'DIVIDEND', 20)], true, [sale('2024-12-01')]).mixed).toBe(true)
+  })
+  it('wiele rachunków: znacznik tylko gdy sprzedaż dotyczy rachunku, z którego jest dywidenda; brak kosztu: kwota bez procentu, znacznik zostaje', () => {
+    const two = [part(100, '2024-01-15'), part(100, '2024-01-15', 'BANK.PL', 'B')]
+    const c = [ev('2024-08-01', 'DIVIDEND', 10, 'BANK.PL', 'B')]
+    expect(dividendPayback(two, c, true, [sale('2024-09-01', 'BANK.PL', 'A')]).mixed).toBeUndefined()
+    expect(dividendPayback(two, c, true, [sale('2024-09-01', 'BANK.PL', 'B')]).mixed).toBe(true)
+    expect(dividendPayback([part(0, '2024-01-15')], cash, true, [sale('2024-09-01')])).toEqual({ net: 150, pct: null, mixed: true })
+  })
+})
+
