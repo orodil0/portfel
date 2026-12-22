@@ -40,6 +40,8 @@ export interface Tx {
   file?: string; /** Skrót treści pliku, z którego pochodzi wpis CSV – odróżnia dwa różne eksporty o tej samej nazwie (#2). */ batch?: string
   /** #52: 'pl' = data wiersza CSV odczytana według reguły czasu polskiego (zapis od tej reguły). Brak = wpis starszy, którego godzina mogła zależeć od strefy urządzenia. */
   clock?: 'pl'
+  /** #71: rachunek z pliku (broker|numer), gdy wiersz CSV został dopisany do innego rachunku – pozwala cofnąć samo powiązanie. */
+  origin?: string
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */
