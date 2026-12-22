@@ -88,16 +88,30 @@ const col = (m: Mapping, k: FieldKey) => { const s = m.fields[k]; return s && 'c
 const dataRows = (rows: unknown[][], m: Mapping) => rows.slice(m.header + 1)
 const columnValues = (rows: unknown[][], m: Mapping, j: number) => dataRows(rows, m).map(r => r?.[j]).filter(v => cellText(v) !== '')
 
-/** Różne wartości kolumny typu (po normalizacji) z liczbą wierszy i oryginalnym zapisem – do tabeli przypisań. */
-export function typeValues(rows: unknown[][], m: Mapping): { key: string; text: string; count: number }[] {
+export interface TypeValue {
+  key: string
+  /** Oryginalny zapis w pliku. */
+  text: string
+  /** Liczba wierszy z tym oznaczeniem. */
+  count: number
+  /** Numer pierwszego wiersza pliku z tym oznaczeniem (od 1) – do pokazania przykładu. */
+  line: number
+  /** Aplikacja zna to oznaczenie i sama proponuje operację; pozostałe wskazuje użytkownik. */
+  known: boolean
+}
+/** Analiza kolumny typu: różne oznaczenia (po normalizacji) z liczbą wierszy, przykładem i informacją, czy aplikacja je rozpoznaje. */
+export function typeValues(rows: unknown[][], m: Mapping): TypeValue[] {
   const j = col(m, 'typ')
   if (j === undefined) return []
-  const out = new Map<string, { key: string; text: string; count: number }>()
-  for (const v of columnValues(rows, m, j)) {
-    const text = cellText(v), key = norm(text) || text
-    const e = out.get(key) ?? { key, text, count: 0 }
+  const out = new Map<string, TypeValue>()
+  rows.forEach((r, i) => {
+    if (i <= m.header) return
+    const text = cellText(r?.[j])
+    if (!text) return
+    const key = norm(text) || text
+    const e = out.get(key) ?? { key, text, count: 0, line: i + 1, known: !!guessType(text) }
     e.count++; out.set(key, e)
-  }
+  })
   return [...out.values()]
 }
 /** Więcej różnych wartości oznacza, że jako typ wskazano niewłaściwą kolumnę. */
@@ -149,8 +163,11 @@ export function requiredFields(rows: unknown[][], m: Mapping): FieldKey[] {
   return req
 }
 
-/** Braki, które blokują przejście dalej. Pusta lista = mapowanie kompletne. */
-export function mappingProblems(rows: unknown[][], m: Mapping): string[] {
+/**
+ * Braki, które blokują przejście dalej. Pusta lista = mapowanie kompletne.
+ * `columnsOnly` – krok przypisania kolumn: bez braków w przypisaniu oznaczeń operacji (to osobny, następny krok).
+ */
+export function mappingProblems(rows: unknown[][], m: Mapping, columnsOnly = false): string[] {
   const p: string[] = []
   const set = (k: FieldKey) => { const s = m.fields[k]; return !!s && ('col' in s || s.value.trim() !== '') }
   const missing = requiredFields(rows, m).filter(k => !set(k))
@@ -161,7 +178,7 @@ export function mappingProblems(rows: unknown[][], m: Mapping): string[] {
   if (t && 'col' in t) {
     const values = typeValues(rows, m)
     if (values.length > MAX_TYPE_VALUES) p.push(`kolumna typu operacji ma ${values.length} różnych wartości – to raczej nie jest typ operacji`)
-    else {
+    else if (!columnsOnly) {
       const open = values.filter(v => !m.types[v.key])
       if (open.length) p.push(`przypisz typ operacji do: ${open.map(v => `„${v.text}”`).join(', ')}`)
       if (values.length && values.every(v => m.types[v.key] === 'SKIP')) p.push('wszystkie wiersze są oznaczone jako pomijane')

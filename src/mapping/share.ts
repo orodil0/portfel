@@ -1,8 +1,9 @@
 /**
  * Krok 5: schemat mapowania do przekazania autorowi jako zgłoszenie na GitHubie.
  * Aplikacja niczego nie wysyła sama: buduje adres nowego zgłoszenia z wypełnionym tytułem i treścią, a użytkownik
- * wysyła je ze swojego konta po przeczytaniu. W treści są wyłącznie nazwy kolumn, przypisania i formaty –
- * nigdy wartości z wierszy danych, nazwa pliku, numer rachunku ani inne wpisane stałe.
+ * wysyła je ze swojego konta po przeczytaniu. W treści są nazwy kolumn, przypisania, formaty oraz – o ile użytkownik
+ * tego nie odznaczy – oznaczenia operacji z ich znaczeniem. Nigdy kwoty, daty, papiery, nazwa pliku, numer rachunku
+ * ani inne wpisane stałe.
  */
 import { TX_PL } from '../core/types'
 import { cellText, DELIM_PL, type Column, type Table } from './read'

@@ -24,14 +24,23 @@ async function mapTo(page: Page, account: string) {
   await expect(mm.locator('input[type=number]')).toHaveValue('3')
   await mm.getByRole('button', { name: 'Wczytaj kolumny z wiersza 3' }).click()
   // bez wymaganego rachunku i bez przypisania wszystkich typów nie da się przejść dalej
-  const confirm = mm.getByRole('button', { name: 'Zatwierdź mapowanie' })
-  await expect(confirm).toBeDisabled()
+  const toTypes = mm.getByRole('button', { name: 'Dalej: oznaczenia operacji' })
+  await expect(toTypes).toBeDisabled()
   await mm.getByLabel('Rachunek', { exact: true }).selectOption('const')
   await mm.getByLabel('Rachunek – wartość').fill(account)
+  await mm.getByText('Kwoty w pliku są bez znaku').click()
+  await toTypes.click()
+  // osobny krok: analiza kolumny typu – do wskazania są tylko oznaczenia, których aplikacja nie rozpoznała, z przykładowym wierszem
+  await expect(mm.getByText('6 różnych oznaczeń operacji, z tego 4 rozpoznanych')).toBeVisible()
+  const todo = mm.locator('fieldset').filter({ hasText: 'Do wskazania (2)' })
+  await expect(todo.locator('tbody tr')).toHaveCount(2)
+  await expect(todo.getByText('np. wiersz 7: 01/02/2026 · Cash In · 20,000.00 · USD')).toBeVisible()
+  await expect(mm.locator('fieldset').filter({ hasText: 'Rozpoznane (4)' }).getByLabel('Typ dla Buy')).toHaveValue('BUY')
+  const confirm = mm.getByRole('button', { name: 'Zatwierdź mapowanie' })
+  await expect(confirm).toBeDisabled()
   await mm.getByLabel('Typ dla Cash In').selectOption('DEPOSIT')
   await expect(confirm).toBeDisabled()
   await mm.getByLabel('Typ dla Summary').selectOption('SKIP')
-  await mm.getByText('Kwoty w pliku są bez znaku').click()
   await confirm.click()
   // walidacja: jeden wiersz z nieczytelną kwotą blokuje dalszy krok do jawnej decyzji
   await expect(mm.getByText('wiersz 8: Kwota: „n/a” nie jest liczbą')).toBeVisible()
@@ -52,7 +61,11 @@ test('nieznany plik: propozycja mapowania, blokada bez pól wymaganych, walidacj
   // treść zgłoszenia: nazwy kolumn i formaty, bez wartości z pliku
   const report = await mm.locator('.mm-report').innerText()
   expect(report).toContain('| Data operacji (`data`) | Trade Date |')
-  for (const secret of ['ABC-1', 'AAA', '1,250.50', '20,000', '15/03/2026', 'Cash In', 'broker.csv']) expect(report).not.toContain(secret)
+  for (const secret of ['ABC-1', 'AAA', '1,250.50', '20,000', '15/03/2026', 'broker.csv']) expect(report).not.toContain(secret)
+  // oznaczenia operacji są dołączone domyślnie; po odznaczeniu znikają z treści
+  expect(report).toContain('| Cash In | DEPOSIT (Wpłata) |')
+  await mm.getByText('Dołącz oznaczenia operacji z pliku').click()
+  await expect(mm.locator('.mm-report')).not.toContainText('Cash In')
   const want = [
     ['Inny|ABC-1', '2026-02-01T11:00:00.000Z', 'DEPOSIT', '', 0, 0, 20000, 'USD', 'csv'],
     ['Inny|ABC-1', '2026-03-15T09:15:00.000Z', 'BUY', 'AAA', 10, 1250.5, 0, 'USD', 'csv'],
@@ -73,6 +86,7 @@ test('nieznany plik: propozycja mapowania, blokada bez pól wymaganych, walidacj
   await again.getByRole('button', { name: 'Zmapuj ręcznie' }).click()
   await again.getByRole('button', { name: 'Wczytaj kolumny z wiersza 3' }).click()
   await expect(again.getByText('Wczytałem przypisanie zapamiętane')).toBeVisible()
+  await again.getByRole('button', { name: 'Dalej: oznaczenia operacji' }).click()
   await again.getByRole('button', { name: 'Zatwierdź mapowanie' }).click()
   await again.getByText(/Pomiń ten wiersz/).click()
   await again.getByRole('button', { name: 'Pokaż przykładowe wiersze' }).click()

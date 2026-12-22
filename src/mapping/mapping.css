@@ -25,3 +25,4 @@
 .mm-sample td, .mm-sample th { white-space: nowrap }
 .mm-report { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; max-height: 22em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere }
 .mm a.btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); text-decoration: none }
+.mm-example { overflow-wrap: anywhere }
