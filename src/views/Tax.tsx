@@ -6,6 +6,7 @@ import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { zl, n2, date, sign } from '../fmt'
 import { StaleRates } from '../ui/Prices'
+import { UncostedSales } from '../ui/Uncosted'
 import { YEAR, download, groupSum } from './shared'
 
 /* ------------------------------------------------------------------ podatek */
@@ -14,11 +15,14 @@ export function TaxView({ m }: { m: Model }) {
   const [sel, setY] = useState(YEAR)
   const y = years.includes(sel) ? sel : YEAR // po przywróceniu kopii albo usunięciu danych wybrany rok może zniknąć
   const p = m.engine.pit38(y)
+  /** #160: w roku są sprzedaże bez zakupu w historii – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
+  const unc = p.uncosted > 0
   const issues = m.engine.dividendIssues(y)
   const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
   const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
+  const uncSym = new Set(sales.filter(s => s.missing).map(s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`))
   const dv = m.engine.dividends(y)
   const brokers = m.engine.byBroker(y)
   // sprzedaże, w których XTB wskazał partię inną niż najstarsza – wynik roku różni się od FIFO
@@ -37,10 +41,11 @@ export function TaxView({ m }: { m: Model }) {
       <StaleRates rows={m.fx.staleSummary()} />
       <div className="kpis">
         <div className="kpi"><span>Przychód</span><b>{zl(p.revenue)}</b></div>
-        <div className="kpi"><span>Koszty</span><b>{zl(p.cost)}</b></div>
-        <div className="kpi"><span>Dochód</span><b className={sign(p.income)}>{zl(p.income)}</b></div>
-        <div className="kpi hl"><span>Podatek</span><b>{zl(p.taxTotal)}</b></div>
+        <div className="kpi"><span>Koszty</span><b>{zl(p.cost)}{unc && ' + ?'}</b>{unc && <span className="muted">niepełne: bez kosztu {p.uncosted} {p.uncosted === 1 ? 'sprzedaży' : 'sprzedaży'}</span>}</div>
+        <div className="kpi"><span>Dochód</span><b className={unc ? '' : sign(p.income)}>{unc && '≤ '}{zl(p.income)}</b>{unc && <span className="muted">najwyżej tyle – koszt części sztuk nieznany</span>}</div>
+        <div className="kpi hl"><span>Podatek</span><b>{unc && '≤ '}{zl(p.taxTotal)}</b>{unc && <span className="muted"><a href="#sprzedaz-bez-zakupu">niepełny – uzupełnij zakup ›</a></span>}</div>
       </div>
+      <UncostedSales m={m} year={y} taxedOnly effect={`koszty, dochód i podatek za ${y} r. są niepełne: dochód jest zawyżony najwyżej o ${zl(p.uncostedRevenue)}, a podatek najwyżej o ${zl(Math.round(p.uncostedRevenue * 0.19))}. Kwoty oznaczone „≤” to górna granica, nie wynik do przepisania.`} />
       {pf && <div className="card small" id="wybor-pozycji"><b>{picks.length ? `Sprzedaż wskazanych pozycji (XTB): ${picks.length}` : 'Wynik różni się od FIFO przez wcześniejszy wybór pozycji (XTB)'}</b>
         {picks.length > 0 ? <p style={{ marginTop: 4 }}>W {y} r. {picks.length === 1 ? 'jedna sprzedaż zamknęła' : `${picks.length} sprzedaże zamknęły`} w XTB wskazaną pozycję, a nie najstarszą. Koszt liczę według wskazanej pozycji (identyfikator pozycji z eksportu XTB) – tak, jak zamknął ją broker.{pickYears.length > 0 && ` Na wynik wpływają też wcześniejsze wybory pozycji (${pickYears.join(', ')}).`}</p>
           : <p style={{ marginTop: 4 }}>W {y} r. żadna sprzedaż nie miała wskazanej pozycji, ale w {pickYears.length === 1 ? 'roku' : 'latach'} {pickYears.join(', ')} XTB zamykał pozycje inne niż najstarsze. Przez to do sprzedaży w {y} r. zostały inne partie niż przy zwykłym FIFO, więc koszt, dochód i podatek różnią się o kwoty z tabeli.</p>}
@@ -53,19 +58,20 @@ export function TaxView({ m }: { m: Model }) {
       <div className="card small">
         <div className="row"><span>Odliczenie strat z lat ubiegłych</span><b>{zl(p.lossDeduction)}</b></div>
         <p className="muted small" style={{ margin: '0 0 6px' }}>Straty z lat ubiegłych liczę metodą „do 50% straty w roku, przez 5 lat”. Wariant jednorazowego odliczenia (do 5 mln zł, przy spełnieniu warunków) nie jest tu wybierany, więc przy jednej większej stracie odliczenie może wyjść niższe niż w Twoim PIT-38.</p>
-        <div className="row"><span>Podstawa opodatkowania</span><b>{zl(p.base)}</b></div>
-        <div className="row"><span>Podatek od zbycia (19%)</span><b>{zl(p.taxSales)}</b></div>
+        <div className="row"><span>Podstawa opodatkowania{unc && <span className="warn"> (niepełna: sprzedaż bez znanego kosztu)</span>}</span><b>{unc && '≤ '}{zl(p.base)}</b></div>
+        <div className="row"><span>Podatek od zbycia (19%){unc && <span className="warn"> (niepełny)</span>}</span><b>{unc && '≤ '}{zl(p.taxSales)}</b></div>
         <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
-        {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach</span><b>{zl(p.lossToCarry)}</b></div>}
+        {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach{unc && <span className="warn"> (niepełna: po uzupełnieniu kosztu będzie większa)</span>}</span><b>{unc && '≥ '}{zl(p.lossToCarry)}</b></div>}
+        {unc && p.lossToCarry === 0 && <p className="small warn" data-loss-note>Po uzupełnieniu kosztu dochód może zmienić się w stratę do odliczenia w kolejnych latach – nie wpisuj straty ani jej braku za {y} r. przed uzupełnieniem zakupu.</p>}
         <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
         <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
-          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}</td><td className={sign(b.income)}>{zl(b.income)}</td></tr>)}</tbody></table></div></div>
+          <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}{b.uncosted > 0 && <div className="small warn">niepełne: sprzedaż bez znanego kosztu ({b.uncosted})</div>}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}{b.uncosted > 0 && ' + ?'}</td><td className={b.uncosted ? '' : sign(b.income)}>{b.uncosted > 0 && '≤ '}{zl(b.income)}</td></tr>)}</tbody></table></div></div>
       <div className="card"><h3>Wynik wg instrumentu</h3>
         <div className="list">{bySym.map(([k, v]) => { const [acc, sym] = k.split('§'); return (
-          <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span></div><b className={sign(v)}>{zl(v)}</b></div>) })}</div></div>
+          <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span>{uncSym.has(k) && <span className="small warn"> · koszt części sztuk nieznany</span>}</div><b className={uncSym.has(k) ? '' : sign(v)}>{uncSym.has(k) && '≤ '}{zl(v)}</b></div>) })}</div></div>
       {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
           <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
@@ -77,8 +83,10 @@ export function TaxView({ m }: { m: Model }) {
             <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
-      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln'],
-        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), n2(s.cost), n2(s.income)])), 'text/csv')}>Pobierz zestawienie CSV</button>
+      <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
+        // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
+        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), s.missing ? '' : n2(s.cost), s.missing ? '' : n2(s.income), s.missing ?? '',
+          s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
   )
 }

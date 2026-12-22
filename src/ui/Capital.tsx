@@ -68,7 +68,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
               {entries.map((e, i) => <tr key={i}><td className="l">{entryLabel(e)}</td><td className="r">{e.amount > 0 ? 'wpłata ' : 'wypłata '}{zl(Math.abs(e.amount))}</td>
                 <td className="r"><button className="link" onClick={() => save(a, entries.filter((_, j) => j !== i))}>Usuń</button></td></tr>)}
             </tbody></table></div>}
-            {c ? <p className="small">Wpłaty minus wypłaty: <b>{zl(c.net)}</b> · wynik rachunku: <b className={p.incomplete ? '' : p.result >= 0 ? 'pos' : 'neg'}>{p.incomplete ? '— (pozycja bez ceny)' : zl(p.result)}</b>
+            {c ? <p className="small">Wpłaty minus wypłaty: <b>{zl(c.net)}</b> · wynik rachunku: <b className={p.incomplete || p.uncosted ? '' : p.result >= 0 ? 'pos' : 'neg'}>{p.incomplete ? '— (pozycja bez ceny)' : p.uncosted ? '— (sprzedaż bez zakupu w historii)' : zl(p.result)}</b>
               {!c.dated && <span className="muted"> · bez dat operacji: wynik w złotych tak, stopa zwrotu w czasie i XIRR nie</span>}
               {c.through < r.asOf.slice(0, 10) && c.dated === false && <span className="muted"> · wpisy sięgają {c.through.split('-').reverse().join('.')} – późniejsze wpłaty dopisz osobno</span>}</p>
               : cov.missing.length ? <p className="small warn" data-gap={a}><b>Rachunek poza wynikiem</b> – wycena ({zl(p.endValue)}) wchodzi do wartości portfela, ale nie liczę z niej zysku ani straty: {cov.missing.join('; ')}.</p>

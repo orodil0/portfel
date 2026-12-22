@@ -12,7 +12,7 @@ const pc = (v: number | null) => (v === null ? '—' : signed(v, x => x.toFixed(
 const tone = (v: number | null) => (v === null ? 'none' : v < -0.005 ? 'down' : v > 0.005 ? 'up' : 'none')
 const cls = (v: number | null) => (v === null ? '' : v < -0.005 ? 'neg' : v > 0.005 ? 'pos' : '')
 const rowId = (a: string) => 'rachunek-' + a.replace(/[^\p{L}\p{N}]+/gu, '-')
-const unknownWhy = (r: AccountRow) => (r.gap.length ? 'wpłaty niepotwierdzone' : 'wpłaty nieznane')
+const unknownWhy = (r: AccountRow) => (r.gap.length ? 'wpłaty niepotwierdzone' : r.uncosted ? 'sprzedaż bez zakupu w historii' : 'wpłaty nieznane')
 /** Treść nawiasu pod wartością: wpłaty i zysk do wpłat albo powód ich braku. */
 const bracket = (r: AccountRow) => r.status === 'unknown' ? unknownWhy(r) : r.status === 'incomplete' ? `bez ceny ${r.missingPrices} poz.` : `wpłaty ${zl0(r.netInvested)} · ${pc(r.profitPct)}`
 
@@ -80,7 +80,7 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
           return [
             <tr key={r.account} id={rowId(r.account)} className={hl.includes(r.account) ? 'acc-hl' : ''}>
               <td className="l"><button type="button" className="acc-more" aria-expanded={on} onClick={() => setOpen(on ? null : r.account)}>{r.name}</button>
-                {r.status === 'unknown' && <div className="small muted">{unknownWhy(r)} · <a href="#wplaty-bez-historii">{r.gap.length ? 'potwierdź' : 'uzupełnij'} ›</a></div>}
+                {r.status === 'unknown' && <div className="small muted">{unknownWhy(r)} · <a href={!r.gap.length && r.uncosted ? '#sprzedaz-bez-zakupu' : '#wplaty-bez-historii'}>{r.gap.length ? 'potwierdź' : 'uzupełnij'} ›</a></div>}
                 {r.status === 'incomplete' && <div className="small muted"><a href="#brakujace-ceny">bez ceny {r.missingPrices} poz. ›</a></div>}
                 {r.pending !== 0 && <div className="small muted">{signed(r.pending, zl)} czeka na nowszą wycenę</div>}</td>
               <td className="l wide">{r.kind}</td>
