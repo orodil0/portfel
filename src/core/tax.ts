@@ -29,8 +29,10 @@ export interface Sale { year: number; date: string; account: string; broker: str
    */
   missing?: number; missingRevenue?: number }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source']
-  /** A13 (tylko opłaty): klucz decyzji „koszt podatkowy”, rodzaj opłaty i opis z importu. */
-  feeKey?: string; feeKind?: FeeKind; note?: string }
+  /** Klucz operacji do decyzji użytkownika zapisanych poza wpisem (A13, A14): identyfikator z importu albo numer wpisu. */
+  key?: string
+  /** A13 (tylko opłaty): rodzaj opłaty i opis z importu. */
+  feeKind?: FeeKind; note?: string }
 /** A13: opłata roku na rachunku opodatkowanym – czy jest kosztem podatkowym i skąd to wynika. */
 export interface FeeRow { key: string; date: string; account: string; label: string; note?: string; amount: number; currency: string; pln: number; kind: FeeKind
   /** Wchodzi do kosztów PIT-38. */ cost: boolean; /** Decyzja użytkownika (brak = reguła domyślna). */ chosen?: boolean }
@@ -143,8 +145,8 @@ export class TaxEngine {
       } else {
         const rate = this.fx.rate(r.currency, r.date)
         this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,
-          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate, source: r.source,
-          ...(r.type === 'FEE' ? { feeKey: feeKey(r), feeKind: feeKindOf(r), note: r.note } : {}) })
+          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate, source: r.source, key: feeKey(r),
+          ...(r.type === 'FEE' ? { feeKind: feeKindOf(r), note: r.note } : {}) })
       }
     }
   }
@@ -301,8 +303,8 @@ export class TaxEngine {
   /** A13: opłaty roku na rachunkach opodatkowanych z rodzajem i decyzją o koszcie. */
   feeRows(year: number): FeeRow[] {
     return this.cash.filter(e => e.year === year && e.type === 'FEE' && TAXED.has(e.wrapper)).map(e => {
-      const kind = e.feeKind ?? 'nieznana', chosen = e.feeKey ? this.feeCost[e.feeKey] : undefined
-      return { key: e.feeKey ?? '', date: e.date, account: e.account, label: this.label(e.account), note: e.note, amount: e.amount, currency: e.currency, pln: e.pln, kind,
+      const kind = e.feeKind ?? 'nieznana', chosen = e.key ? this.feeCost[e.key] : undefined
+      return { key: e.key ?? '', date: e.date, account: e.account, label: this.label(e.account), note: e.note, amount: e.amount, currency: e.currency, pln: e.pln, kind,
         cost: feeIsCost(kind, chosen), ...(chosen !== undefined ? { chosen } : {}) }
     })
   }

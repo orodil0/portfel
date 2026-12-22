@@ -5,8 +5,8 @@ import { getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { type Wrapper } from '../core/types'
-import { zl, sign } from '../fmt'
-import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, type OkiKind } from '../core/wrappers'
+import { zl, sign, date } from '../fmt'
+import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind } from '../core/wrappers'
 import { YEAR } from './shared'
 
 /* ------------------------------------------------------------------ opakowania */
@@ -24,10 +24,15 @@ export function Wrappers({ m }: { m: Model }) {
   const [y, setY] = useState(YEAR)
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {}))
   const [edit, setEdit] = useState<Record<string, string>>({})
-  if (jdg === undefined || pitRate === undefined || manual === undefined) return null
+  const marks = useLive(() => getMeta<FlowMarks>('wrapperFlows', {})) // A14
+  const retire = useLive(() => getMeta<number>('retireYears', RETIRE_YEARS)) // A06
+  if (jdg === undefined || pitRate === undefined || manual === undefined || marks === undefined || retire === undefined) return null
+  const setMark = (key: string, v: string) => { const next = { ...marks }; if (v) next[key] = v as FlowMark; else delete next[key]; return setMeta('wrapperFlows', next) }
+  const flows = (['IKE', 'IKZE'] as const).flatMap(w => wrapperFlows(m.engine, w, y, marks).map(f => ({ ...f, wrapper: w })))
   const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
-  const rows = contributions(m.engine, y, jdg, manual)
-  const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual, !!jdg)
+  const rows = contributions(m.engine, y, jdg, manual, marks)
+  const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual, !!jdg, marks)
+  const noLimit = sv.years.filter(r => r.noLimit).map(r => r.year)
   const savePaid = async (w: Wrapper, v: string | null) => {
     const next = { ...manual }, k = paidKey(w, y)
     if (v === null || v.trim() === '') delete next[k]
@@ -50,26 +55,34 @@ export function Wrappers({ m }: { m: Model }) {
         <p className="small muted">Porównanie z sytuacją, w której te same transakcje byłyby na zwykłym rachunku: FIFO, kursy NBP, 19%.
           Zwrot z IKZE liczony po Twojej stawce podatku (niżej), tylko od wpłat do rocznego limitu i przy założeniu, że masz dochód do odliczenia – to górna granica, nie pewna kwota.
           {sv.years.some(r => r.ikzePaid > r.ikzeDeductible + 0.005) && <b> Wpłaty ponad limit ({sv.years.filter(r => r.ikzePaid > r.ikzeDeductible + 0.005).map(r => r.year).join(', ')}) nie dają odliczenia.</b>}
+          {noLimit.map(x => <b key={x} data-no-limit={x}> Brak limitu dla roku {x} – zwrotu z IKZE za ten rok nie liczę.</b>)}
           {' '}Limit ({jdg ? 'dla działalności' : 'zwykły'}) stosuję do wszystkich lat według obecnego ustawienia. Wartość niezrealizowana według bieżących cen. Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
         <div className="scroll"><table className="t collapse"><thead><tr><th>Typ rachunku</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
-          <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <ExpandRow key={r.wrapper} name={r.wrapper} summary={<>{r.limit === null ? `wpłacono ${zl(r.paid)}` : r.over > 0 ? <span className="neg">przekroczono o {zl(r.over)}</span> : `zostało ${zl(r.left)}`}{r.limit ? <progress max={r.limit} value={Math.min(r.paid, r.limit)} aria-label={`Wykorzystanie limitu ${r.wrapper}`} /> : null}</>}>
-            <td data-label="Wpłacono">{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
+          <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <ExpandRow key={r.wrapper} name={r.wrapper} summary={<>{r.limit === null ? `wpłacono ${zl(r.paid)}` : r.over > 0 ? <span className="neg">przekroczono o {zl(r.over)}</span> : `zostało ${zl(r.left)}`}{r.pending > 0 && <span className="warn" data-pending-sum={r.wrapper}> · do potwierdzenia ({r.pending})</span>}{r.limit ? <progress max={r.limit} value={Math.min(r.paid, r.limit)} aria-label={`Wykorzystanie limitu ${r.wrapper}`} /> : null}</>}>
+            <td data-label="Wpłacono" data-paid={r.wrapper}>{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div>{r.pending > 0 && <div className="small warn" data-pending={r.wrapper}>do potwierdzenia ({r.pending}): przelew {zl(r.pendingAmount)}</div>}</td>
             <td data-label="Limit">{r.limit === null ? 'brak' : zl(r.limit)}</td>
             <td data-label="Zostało" className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td>
             <td data-label={`Wpłaty w ${y} wpisane przez Ciebie`}><input inputMode="decimal" aria-label={`Wpłaty ${r.wrapper} ${y}`} placeholder={r.manual !== undefined ? String(r.manual) : 'kwota w zł'} value={edit[k] ?? ''}
               onChange={e => setEdit({ ...edit, [k]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') savePaid(r.wrapper, edit[k] ?? '') }} style={{ width: 110 }} />
               <button className="small" disabled={!(edit[k] ?? '').trim()} onClick={() => savePaid(r.wrapper, edit[k] ?? '')}>Zapisz</button>
               {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></ExpandRow> })}</tbody></table></div>
+        {flows.length > 0 && <div className="small" id="przelewy-ike" style={{ marginTop: 8 }}><b>Przelewy przychodzące i wypłaty na IKE/IKZE w {y} r.</b>
+          <div className="scroll"><table className="t small"><thead><tr><th className="l">Data</th><th className="l">Rachunek</th><th className="l">Operacja</th><th className="r">Kwota</th><th className="l">Jak liczyć do limitu</th></tr></thead>
+            <tbody>{flows.map(f => <tr key={f.key} data-flow={f.key}><td className="l">{date(f.date)}</td><td className="l">{f.label} <span className="muted">({f.wrapper})</span></td><td className="l">{f.kind === 'przelew' ? 'przelew przychodzący' : 'wypłata'}</td><td className="r">{zl(f.pln)}</td>
+              <td className="l">{f.kind === 'przelew'
+                ? <select aria-label={`Przelew z ${date(f.date)} na ${f.label}`} value={f.mark ?? ''} onChange={e => setMark(f.key, e.target.value)}><option value="">do potwierdzenia (liczę do limitu)</option><option value="wpłata">wpłata – wlicza się do limitu</option><option value="przeniesienie">przeniesienie z innej instytucji – nie wlicza się</option></select>
+                : <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" aria-label={`Zwrot nadpłaty: wypłata z ${date(f.date)}`} checked={f.mark === 'zwrot nadpłaty'} onChange={e => setMark(f.key, e.target.checked ? 'zwrot nadpłaty' : '')} />zwrot nadpłaty (obniża wykorzystanie limitu)</label>}</td></tr>)}</tbody></table></div>
+          <p className="muted" style={{ margin: '4px 0 0' }}>Przelew bez decyzji liczę do wykorzystania limitu (ostrożnie), ale nie do odliczenia z IKZE. Przelew między dwoma rachunkami tego samego opakowania nie jest wpłatą i tu go nie ma.</p></div>}
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
         {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
-        <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie (bez bilansu otwarcia). Gdy historia nie jest zaimportowana albo jest niepełna, wpisz łączną kwotę wpłat w roku – zastąpi tę z historii (także w zwrocie podatku z IKZE). Wypłata nie przywraca limitu.</p>
+        <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie (bez bilansu otwarcia). Przelew przychodzący na IKE lub IKZE wymaga decyzji: wpłata albo przeniesienie z innej instytucji. Gdy historia nie jest zaimportowana albo jest niepełna, wpisz łączną kwotę wpłat w roku – zastąpi tę z historii (także w zwrocie podatku z IKZE). Wypłata nie przywraca limitu, chyba że oznaczysz ją jako zwrot nadpłaty.</p>
       </div>
-      <Calculator m={m} pitRate={pitRate} jdg={!!jdg} />
-      <Allocator m={m} jdg={jdg} />
+      <Calculator m={m} pitRate={pitRate} jdg={!!jdg} retire={retire} />
+      <Allocator m={m} jdg={jdg} pitRate={pitRate} retire={retire} marks={marks} />
       <OkiCard m={m} />
       <div className="card"><h3>Twoje ustawienia</h3>
         <div className="row"><span>Prowadzę działalność (wyższy limit IKZE)</span><input type="checkbox" checked={jdg} onChange={e => setMeta('jdg', e.target.checked)} /></div>
@@ -78,6 +91,8 @@ export function Wrappers({ m }: { m: Model }) {
             {PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}<option value="inna">Inna stawka…</option></select></div>
         <div className="row"><span>Stawka w % (możesz wpisać własną)</span>
           <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
+        <div className="row"><span>Lata do emerytury (kalkulator i kolejność wpłat)</span>
+          <input type="number" inputMode="numeric" min={1} max={60} step={1} aria-label="Lata do emerytury" value={retire} onChange={e => { const v = Math.round(+e.target.value); if (e.target.value !== '' && v >= 1 && v <= 60) setMeta('retireYears', v) }} /></div>
         <p className="small muted">Na ryczałcie wpłatę na IKZE odliczasz od przychodu, więc zwrot to stawka ryczałtu. Na skali liczy się Twój najwyższy próg.</p>
       </div>
       <div className="card small muted">Limity i stawki zweryfikowane {VERIFIED}. Źródła: {SOURCES.map(([t, u], i) => <span key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noreferrer">{t}</a></span>)}.</div>
@@ -88,11 +103,13 @@ export function Wrappers({ m }: { m: Model }) {
 const OKI_KINDS: [OkiKind, string][] = [['inwestycyjne', 'Kwalifikowane'], ['bezpieczne', 'Część bezpieczna'], ['niekwalifikowane', 'Niekwalifikowane']]
 function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind>>('okiOverrides', {})) ?? {} }
 
-function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boolean }) {
+function Calculator({ m, pitRate, jdg, retire }: { m: Model; pitRate: number; jdg: boolean; retire: number }) {
   const ov = useOkiOverrides()
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
-  const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0), [years, setYears] = useState(20)
+  const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0)
+  // A06: horyzont wspólny z kolejnością wpłat – ustawienie „lata do emerytury”
+  const years = retire, setYears = (v: number) => { const x = Math.round(v); if (x >= 1 && x <= 60) void setMeta('retireYears', x) }
   const [ret, setRet] = useState(6), [div, setDiv] = useState(0), [qual, setQual] = useState(false)
   const h = src >= 0 ? taxed[src] : null
   useEffect(() => { if (h) { setAmount(Math.round(h.value!)); setQual(okiKind(h, ov[h.symbol]) !== 'niekwalifikowane') } }, [src])
@@ -120,20 +137,20 @@ function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boole
   )
 }
 
-function Allocator({ m, jdg }: { m: Model; jdg: boolean }) {
+function Allocator({ m, jdg, pitRate, retire, marks }: { m: Model; jdg: boolean; pitRate: number; retire: number; marks: FlowMarks }) {
   const [y, setY] = useState(new Date().getMonth() === 11 ? YEAR + 1 : YEAR)
   const [total, setTotal] = useState(60000), [pl, setPl] = useState(30)
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})) ?? {}
-  const paid = Object.fromEntries(contributions(m.engine, y, jdg, manual).map(r => [r.wrapper, r.paid]))
+  const paid = Object.fromEntries(contributions(m.engine, y, jdg, manual, marks).map(r => [r.wrapper, r.paid]))
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
-  const a = allocate(total, y, jdg, paid, pl / 100, okiValue)
+  const a = allocate(total, y, jdg, paid, pl / 100, okiValue, pitRate, retire)
   return (
     <div className="card"><h3>Gdzie wpłacać w {y}?</h3>
       <div className="three"><label>Rok<select value={y} onChange={e => setY(+e.target.value)}>{[YEAR, YEAR + 1].filter(x => LIMITS[x]).map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Kwota na rok (zł)<input type="number" step={1000} value={total} onChange={e => setTotal(+e.target.value)} /></label>
         <label>Część polska %<input type="number" min={0} max={100} value={pl} onChange={e => setPl(+e.target.value)} /></label></div>
-      <div className="list">{a.map((x, i) => <div key={x.wrapper} className="row"><div><b>{i + 1}. {x.wrapper}</b><div className="muted small">{x.why}</div></div><b>{zl(x.amount)}</b></div>)}</div>
-      <p className="small muted">Kolejność według korzyści podatkowej, po odjęciu tego, co już wpłaciłeś w {y}. Do OKI trafia tylko część polska, do wolnego limitu {zl(OKI.exemptAvg)}.
+      <div className="list" data-allocation>{a.map((x, i) => <div key={x.wrapper} className="row" data-alloc={x.wrapper}><div><b>{i + 1}. {x.wrapper}</b><div className="muted small">{x.why}</div></div><b>{zl(x.amount)}</b></div>)}</div>
+      <p className="small muted">Kolejność IKE i IKZE wynika z symulacji 1000 zł przy Twojej stawce podatku i latach do emerytury z ustawień (wzrost 6%, dywidenda 2% rocznie, jak w kalkulatorze); IKZE jest pierwsze, gdy daje wynik wyższy o ponad 0,5%. Kwoty po odjęciu tego, co już wpłaciłeś w {y}. Do OKI trafia tylko część polska, do wolnego limitu {zl(OKI.exemptAvg)}.
         IKE i IKZE blokują środki do emerytury – zostaw poza nimi poduszkę finansową.</p>
     </div>
   )

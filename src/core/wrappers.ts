@@ -5,6 +5,7 @@
  */
 import type { Wrapper } from './types'
 import { RATE, type TaxEngine } from './tax'
+import { checkTransfers } from './transfers'
 
 export const VERIFIED = '2026-12-15'
 export const SOURCES = [
@@ -19,6 +20,13 @@ export const SOURCES = [
 
 /** Roczne limity wpłat (zł). IKZE_JDG = osoby prowadzące działalność. */
 export const LIMITS: Record<number, { IKE: number; IKZE: number; IKZE_JDG: number }> = {
+  // A14: lata 2019–2023 = 3× (IKE), 1,2× (IKZE) i od 2021 r. 1,8× (IKZE, działalność) prognozowanego przeciętnego wynagrodzenia;
+  // przed 2021 r. nie było osobnego limitu IKZE dla działalności – obowiązywał zwykły.
+  2019: { IKE: 14295, IKZE: 5718, IKZE_JDG: 5718 },
+  2020: { IKE: 15681, IKZE: 6272.4, IKZE_JDG: 6272.4 },
+  2021: { IKE: 15777, IKZE: 6310.8, IKZE_JDG: 9466.2 },
+  2022: { IKE: 17766, IKZE: 7106.4, IKZE_JDG: 10659.6 },
+  2023: { IKE: 20805, IKZE: 8322, IKZE_JDG: 12483 },
   2024: { IKE: 23472, IKZE: 9388.8, IKZE_JDG: 14083.2 },
   2025: { IKE: 26019, IKZE: 10407.6, IKZE_JDG: 15611.4 },
   2026: { IKE: 28260, IKZE: 11304, IKZE_JDG: 16956 },
@@ -46,8 +54,10 @@ export function limitFor(w: Wrapper, year: number, jdg: boolean): number | null 
 }
 
 export interface LimitRow { wrapper: Wrapper; year: number; paid: number; limit: number | null; left: number | null; over: number
-  /** Wpłaty z historii operacji (bez bilansu otwarcia). */
+  /** Wykorzystanie limitu z historii operacji (bez bilansu otwarcia): wpłaty, przelewy przychodzące bez decyzji albo uznane za wpłatę, minus zwroty nadpłaty. */
   imported: number
+  /** A14: przelewy przychodzące bez klasyfikacji – liczone do wykorzystania limitu (ostrożnie), ale nie do odliczenia z IKZE. */
+  pending: number; pendingAmount: number
   /** Kwota wpisana ręcznie – zastępuje wpłaty z historii w tym roku. */
   manual?: number }
 
@@ -55,25 +65,65 @@ export interface LimitRow { wrapper: Wrapper; year: number; paid: number; limit:
 export type ManualPaid = Record<string, number>
 export const paidKey = (w: Wrapper, year: number) => `${w}|${year}`
 
-/** Wpłaty z historii: operacje „Wpłata” na rachunkach danego opakowania; bilans otwarcia to nie wpłata. */
-export function importedPaid(engine: TaxEngine, w: Wrapper, year: number) {
-  return engine.cash.filter(e => e.year === year && e.wrapper === w && e.type === 'DEPOSIT' && e.source !== 'opening').reduce((s, e) => s + e.pln, 0)
+/**
+ * A14: decyzje przy operacjach na rachunkach IKE/IKZE, zapisane poza wpisem (klucz operacji → oznaczenie):
+ * przelew przychodzący to „wpłata” (wlicza się do limitu) albo „przeniesienie” z innej instytucji (nie wlicza się);
+ * wypłata może być oznaczona jako „zwrot nadpłaty” – obniża wykorzystanie limitu.
+ */
+export type FlowMark = 'wpłata' | 'przeniesienie' | 'zwrot nadpłaty'
+export type FlowMarks = Record<string, FlowMark>
+export interface WrapperFlow { key: string; date: string; account: string; label: string; pln: number; kind: 'przelew' | 'wypłata'; mark?: FlowMark }
+
+/**
+ * Przelewy przychodzące i wypłaty na rachunkach danego opakowania w roku. Przelew między dwoma rachunkami tego samego opakowania
+ * (np. podkonta walutowe jednego IKE) nie jest wpłatą z zewnątrz i nie wymaga decyzji – pomijamy stronę, która ma parę w tym zbiorze.
+ */
+export function wrapperFlows(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}): WrapperFlow[] {
+  const inside = engine.cash.filter(e => e.wrapper === w)
+  const legs = inside.filter(e => e.type === 'TRANSFER').map(e => ({ account: e.account, date: e.date, currency: e.currency, amount: e.amount, pln: e.pln }))
+  const lone = checkTransfers(legs, () => true).lone.filter(l => l.amount > 0)
+  const isLone = (e: { account: string; date: string; amount: number; currency: string }) => { const i = lone.findIndex(l => l.account === e.account && l.date === e.date && l.amount === e.amount && l.currency === e.currency); if (i < 0) return false; lone.splice(i, 1); return true }
+  const out: WrapperFlow[] = []
+  for (const e of inside) {
+    if (e.year !== year || !e.key) continue
+    const mark = marks[e.key], base = { key: e.key, date: e.date, account: e.account, label: engine.label(e.account), pln: Math.abs(e.pln) }
+    if (e.type === 'TRANSFER' && e.amount > 0 && isLone(e)) out.push({ ...base, kind: 'przelew', ...(mark === 'wpłata' || mark === 'przeniesienie' ? { mark } : {}) })
+    else if (e.type === 'WITHDRAWAL' && e.amount < 0) out.push({ ...base, kind: 'wypłata', ...(mark === 'zwrot nadpłaty' ? { mark } : {}) })
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date))
 }
 
-/** 5a. Wpłaty w roku na rachunki danego opakowania wobec limitu. Wypłaty nie przywracają limitu. */
-export function contributions(engine: TaxEngine, year: number, jdg: boolean, manual: ManualPaid = {}): LimitRow[] {
+/** Wpłaty z historii w roku: wykorzystanie limitu (`used`) i podstawa odliczenia z IKZE (`deductible`). Bilans otwarcia to nie wpłata; wpłata ujemna (dane sprzed kontroli A01) nie obniża wykorzystania. */
+export function paidDetail(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}) {
+  const deposits = engine.cash.filter(e => e.year === year && e.wrapper === w && e.type === 'DEPOSIT' && e.source !== 'opening' && e.pln > 0).reduce((s, e) => s + e.pln, 0)
+  // OKI nie ma limitu wpłat
+  const flows = w === 'OKI' ? [] : wrapperFlows(engine, w, year, marks), sum = (f: WrapperFlow[]) => f.reduce((s, x) => s + x.pln, 0)
+  const waiting = flows.filter(f => f.kind === 'przelew' && !f.mark)
+  const counted = sum(flows.filter(f => f.mark === 'wpłata')), refunds = sum(flows.filter(f => f.mark === 'zwrot nadpłaty')), pendingAmount = sum(waiting)
+  return { used: Math.max(0, deposits + counted + pendingAmount - refunds), deductible: Math.max(0, deposits + counted - refunds), pending: waiting.length, pendingAmount }
+}
+
+/** Wykorzystanie limitu z historii operacji. */
+export function importedPaid(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}) {
+  return paidDetail(engine, w, year, marks).used
+}
+
+/** 5a. Wpłaty w roku na rachunki danego opakowania wobec limitu. Wypłaty nie przywracają limitu – poza oznaczonym zwrotem nadpłaty. */
+export function contributions(engine: TaxEngine, year: number, jdg: boolean, manual: ManualPaid = {}, marks: FlowMarks = {}): LimitRow[] {
   return WRAPPED.map(w => {
-    const imported = importedPaid(engine, w, year)
+    const d = paidDetail(engine, w, year, marks), imported = d.used
     const m = manual[paidKey(w, year)]
     const paid = m ?? imported
     const limit = limitFor(w, year, jdg)
-    return { wrapper: w, year, paid, imported, ...(m !== undefined ? { manual: m } : {}), limit, left: limit === null ? null : Math.max(0, limit - paid), over: limit === null ? 0 : Math.max(0, paid - limit) }
+    return { wrapper: w, year, paid, imported, pending: m === undefined ? d.pending : 0, pendingAmount: m === undefined ? d.pendingAmount : 0, ...(m !== undefined ? { manual: m } : {}), limit, left: limit === null ? null : Math.max(0, limit - paid), over: limit === null ? 0 : Math.max(0, paid - limit) }
   })
 }
 
 export interface SavingRow { year: number; sales: number; income: number; ikzeRefund: number; total: number
   /** Wpłaty na IKZE w roku i ich część mieszcząca się w limicie – tylko ona daje odliczenie (#60). */
-  ikzePaid: number; ikzeDeductible: number }
+  ikzePaid: number; ikzeDeductible: number
+  /** A14: w aplikacji nie ma limitu IKZE dla tego roku – zwrot nie jest liczony. */
+  noLimit?: boolean }
 export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: number; unrealized: number; ikzeExit: number; ikzeValue: number; net: number }
 
 /**
@@ -81,10 +131,11 @@ export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: num
  * - sprzedaże i dywidendy zagraniczne: różnica PIT-38 (hypo − real),
  * - dywidendy krajowe i odsetki na IKE/IKZE/OKI: 19%, które broker pobrałby na zwykłym rachunku,
  * - IKZE: zwrot podatku z odliczenia wpłat po stawce `pitRate` – najwyżej od limitu roku (`jdg` = limit dla działalności);
+ *   rok bez limitu w aplikacji nie daje zwrotu (A14); przelew przychodzący bez decyzji nie jest odliczany;
  *   to górna granica przy wystarczającym dochodzie, a status `jdg` z ustawień stosujemy do wszystkich lat,
  * - niezrealizowane: 19% od dodatnich zysków IKE/OKI; IKZE: 10% od wartości przy wypłacie (koszt).
  */
-export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}, jdg = false): Savings {
+export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}, jdg = false, marks: FlowMarks = {}): Savings {
   const ys = new Set<number>()
   for (const s of real.sales) if (s.wrapper !== 'Zwykły') ys.add(s.year)
   for (const e of real.cash) if (e.wrapper !== 'Zwykły') ys.add(e.year)
@@ -97,10 +148,11 @@ export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdi
     const interest = wrappedCash.filter(e => e.type === 'INTEREST').reduce((s, e) => s + e.pln, 0)
     const income = RATE * (domesticDiv + Math.max(0, interest))
     // odliczenie tylko do rocznego limitu (zwykłego albo dla działalności); wpis o wpłatach zostaje bez zmian
-    const ikzePaid = manual[paidKey('IKZE', year)] ?? importedPaid(real, 'IKZE', year)
-    const ikzeDeductible = Math.max(0, Math.min(ikzePaid, limitFor('IKZE', year, jdg) ?? ikzePaid))
+    const ikzePaid = manual[paidKey('IKZE', year)] ?? paidDetail(real, 'IKZE', year, marks).deductible
+    const limit = limitFor('IKZE', year, jdg)
+    const ikzeDeductible = limit === null ? 0 : Math.max(0, Math.min(ikzePaid, limit))
     const ikzeRefund = pitRate * ikzeDeductible
-    return { year, sales, income, ikzeRefund, ikzePaid, ikzeDeductible, total: sales + income + ikzeRefund }
+    return { year, sales, income, ikzeRefund, ikzePaid, ikzeDeductible, total: sales + income + ikzeRefund, ...(limit === null && ikzePaid > 0 ? { noLimit: true } : {}) }
   })
   const realized = years.reduce((s, y) => s + y.sales + y.income, 0)
   const ikzeRefund = years.reduce((s, y) => s + y.ikzeRefund, 0)
@@ -198,13 +250,33 @@ export function simulate(i: SimInput): SimRow[] {
 
 /* ------------------------------------------------------------------ 5e. kolejność wpłat */
 export interface Allocation { wrapper: Wrapper; amount: number; why: string }
-/** Rozdziela roczną kwotę: IKZE → IKE → OKI (część polska, do wolnego limitu) → zwykły. */
-export function allocate(total: number, year: number, jdg: boolean, paid: Partial<Record<Wrapper, number>>, plShare: number, okiValue: number): Allocation[] {
+/** Założenia porównania IKE z IKZE – te same co domyślne w kalkulatorze. */
+export const ORDER_ASSUMPTIONS = { amount: 1000, ret: 0.06, div: 0.02, tolerance: 0.005 }
+export const RETIRE_YEARS = 20
+export interface WrapperOrder { first: 'IKE' | 'IKZE'; ike: number; ikze: number; /** Różnica w przedziale ±0,5% – IKE pierwsze z opisem „różnica pomijalna”. */ negligible: boolean }
+/**
+ * A06: kolejność IKE i IKZE wynika z symulacji 1 000 zł bez dopłat przy stawce użytkownika i jego horyzoncie:
+ * IKZE pierwsze, gdy jego wynik netto jest wyższy o więcej niż 0,5%; inaczej IKE (przy stawce 0 IKZE nie daje zwrotu).
+ */
+export function wrapperOrder(pitRate: number, years: number): WrapperOrder {
+  const a = ORDER_ASSUMPTIONS
+  const rows = simulate({ amount: a.amount, yearly: 0, years: Math.max(1, Math.round(years)), ret: a.ret, div: a.div, pitRate: Math.max(0, pitRate), okiQualified: false, exitTaxNow: 0 })
+  const ike = rows.find(r => r.wrapper === 'IKE')!.net, ikze = rows.find(r => r.wrapper === 'IKZE')!.net
+  const diff = ikze / ike - 1
+  return { first: diff > a.tolerance ? 'IKZE' : 'IKE', ike, ikze, negligible: Math.abs(diff) <= a.tolerance }
+}
+/** Rozdziela roczną kwotę: IKE i IKZE w kolejności z `wrapperOrder` → OKI (część polska, do wolnego limitu) → zwykły. */
+export function allocate(total: number, year: number, jdg: boolean, paid: Partial<Record<Wrapper, number>>, plShare: number, okiValue: number, pitRate = 0.19, years = RETIRE_YEARS): Allocation[] {
   const out: Allocation[] = []
   let left = Math.max(0, total)
   const take = (w: Wrapper, cap: number, why: string) => { const a = Math.max(0, Math.min(left, cap)); if (a > 0.5) { out.push({ wrapper: w, amount: a, why }); left -= a } }
-  take('IKZE', (limitFor('IKZE', year, jdg) ?? 0) - (paid.IKZE ?? 0), 'zwrot podatku od razu, 10% przy wypłacie')
-  take('IKE', (limitFor('IKE', year, jdg) ?? 0) - (paid.IKE ?? 0), 'brak podatku przy wypłacie po 60. roku życia')
+  const o = wrapperOrder(pitRate, years)
+  const zl = (v: number) => new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v) + ' zł'
+  const rate = String(+(pitRate * 100).toFixed(2)).replace('.', ',') + '%', span = Math.max(1, Math.round(years))
+  const cmp = `przy stawce ${rate} i ${span} ${span === 1 ? 'roku' : 'latach'} z 1000 zł: IKE ${zl(o.ike)}, IKZE ${zl(o.ikze)}${o.negligible ? ' – różnica pomijalna' : ''}`
+  const ike = () => take('IKE', (limitFor('IKE', year, jdg) ?? 0) - (paid.IKE ?? 0), `brak podatku przy wypłacie po 60. roku życia; ${cmp}`)
+  const ikze = () => take('IKZE', (limitFor('IKZE', year, jdg) ?? 0) - (paid.IKZE ?? 0), pitRate > 0 ? `zwrot podatku od razu, 10% przy wypłacie; ${cmp}` : `bez dochodu do odliczenia nie ma zwrotu, a 10% przy wypłacie zostaje; ${cmp}`)
+  if (o.first === 'IKZE') { ikze(); ike() } else { ike(); ikze() }
   if (year >= OKI.from) take('OKI', Math.min(left * plShare, OKI.exemptAvg - okiValue), 'polskie aktywa bez Belki, wypłata w każdej chwili')
   take('Zwykły', left, 'reszta; straty można odliczać od zysków')
   return out
