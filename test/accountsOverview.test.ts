@@ -115,7 +115,7 @@ describe('mapa rachunków: wiersz „Razem”', () => {
 
 describe('mapa rachunków: rachunki o udziale poniżej 3% jako „Pozostałe”', () => {
   const r = (name: string, value: number, total: number, extra: Partial<AccountRow> = {}): AccountRow => ({ account: name + '|1', name, kind: 'Zwykły', value, missingPrices: 0, currency: null, valueCcy: null,
-    status: 'ok', netInvested: value * 0.8, profit: value * 0.2, profitPct: 25, xirr: null, undated: false, pending: 0, gap: [], share: value / total, ...extra })
+    status: 'ok', netInvested: value * 0.8, profit: value * 0.2, profitPct: 25, xirr: null, undated: false, pending: 0, gap: [], uncosted: 0, share: value / total, ...extra })
 
   it('dwa małe rachunki łączą się w jeden kafelek z sumą wartości, udziału, wpłat i zysku; duże zostają osobno', () => {
     const rows = [r('Duży', 9000, 10000), r('Średni', 600, 10000), r('Mały', 250, 10000), r('Drobny', 150, 10000)]

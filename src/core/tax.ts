@@ -20,7 +20,12 @@ export interface Sale { year: number; date: string; account: string; broker: str
   /** Sprzedaż wskazała partię inną niż najstarsza (wybór pozycji w XTB) – koszt różni się od FIFO. */
   picked?: boolean
   /** W walucie transakcji: przychód, koszt (z prowizją przy zakupie i sprzedaży) i zysk. null, gdy partie kupiono w innej walucie. */
-  revenueCcy: number; costCcy: number | null; incomeCcy: number | null }
+  revenueCcy: number; costCcy: number | null; incomeCcy: number | null
+  /**
+   * #160: liczba sprzedanych sztuk, dla których w historii nie ma zakupu (brak partii). Ich koszt jest NIEZNANY – w `cost` nie ma go wcale,
+   * więc `income` jest zawyżony co najwyżej o przychód z tej części (`missingRevenue`, zł). Zakup z ceną 0 to partia o znanym koszcie 0, nie brak.
+   */
+  missing?: number; missingRevenue?: number }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
@@ -33,7 +38,9 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   ambiguous?: 'price' | 'lots' }
 export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number
   /** Wypłaty, których nie da się rozliczyć bez decyzji użytkownika (źródło nieznane, podatek bez dywidendy) – szacunek jest niepełny (#61). */
-  dividendsToVerify: number }
+  dividendsToVerify: number
+  /** #160: sprzedaże roku bez znanego kosztu części albo całości sztuk – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
+  uncosted: number; /** Przychód (zł) ze sztuk bez znanego kosztu: dochód jest zawyżony najwyżej o tę kwotę. */ uncostedRevenue: number }
 
 /** Źródło dywidendy: krajowa (podatek pobrany u źródła, bez PIT-38) albo zagraniczna (dopłata do 19%). */
 export type DivSource = 'PL' | 'zagranica'
@@ -86,7 +93,8 @@ export class TaxEngine {
         const revenue = r.quantity * r.price * rate, fee = r.fee * rate
         this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
           symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate, ...(picked ? { picked } : {}),
-          revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee })
+          revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee,
+          ...(need > EPS ? { missing: +need.toFixed(9), missingRevenue: revenue * Math.min(1, need / r.quantity) } : {}) })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
         // #107: dane zapisane przed kontrolą – kwota przy podziale nie tworzy gotówki; ostrzegamy zamiast dopisywać operację za użytkownika
@@ -184,14 +192,15 @@ export class TaxEngine {
     const base = rnd(Math.max(0, income - lossDeduction))
     const taxSales = rnd(base * RATE)
     const taxDividends = rnd(this.dividends(year).reduce((a, d) => a + (d.due ?? 0), 0))
-    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length }
+    return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal: taxSales + taxDividends, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length,
+      uncosted: s.filter(x => x.missing).length, uncostedRevenue: s.reduce((a, x) => a + (x.missingRevenue ?? 0), 0) }
   }
 
   byBroker(year: number) {
-    const m = new Map<string, { broker: string; revenue: number; cost: number; income: number }>()
+    const m = new Map<string, { broker: string; revenue: number; cost: number; income: number; /** #160: sprzedaże bez znanego kosztu. */ uncosted: number }>()
     for (const s of this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))) {
-      const g = m.get(s.broker) ?? { broker: s.broker, revenue: 0, cost: 0, income: 0 }
-      g.revenue += s.revenue; g.cost += s.cost; g.income += s.income
+      const g = m.get(s.broker) ?? { broker: s.broker, revenue: 0, cost: 0, income: 0, uncosted: 0 }
+      g.revenue += s.revenue; g.cost += s.cost; g.income += s.income; if (s.missing) g.uncosted++
       m.set(s.broker, g)
     }
     return [...m.values()]

@@ -38,6 +38,10 @@ export interface Performance {
   result: number; resultPct: number | null; xirr: number | null
   /** Liczba pozycji z historii bez wyceny: kwota `result` jest wtedy zaniżona o nieznaną wartość, a % i XIRR nie są liczone (#58). */
   incomplete: number
+  /** #160: sprzedaże w widoku bez zakupu w historii (koszt nieznany) i przychód z tych sztuk – wynik jest zawyżony najwyżej o tę kwotę, % i XIRR nie są liczone. */
+  uncosted: number; uncostedRevenue: number
+  /** #161: znany koszt zakupu pozycji bez ceny (zł). Ich wartość jest nieznana, więc ta kwota nie jest stratą ani „różnicą kursową”. */
+  unpricedCost: number
   /** Suma wniesionych pieniędzy i papierów (podstawa % wyniku). */
   paidIn: number
   parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
@@ -133,14 +137,19 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
 
   const ev = engine.cash.filter(e => keep(e.account))
   const sum = (...types: string[]) => ev.filter(e => types.includes(e.type)).reduce((s, e) => s + e.pln, 0)
-  const realized = engine.sales.filter(s => keep(s.account)).reduce((s, x) => s + x.income, 0)
+  const mySales = engine.sales.filter(s => keep(s.account))
+  const realized = mySales.reduce((s, x) => s + x.income, 0)
+  const uncosted = mySales.filter(x => x.missing).length, uncostedRevenue = mySales.reduce((s, x) => s + (x.missingRevenue ?? 0), 0)
+  // #161: pozycja z historii bez ceny – jej koszt znamy, wartości nie; nie wliczamy jej do żadnego składnika wyniku
+  const unpricedCost = mine.filter(h => h.value === null && (!h.fromReport || cap.has(h.account))).reduce((s, h) => s + h.cost, 0)
   const unrealized = mine.filter(h => !h.fromReport || known.includes(h) || cap.has(h.account)).reduce((s, h) => s + (h.gain ?? 0), 0)
   const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
-  parts.other = result - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
+  // „inne” to reszta ze ZNANYCH składników: koszt pozycji bez ceny nie jest różnicą kursową (#161)
+  parts.other = result + unpricedCost - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
-    result, resultPct: paidIn > 0 && !incomplete ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete ? null : xirr(flows), incomplete, parts, cash, pendingCapital,
+    result, resultPct: paidIn > 0 && !incomplete && !uncosted ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete || uncosted ? null : xirr(flows), incomplete, uncosted, uncostedRevenue, unpricedCost, parts, cash, pendingCapital,
     untracked, untrackedAccounts: [...new Set(rep.filter(r => !cap.has(r.account)).map(r => r.account))], capitalAccounts: [...cap.keys()], capitalGaps, xirrExcluded: [...undated],
     transfers: checkTransfers(engine.cash.filter(e => e.type === 'TRANSFER'), keep) }
 }

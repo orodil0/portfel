@@ -24,7 +24,8 @@ export function Optimize({ m }: { m: Model }) {
   const sim = h && !reportOnly && q !== '' && price !== '' && !qErr && !pErr ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
   return (
     <>
-      <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {zl(p.income)}, podatek {zl(p.taxTotal)}.</p>
+      <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {p.uncosted > 0 && '≤ '}{zl(p.income)}, podatek {p.uncosted > 0 && '≤ '}{zl(p.taxTotal)}.</p>
+        {p.uncosted > 0 && <p className="small warn">Kwoty są niepełne: {p.uncosted === 1 ? 'jedna sprzedaż nie ma' : `${p.uncosted} sprzedaże nie mają`} zakupu w historii, więc koszt jest nieznany, a dochód i oszczędność mogą być zawyżone. Szczegóły i sposób uzupełnienia: zakładka Podatek.</p>}
         <div className="kpis">
           <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
           <div className="kpi hl"><span>Maks. oszczędność</span><b>{zl(usable * 0.19)}</b></div>

@@ -35,6 +35,8 @@ export interface AccountRow {
   pending: number
   /** Dlaczego wpisane wpłaty nie wchodzą do wyniku (#93). */
   gap: string[]
+  /** #160: sprzedaże bez zakupu w historii (koszt nieznany). */
+  uncosted: number
   /** Udział w wartości wszystkich pokazanych rachunków (0–1). */
   share: number
 }
@@ -56,7 +58,8 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
   const rows: AccountRow[] = list.map(a => {
     const p = perf(x => x === a.key)
     const gap = p.capitalGaps.flatMap(g => g.missing)
-    const status: AccountStatus = p.untracked > 0.005 || gap.length ? 'unknown' : p.incomplete ? 'incomplete' : 'ok'
+    // #160: sprzedaż bez zakupu w historii – koszt nieznany, więc wyniku rachunku nie pokazujemy
+    const status: AccountStatus = p.untracked > 0.005 || gap.length || p.uncosted ? 'unknown' : p.incomplete ? 'incomplete' : 'ok'
     const ok = status === 'ok'
     const currency = (c => (c && c !== 'PLN' ? c : null))(accountCurrency(a, m.tx))
     let valueCcy: number | null = null
@@ -66,7 +69,7 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
       netInvested: ok ? p.netInvested : null, profit: ok ? p.result : null,
       profitPct: ok && p.netInvested > 0.005 ? (p.result / p.netInvested) * 100 : null,
       xirr: ok ? p.xirr : null, undated: p.xirrExcluded.includes(a.key),
-      pending: p.pendingCapital.reduce((s, f) => s + f.amount, 0), gap, share: 0,
+      pending: p.pendingCapital.reduce((s, f) => s + f.amount, 0), gap, uncosted: p.uncosted, share: 0,
     }
   }).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'pl'))
   const shown = new Set(rows.map(r => r.account)), covered = new Set(rows.filter(r => r.status === 'ok').map(r => r.account))
