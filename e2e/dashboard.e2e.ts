@@ -27,3 +27,46 @@ test('„Max” bez notowań: A (wpłata 2000 z 1.06.2026) + B (wycena 1000 i wp
   await pick.selectOption({ label: 'B' })
   await expect(card).toContainText('1100 zł · zmiana w okresie +100 zł')
 })
+
+/** #93 (weryfikacja f73a015): przykład A+B z poprzedniego testu jako dane wyjściowe. */
+const baseData = (extra: Record<string, unknown>[] = []) => ({
+  accounts: [acc(1, 'A'), acc(2, 'B')],
+  tx: [tx('Test|1', '2026-06-01', 'DEPOSIT', { amount: 2000 }), ...extra],
+  snapshots: [{ account: 'Test|2', broker: 'Test', number: '2', asOf: '2026-12-10T12:00:00.000Z', cash: 1100, positions: [], manual: true }],
+  valuations: [{ account: 'Test|2', date: '2025-02-01', cash: 1000, instruments: 0, foreign: 0, total: 1000, source: 'raport' }],
+  meta: [{ key: 'capitalFlows', value: { 'Test|2': [{ mode: 'day', when: '2025-02-01', amount: 1000 }] } }],
+})
+const trend = (page: import('@playwright/test').Page) => page.locator('.card', { has: page.getByRole('heading', { name: 'Wartość portfela w czasie' }) })
+/** Wykres „Max” po ponownym otwarciu aplikacji: rysunek i podpis karty. */
+async function maxChart(page: import('@playwright/test').Page) {
+  await page.reload()
+  const card = trend(page)
+  await card.getByRole('button', { name: 'Max' }).click()
+  await expect(card.locator('svg').first()).toBeVisible()
+  return { svg: await card.locator('svg').first().innerHTML(), text: await card.innerText() }
+}
+
+test('#93: pozycja kupiona i sprzedana tego samego dnia bez notowań nie zmienia wykresu „Max” – rysunek i podpisy identyczne jak bez niej, także po przeładowaniu', async ({ page }) => {
+  await start(page, baseData())
+  const before = await maxChart(page)
+  expect(before.text).toContain('3100 zł · zmiana w okresie +2100 zł')
+  expect(before.text).toContain('2025')
+  await start(page, { tx: [{ id: 101, ...tx('Test|1', '2026-06-02', 'BUY', { symbol: 'ABC', quantity: 1, price: 100 }) }, { id: 102, ...tx('Test|1', '2026-06-02', 'SELL', { symbol: 'ABC', quantity: 1, price: 100 }) }] })
+  const after = await maxChart(page)
+  expect(after.text).not.toContain('Za mało danych')
+  expect(after.svg).toBe(before.svg)
+  expect(after.text).toBe(before.text)
+  await expect(trend(page).locator('[data-unquoted]')).toHaveCount(0)
+})
+
+test('#93: pozycja otwarta bez notowań – wykres „Max” nadal od 1.02.2025, okres bez ceny wskazany osobno, papier liczony po koszcie, a nie jako zero', async ({ page }) => {
+  await start(page, baseData([{ id: 101, ...tx('Test|1', '2026-06-02', 'BUY', { symbol: 'ABC', quantity: 1, price: 100 }) }]))
+  const chart = await maxChart(page)
+  expect(chart.text).not.toContain('Za mało danych')
+  expect(chart.text).toContain('2025')
+  const note = trend(page).locator('[data-unquoted="2026-06-02"]')
+  await expect(note).toContainText('Od 02.06.2026 w portfelu są papiery bez notowań historycznych (ABC)')
+  await expect(note).toContainText('nigdy zero')
+  // gotówka 1900 + papier po koszcie 100 + rachunek B 1100: brak ceny nie obniża wartości
+  await expect(trend(page)).toContainText('3100 zł · zmiana w okresie +2100 zł')
+})
