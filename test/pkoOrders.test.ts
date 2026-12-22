@@ -1,11 +1,11 @@
 import 'fake-indexeddb/auto'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { detectPkoOrders, parsePkoOrders } from '../src/core/parsers/pkoOrders'
 
 vi.mock('read-excel-file/universal-single-thread', () => ({ default: async () => [] }))
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
-const { db } = await import('../src/db')
+const { db, exportAll } = await import('../src/db')
 const { importFile, describeFile, ImportNeedsAccount } = await import('../src/importer')
 
 // Dane fikcyjne w układzie eksportu PKO „Historia zleceń” (UTF-8 z BOM, CRLF).
@@ -79,3 +79,46 @@ describe('PKO – historia zleceń: import', () => {
     expect(e).toBeInstanceOf(ImportNeedsAccount); expect(e.unknown[0].suggest).toBeUndefined()
   })
 })
+
+// #72 (3/4 audytora): historia zleceń bez numeru rachunku też uzupełnia rachunek bilansem – razem z operacjami albo wcale
+describe('PKO – historia zleceń: bilans otwarcia w tej samej transakcji co operacje (#72)', () => {
+  const dump = async () => { const e = await exportAll() as any; delete e.exportedAt; return JSON.parse(JSON.stringify(e)) }
+  const KEY = /^PKO\|zlecenia-/
+  const prepare = async () => {
+    await db.accounts.put({ key: 'PKO|111', broker: 'PKO', number: '111', label: 'PKO …111', wrapper: 'Zwykły' } as any)
+    await db.snapshots.put({ account: 'PKO|111', broker: 'PKO', number: '111', asOf: '2026-12-15T12:00:00.000Z', cash: 1000,
+      positions: [{ symbol: 'AAA', quantity: 40, value: 400, valueCurrency: 'PLN', cost: null }, { symbol: 'EDO0134', quantity: 10, value: 1000, valueCurrency: 'PLN', cost: null }] } as any)
+    const e: any = await importFile(file(SAMPLE)).catch(x => x)
+    expect(e.unknown[0].key).toMatch(KEY)
+    return { [e.unknown[0].key]: 'PKO|111' }
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  for (const [name, arm] of [
+    ['zapis bilansu', () => { const add = db.tx.add.bind(db.tx); vi.spyOn(db.tx, 'add').mockImplementation(((t: any, ...r: any[]) => t?.source === 'opening' ? Promise.reject(new Error('awaria bilansu')) : add(t, ...r)) as any) }],
+    ['zapis operacji', () => { vi.spyOn(db.tx, 'bulkAdd').mockImplementation((() => Promise.reject(new Error('awaria operacji'))) as any) }],
+  ] as [string, () => void][]) it(`awaria: ${name} – baza jak przed próbą; ponowienie zapisuje operacje i bilans bez duplikatów`, async () => {
+    const accounts = await prepare()
+    const start = await dump()
+    arm()
+    await expect(importFile(file(SAMPLE), { accounts, opening: ['PKO|111'] })).rejects.toThrow(/awaria/)
+    vi.restoreAllMocks()
+    expect(await dump()).toEqual(start)
+    const msg = await importFile(file(SAMPLE), { accounts, opening: ['PKO|111'] })
+    expect(msg).toContain('4 nowych operacji'); expect(msg).toContain('uzupełniono bilansem otwarcia z raportu')
+    const tx = await db.tx.toArray()
+    expect(tx.filter(t => t.source === 'csv')).toHaveLength(4)
+    // bilans: obligacje spoza pliku i gotówka; AAA (40 szt.) jest w pliku, więc nie wchodzi do bilansu drugi raz
+    expect(tx.filter(t => t.source === 'opening').map(t => t.symbol ?? 'gotówka').sort()).toEqual(['EDO0134', 'gotówka'])
+    const done = await dump()
+    expect(await importFile(file(SAMPLE), { opening: ['PKO|111'] })).toContain('0 nowych operacji')
+    expect((await dump()).tx).toEqual(done.tx)
+  })
+
+  it('świadomy import bez bilansu zapisuje same operacje', async () => {
+    const accounts = await prepare()
+    expect(await importFile(file(SAMPLE), { accounts })).not.toContain('bilansem')
+    expect((await db.tx.toArray()).map(t => t.source)).toEqual(['csv', 'csv', 'csv', 'csv'])
+  })
+})
+

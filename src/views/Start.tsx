@@ -1,8 +1,8 @@
 import { symLabel } from '../core/assetId'
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { setMeta } from '../db'
-import { createOpening, useLive } from '../model'
-import { createLinkOpening, importLinks, previewAccountChoice, previewUndo, undoImportLink, type ChoicePreview, type LinkRow } from '../importLink'
+import { useLive } from '../model'
+import { importLinks, previewAccountChoice, previewUndo, undoImportLink, UndoPlanChanged, type ChoicePreview, type LinkRow, type UndoPreview } from '../importLink'
 import { TEMPLATE, UnknownCsvLayout } from '../core/parsers/csv'
 import { TX_PL, type TxType } from '../core/types'
 import { zl, date } from '../fmt'
@@ -148,41 +148,83 @@ function ManualImport({ h }: { h: ManualHeld }) {
 /** #71: pliki dopisane do innych rachunków – cofnięcie samego powiązania, z podglądem wartości przed potwierdzeniem. */
 function ImportLinks() {
   const links = useLive<LinkRow[]>(importLinks, [])
-  const [ask, setAsk] = useState<{ from: string; to: string; now?: number; after?: number } | null>(null)
+  /** Otwarta karta cofnięcia: `p` – ostatni wyliczony podgląd (plan z odciskiem); `changed` – co zmieniło się względem poprzedniego podglądu. */
+  const [ask, setAsk] = useState<{ from: string; to: string; pick: number[]; p?: UndoPreview; changed?: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
+  const seq = useRef(0)
   if (!links?.length) return msg ? <p className="small" role="status">{msg}</p> : null
-  const open = async (l: LinkRow) => {
-    setMsg(''); setAsk({ from: l.from, to: l.to })
-    const p = await previewUndo(l.from, l.to).catch(() => null)
-    setAsk(a => (a && a.from === l.from && a.to === l.to ? { ...a, ...(p ?? {}) } : a))
+  const load = async (from: string, to: string, pick: number[], before?: UndoPreview, note?: string) => {
+    const n = ++seq.current
+    setAsk({ from, to, pick, changed: note ? [note] : undefined })
+    const p = await previewUndo(from, to, pick).catch(() => null)
+    if (n !== seq.current) return
+    if (!p) { setAsk(null); setMsg('⚠ Tego powiązania już nie ma – zostało cofnięte w innej karcie. Nic nie zmieniono.'); return }
+    setAsk({ from, to, pick: p.pick, p, changed: note ? [note, ...planDiff(before, p)] : undefined })
   }
   const undo = async (l: LinkRow) => {
+    const a = ask
+    if (!a?.p) return
     setBusy(true)
     try {
-      const r = await undoImportLink(l.from, l.to)
-      setMsg(`✓ Cofnięto dopisanie ${l.fromLabel} do „${l.toLabel}”: usunięto ${r.removed} operacji z pliku${r.opening ? ` i bilans otwarcia utworzony przy dopisaniu (${r.opening})` : ''}. Ręczny stan i pozostałe wpisy bez zmian.`)
-    } catch (e: any) { setMsg(`⚠ Nie cofnięto: ${String(e?.message ?? e)}`) }
-    setAsk(null); setBusy(false)
+      const r = await undoImportLink(l.from, l.to, a.p.pick, a.p.print)
+      setMsg(`✓ Cofnięto dopisanie ${l.fromLabel} do „${l.toLabel}”: usunięto ${r.removed} operacji z pliku${r.opening ? ` i bilans otwarcia utworzony przy dopisaniu (${r.opening})` : ''}.${r.left ? ` Na „${l.toLabel}” zostało ${r.left} operacji o niepewnym pochodzeniu – nadal liczą się na tym rachunku; import tego pliku na osobny rachunek zapyta o nie przed zapisem.` : ''} Ręczny stan i pozostałe wpisy bez zmian.`)
+      setAsk(null)
+    } catch (e: any) {
+      if (e instanceof UndoPlanChanged && !e.gone) await load(l.from, l.to, a.pick, a.p, 'Dane zmieniły się od wyświetlenia podglądu (np. w innej karcie). Nic nie zmieniono – poniżej nowy podgląd; sprawdź go i zdecyduj jeszcze raz.')
+      else { setMsg(`⚠ Nie cofnięto: ${String(e?.message ?? e)}`); setAsk(null) }
+    }
+    setBusy(false)
   }
   return (
     <details className="small" id="dopisane-pliki">
       <summary>Pliki dopisane do innych rachunków ({links.length})</summary>
       {msg && <p className="small" role="status">{msg}</p>}
-      {links.map(l => { const on = ask && ask.from === l.from && ask.to === l.to; return (
+      {links.map(l => { const on = ask && ask.from === l.from && ask.to === l.to, p = on ? ask!.p : undefined; return (
         <div key={l.from + '→' + l.to} className="small" data-link={l.from} style={{ marginBottom: 8 }}>
-          <p>Rachunek z pliku <b>{l.fromLabel}</b> jest dopisywany do „{l.toLabel}” od {date(l.at.slice(0, 10))}. Operacji z pliku: {l.ops}.{' '}
-            {!on && <button onClick={() => open(l)} disabled={busy}>Cofnij dopisanie…</button>}</p>
+          <p>Rachunek z pliku <b>{l.fromLabel}</b> jest dopisywany do „{l.toLabel}” od {date(l.at.slice(0, 10))}. Operacji dodanych wyłącznie przez ten plik: {l.ops}{l.unsure ? `, o niepewnym pochodzeniu: ${l.unsure}` : ''}.{' '}
+            {!on && <button onClick={() => { setMsg(''); void load(l.from, l.to, []) }} disabled={busy}>Cofnij dopisanie…</button>}</p>
           {on && <div className="held">
-            <p>Cofnięcie usunie {l.ops} {l.ops === 1 ? 'operację dopisaną' : 'operacji dopisanych'} z tego rachunku z pliku{l.openingOps ? ` oraz bilans otwarcia utworzony przy dopisaniu (wpisów: ${l.openingOps})` : ''} i zapomni przypisanie – następny import zapyta ponownie.
-              {l.openingOps ? ` Rachunek „${l.toLabel}” wróci do liczenia wprost z ręcznego stanu.` : l.kept ? ` Na „${l.toLabel}” zostaje ${l.kept} innych operacji; bilans otwarcia zostanie uzgodniony z ręcznym stanem.` : ''} Ręczny stan z opisami, inne operacje, korekty i pozostałe rachunki nie są zmieniane.</p>
-            <p data-undo-preview>Wartość portfela: dziś {ask!.now === undefined ? '…' : zl(ask!.now)}, po cofnięciu {ask!.after === undefined ? '…' : zl(ask!.after)}.</p>
-            <button onClick={() => setAsk(null)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
-            <button className="primary" onClick={() => undo(l)} disabled={busy}>Cofnij dopisanie</button>
+            {ask!.changed && <div className="small warn" role="alert" data-undo-changed>{ask!.changed.map((c, i) => <p key={i} className="small warn">{c}</p>)}</div>}
+            {!p ? <p data-undo-preview>Liczę podgląd…</p> : <>
+              <p>Cofnięcie usunie {p.sure.length} {p.sure.length === 1 ? 'operację dodaną' : 'operacji dodanych'} wyłącznie przez ten plik{p.pick.length ? ` oraz ${p.pick.length} ${p.pick.length === 1 ? 'zaznaczoną operację niepewną' : 'zaznaczone operacje niepewne'}` : ''}{p.openingOps ? `, a także bilans otwarcia utworzony przy dopisaniu (wpisów: ${p.openingOps})` : ''}{p.edits ? `, razem z korektami tych operacji (${p.edits})` : ''} i zapomni przypisanie – następny import zapyta ponownie.
+                {p.openingOps ? ` Rachunek „${l.toLabel}” wróci do liczenia wprost z ręcznego stanu.` : p.kept ? ` Na „${l.toLabel}” zostaje ${p.kept} innych operacji${p.openingAdjusted ? '; bilans otwarcia zostanie uzgodniony z ręcznym stanem' : ''}.` : ''} Ręczny stan z opisami, pozostałe operacje, ich korekty i inne rachunki nie są zmieniane.</p>
+              {p.sure.length > 0 && <details className="small" data-undo-sure><summary>Operacje do usunięcia ({p.sure.length})</summary>{p.sure.map(o => <div key={o.id}>{o.text}</div>)}</details>}
+              {p.uncertain.length > 0 && <div className="small" data-undo-unsure>
+                <p className="small warn">Operacje o niepewnym pochodzeniu ({p.uncertain.length}): zapis nie potwierdza, że dodał je wyłącznie ten plik (starsze dane albo ten sam wiersz był też w innym pliku). <b>Domyślnie zostają.</b> Zaznacz tylko te, które na pewno pochodzą z cofanego pliku. Niezaznaczone nadal liczą się na „{l.toLabel}” – ponowny import tego pliku na osobny rachunek policzyłby je drugi raz, dlatego aplikacja zapyta o nie przed zapisem.</p>
+                {p.uncertain.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={p.pick.includes(o.id)}
+                  onChange={e => void load(l.from, l.to, e.target.checked ? [...p.pick, o.id] : p.pick.filter(x => x !== o.id))} /> {o.text}{o.file ? ` (plik ${o.file})` : ''} – usuń</label>)}
+              </div>}
+              {p.openingStays > 0 && <p className="small" data-undo-opening-stays>Bilans otwarcia rachunku „{l.toLabel}” (wpisów: {p.openingStays}) zostaje: z zapisu nie wynika, czy powstał przy tym dopisaniu, czy został utworzony ręcznie. {p.openingAdjusted ? 'Zostanie uzgodniony z ręcznym stanem.' : ''} Możesz go usunąć na pulpicie lub w Transakcjach.</p>}
+              <p data-undo-preview>Wartość portfela: dziś {zl(p.now)}, po cofnięciu {zl(p.after)}.</p></>}
+            <button onClick={() => { seq.current++; setAsk(null) }} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+            <button className="primary" onClick={() => undo(l)} disabled={busy || !p}>Cofnij dopisanie</button>
           </div>}
         </div>) })}
     </details>
   )
+}
+
+/** Co zmieniło się między dwoma podglądami cofnięcia – do pokazania, gdy zatwierdzenie zostało wstrzymane. */
+function planDiff(a: UndoPreview | undefined, b: UndoPreview): string[] {
+  if (!a) return []
+  const out: string[] = []
+  const all = (p: UndoPreview) => new Map([...p.sure, ...p.uncertain].map(o => [o.id, o.text]))
+  const was = all(a), now = all(b)
+  const removal = (p: UndoPreview) => new Set([...p.sure.map(o => o.id), ...p.pick])
+  const ra = removal(a), rb = removal(b)
+  for (const [id, text] of now) {
+    if (!was.has(id)) out.push(`Nowa operacja${rb.has(id) ? ' do usunięcia' : ' o niepewnym pochodzeniu'}: ${text}.`)
+    else if (was.get(id) !== text) out.push(`Zmieniona operacja: było „${was.get(id)}”, jest „${text}”.`)
+    else if (ra.has(id) !== rb.has(id)) out.push(`${rb.has(id) ? 'Teraz do usunięcia' : 'Już nie do usunięcia'}: ${text}.`)
+  }
+  for (const [id, text] of was) if (!now.has(id)) out.push(`Operacji już nie ma: ${text}.`)
+  if (a.openingOps !== b.openingOps || a.openingStays !== b.openingStays || a.openingAdjusted !== b.openingAdjusted) out.push('Zmienił się bilans otwarcia rachunku docelowego.')
+  if (a.edits !== b.edits) out.push('Zmieniły się korekty usuwanych operacji.')
+  if (a.kept !== b.kept) out.push(`Liczba pozostałych operacji na rachunku: było ${a.kept}, jest ${b.kept}.`)
+  if (Math.abs(a.after - b.after) >= 0.005) out.push(`Wartość po cofnięciu: było ${zl(a.after)}, jest ${zl(b.after)}.`)
+  if (!out.length) out.push('Zmieniła się treść zapisanych wierszy objętych planem.')
+  return out
 }
 
 /** Każde pytanie o rachunek to osobna karta: ponowione pytanie o ten sam plik zaczyna od czystego stanu (bez zablokowanych przycisków i starego wyboru). */
@@ -207,7 +249,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     const targets = h.manual.filter(m => m.stateAsOf && !m.hasHistory).slice(0, 3).map(m => ({ key: m.key, label: m.label }))
     if (!targets.length) return
     void (async () => {
-      for (const u of h.unknown.filter(u => !u.noNumber && !u.conflict)) {
+      for (const u of h.unknown.filter(u => !u.noNumber && !u.conflict && !u.left)) {
         const p = await previewAccountChoice({ key: u.key, broker: u.broker, number: u.number, draft: h.draft.filter(t => t.account === u.key), targets }).catch(() => null)
         if (live) setPreview(prev => ({ ...prev, [u.key]: p }))
       }
@@ -219,12 +261,11 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     const imp = await import('../importer')
     const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.suggest ?? u.key]))
     try {
-      let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen, existed: h.existed })
+      // #72: bilans otwarcia zapisuje się razem z operacjami (jedna transakcja) – błąd nie zostawia części importu
       const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
-      if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
       // #71: dopisanie historii do rachunku liczonego dotąd z ręcznego stanu – bilans otwarcia od razu, żeby reszta stanu nie wypadła z sumy
-      const linked = fill ? h.unknown.filter(u => !u.noNumber && accounts[u.key] !== u.key && reconcilable(accounts[u.key])).map(u => ({ from: u.key, to: accounts[u.key] })) : []
-      if (linked.length && await createLinkOpening(linked)) msg += '; pozostałe pozycje ręcznego stanu uzupełniono bilansem otwarcia'
+      const linked = fill ? h.unknown.filter(u => !u.noNumber && accounts[u.key] !== u.key && reconcilable(accounts[u.key])).map(u => accounts[u.key]) : []
+      const msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen, existed: h.existed, opening: [...filled, ...linked] })
       importLog.release(h, '✓ ' + msg)
     }
     catch (e: any) {
@@ -239,6 +280,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
       {h.unknown.some(u => u.noNumber)
         ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – wskaż, którego rachunku dotyczy. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
         : h.unknown.some(u => u.appeared) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Od wyświetlenia poprzedniego pytania rachunek wskazany w pliku powstał w aplikacji (np. po imporcie w innej karcie), więc wcześniejszy wybór nie odpowiada już bieżącej sytuacji. Wybierz jeszcze raz, gdzie zapisać operacje.</p>
+        : h.unknown.some(u => u.left) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Dopisanie tego pliku do innego rachunku zostało cofnięte, ale część operacji tam pozostała. Te same wiersze zapisane teraz gdzie indziej policzyłyby się drugi raz – zdecyduj, co z nimi zrobić.</p>
         : h.unknown.every(u => u.conflict) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Operacje z tego pliku były wcześniej dopisywane do innego rachunku, a rachunek wskazany w pliku też istnieje. Wybierz, gdzie zapisać operacje – inaczej te same operacje mogłyby policzyć się dwa razy.</p>
         : <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>}
       {h.unknown.map(u => { const to = h.manual.find(m => m.key === (pick[u.key] ?? u.suggest)); return (
@@ -261,6 +303,12 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
             <p className="small warn">Rachunek „{a.label}” istnieje już w aplikacji (operacji: {a.ops}). {a.overlap.length > 0 ? `Wierszy tego pliku zapisanych już na nim: ${a.overlap.length}.` : 'Żaden wiersz tego pliku nie jest jeszcze na nim zapisany.'}</p>
             {a.overlap.length > 0 && other && <><p className="small">Wiersze już zapisane na „{a.label}” <b>nie zostaną dopisane</b> do „{other.label}”. Zaznacz tylko te, które są odrębnymi operacjami – zostaną zapisane drugi raz.</p>
               {a.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>}
+          </div>) })()}
+          {u.left && (() => { const c = u.left, back = (pick[u.key] ?? u.suggest ?? u.key) === c.key; return (<div className="small" data-left={u.key}>
+            <p className="small warn">Na rachunku „{c.label}” po cofnięciu dopisania zostały operacje zbieżne z {c.overlap.length} {c.overlap.length === 1 ? 'wierszem' : 'wierszami'} tego pliku. Nadal liczą się na „{c.label}”.</p>
+            {back ? <p className="small">Wiersze już zapisane na „{c.label}” zostaną rozpoznane i nie dopiszą się drugi raz.</p>
+              : <><p className="small">Te wiersze <b>nie zostaną zapisane</b> drugi raz. Zaznacz tylko te, które są odrębnymi operacjami. Jeśli wpisy na „{c.label}” są zbędne, usuń je tam (Transakcje) albo anuluj i cofnij je przed importem.</p>
+                {c.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>}
           </div>) })()}
           {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}
