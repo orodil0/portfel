@@ -64,7 +64,7 @@ test('T02: dopisanie do ręcznego rachunku z bilansem – 10 000 zł od razu i p
   await tab(page, /Więcej/)
   await page.locator('#dopisane-pliki summary').click()
   const link = page.locator('[data-link="Fundusz|B"]')
-  await expect(link).toContainText('Operacji z pliku: 2')
+  await expect(link).toContainText('Operacji dodanych wyłącznie przez ten plik: 2')
   await link.getByRole('button', { name: /Cofnij dopisanie…/ }).click()
   await expect(link.locator('[data-undo-preview]')).toHaveText('Wartość portfela: dziś 10 000,00 zł, po cofnięciu 10 000,00 zł.')
   await link.getByRole('button', { name: 'Cofnij dopisanie', exact: true }).click()

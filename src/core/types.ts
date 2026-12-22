@@ -42,6 +42,11 @@ export interface Tx {
   clock?: 'pl'
   /** #71: rachunek z pliku (broker|numer), gdy wiersz CSV został dopisany do innego rachunku – pozwala cofnąć samo powiązanie. */
   origin?: string
+  /**
+   * #71: skrót treści pliku, który jako JEDYNY dodał ten wpis przy dopisaniu do innego rachunku. Zapisywany razem z wpisem;
+   * usuwany trwale, gdy ten sam wpis rozpozna plik o innej treści. Brak = pochodzenie niepewne – cofnięcie powiązania nie usuwa wpisu samo.
+   */
+  linked?: string
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */
