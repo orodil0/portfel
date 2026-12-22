@@ -197,7 +197,10 @@ export class TaxEngine {
     return [...m.values()]
   }
 
+  /** Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot. */
   simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = new Date().toISOString()) {
+    if (!Number.isFinite(qty) || qty <= 0) throw new RangeError('Ilość do sprzedaży musi być liczbą większą od zera.')
+    if (!Number.isFinite(price) || price < 0) throw new RangeError('Cena sprzedaży musi być liczbą nie mniejszą od zera.')
     const q = this.lots.get(`${account}§${symbol}`) ?? []
     let need = qty, cost = 0
     const used: { date: string; qty: number; cost: number }[] = []
