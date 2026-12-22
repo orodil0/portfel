@@ -57,6 +57,9 @@ function splitLine(line: string, d: string): string[] {
   return out
 }
 
+/** Plik tekstowy bez kolumn szablonu: układ nieznany – ekran importu proponuje ręczne mapowanie (src/mapping). */
+export class UnknownCsvLayout extends Error {}
+
 export interface CsvRow extends Omit<Tx, 'account' | 'source'> { broker: string; number: string
   /** A01: kwota z pliku, gdy wpłata albo wypłata miała znak przeciwny do typu i została zapisana ze znakiem typu. */
   signFixed?: number
@@ -69,7 +72,7 @@ export function parseCsv(text: string): CsvRow[] {
   const d = (lines[0].match(/;/g)?.length ?? 0) >= (lines[0].match(/,/g)?.length ?? 0) ? ';' : ','
   const head = splitLine(lines[0], d).map(h => h.trim().toLowerCase())
   const miss = ['data', 'rachunek', 'typ', 'waluta'].filter(c => !head.includes(c))
-  if (miss.length) throw new Error(`Brak kolumn w CSV: ${miss.join(', ')}. Użyj szablonu.`)
+  if (miss.length) throw new UnknownCsvLayout(`Brak kolumn w CSV: ${miss.join(', ')}. Użyj szablonu.`)
   // Jedna wadliwa operacja zatrzymuje cały plik – z listą wierszy do poprawienia (nic nie jest zapisywane częściowo).
   const errors: string[] = []
   const rows = lines.slice(1).flatMap((l, i): CsvRow[] => {

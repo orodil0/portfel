@@ -1,13 +1,21 @@
 import { symLabel } from '../core/assetId'
-import { useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useState, useSyncExternalStore } from 'react'
 import { setMeta } from '../db'
 import { createOpening } from '../model'
-import { TEMPLATE } from '../core/parsers/csv'
+import { TEMPLATE, UnknownCsvLayout } from '../core/parsers/csv'
 import { TX_PL, type TxType } from '../core/types'
 import { zl, date } from '../fmt'
-import { reloadForNewVersion } from '../reload'
+import { BUILD, reloadForNewVersion } from '../reload'
+import { canRead } from '../mapping/read'
 import { ColumnMappingCard, type MappingHeld } from '../ui/ColumnMapping'
 import { download, downloadBackup } from './shared'
+
+/** Kreator ręcznego mapowania (src/mapping) – ładowany dopiero, gdy użytkownik dostanie taką propozycję. */
+const ManualMapping = lazy(() => import('../mapping').then(m => ({ default: m.ManualMapping })))
+/** Plik o nieznanym układzie czekający na ręczne mapowanie. */
+type ManualHeld = { file: File; reason: string }
+/** Rozszerzenia, które importer próbuje rozpoznać sam; pozostałe pliki tabelaryczne (np. .tsv) od razu dostają propozycję mapowania. */
+const KNOWN_EXT = /\.(xlsx|pdf|csv|txt)$/i
 
 /* ------------------------------------------------------------------ start */
 export function Welcome() {
@@ -35,7 +43,7 @@ export function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
-type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld
+type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld | ManualHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = []
   const subs = new Set<() => void>()
@@ -71,6 +79,8 @@ async function importFiles(picked: File[]) {
       if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
       const msg = String(e?.message ?? e)
+      // plik tabelaryczny o nieznanym układzie: zamiast samego błędu – propozycja ręcznego mapowania
+      if (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))) { importLog.hold({ file: f, reason: 'nieznany układ kolumn' }); out.push(`⏸ ${f.name}: nie rozpoznano układu pliku – możesz wskazać kolumny ręcznie (poniżej), nic nie zmieniono`); continue }
       await imp.recordFileFailure(f, msg).catch(() => {})
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
     }
@@ -88,7 +98,7 @@ export function ImportLog() {
     <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
-      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
+      {held.map(h => 'reason' in h ? <ManualImport key={h.file.name + h.file.size} h={h} /> : 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )
 }
@@ -108,7 +118,30 @@ function MappingImport({ h }: { h: MappingHeld }) {
     await imp.recordFileFailure(h.file, h.need.recognized ? 'nietypowy układ kolumn – pominięty przez użytkownika' : 'nierozpoznany format pliku').catch(() => {})
     importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (wpis w Transakcje › Do poprawy)`)
   }
-  return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
+  return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} onManual={() => importLog.hold({ file: h.file, reason: 'nieznany format' })} />
+}
+
+/** Ręczne mapowanie pliku o nieznanym układzie: kreator czyta plik, a zapis wykonuje zwykły import (plik w układzie szablonu). */
+function ManualImport({ h }: { h: ManualHeld }) {
+  /** Import przejęty przez kartę decyzji (pytanie o rachunek) – zamknięcie kreatora nie jest wtedy pominięciem pliku. */
+  const [handed, setHanded] = useState(false)
+  const close = async (msg?: string) => {
+    if (msg) return importLog.release(h, `✓ ${h.file.name}: ${msg}`)
+    if (handed) return importLog.release(h, `⏸ ${h.file.name}: mapowanie przyjęte, import czeka na wybór rachunku`)
+    const imp = await import('../importer')
+    await imp.recordFileFailure(h.file, 'nierozpoznany układ pliku – ręczne mapowanie pominięte').catch(() => {})
+    importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (wpis w Transakcje › Do poprawy)`)
+  }
+  return (
+    <Suspense fallback={<div className="held small muted">Wczytuję kreator mapowania…</div>}>
+      <ManualMapping file={h.file} reason={h.reason} build={BUILD}
+        importFile={async f => (await import('../importer')).importFile(f)}
+        readXlsx={async f => (await (await import('read-excel-file/universal-single-thread')).default(f)) as unknown as { sheet: string; data: unknown[][] }[]}
+        // pytanie o rachunek albo o zastąpienie historii: przejmują je istniejące karty decyzji
+        onHeld={e => { if (!(e instanceof Error) || !('unknown' in e || 'risk' in e)) return false; importLog.hold(e as Held); setHanded(true); return true }}
+        onClose={close} />
+    </Suspense>
+  )
 }
 
 /** Każde pytanie o rachunek to osobna karta: ponowione pytanie o ten sam plik zaczyna od czystego stanu (bez zablokowanych przycisków i starego wyboru). */
