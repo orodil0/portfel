@@ -144,10 +144,10 @@ test('dywidendy do kosztu zakupu po częściowej sprzedaży: adnotacja zamiast �
   }))
   await page.reload()
   await expect(cell()).toContainText('150,0%')
-  await expect(cell()).toContainText('w tym wypłaty sprzed sprzedaży części akcji')
+  await expect(cell()).toContainText('w tym wypłaty z dnia sprzedaży lub wcześniejsze')
   await expect(cell()).not.toContainText('koszt odzyskany')
   await expect(cell()).not.toContainText('dywidendy ≥ koszt')
   // po przeładowaniu to samo, dane zapisane w bazie
   await page.reload()
-  await expect(cell()).toContainText('w tym wypłaty sprzed sprzedaży części akcji')
+  await expect(cell()).toContainText('w tym wypłaty z dnia sprzedaży lub wcześniejsze')
 })
