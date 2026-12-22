@@ -45,6 +45,43 @@ describe('#135: aktualność kopii', () => {
       expect(await backupCurrent()).toBe(false)
     }
   })
+  it('weryfikacja f73a015: zmiana treści wiersza źródłowego pod tym samym kluczem unieważnia kopię', async () => {
+    await db.tx.add(TX)
+    await db.raw.put({ key: 'A|1:cash:1', account: 'A|1', kind: 'cash', data: { amount: 200 } } as any)
+    await markBackup()
+    expect(await backupCurrent()).toBe(true)
+    await db.raw.put({ key: 'A|1:cash:1', account: 'A|1', kind: 'cash', data: { amount: 300 } } as any)
+    expect(await backupCurrent()).toBe(false)
+    await db.raw.put({ key: 'A|1:cash:1', account: 'A|1', kind: 'cash', data: { amount: 200 } } as any)
+    expect(await backupCurrent()).toBe(true)
+  })
+  it('weryfikacja f73a015: częściowe przywrócenie (plik bez sekcji cen, „zostaw lokalne”) kasuje potwierdzenie kopii – także gdy plik niczego nie zmienia; pełne przywrócenie i nowa kopia je odtwarzają', async () => {
+    const { exportAll, importAll, getMeta } = await import('../src/db')
+    await db.tx.add(TX)
+    await db.accounts.put({ key: 'A|1', broker: 'A', number: '1', label: 'A 1', wrapper: 'Zwykły' } as any)
+    await db.raw.put({ key: 'A|1:cash:1', account: 'A|1', kind: 'cash', data: { amount: 200 } } as any)
+    await saveManualPrice('AAA.PL', 12, 'PLN')
+    await markBackup()
+    const full = JSON.parse(JSON.stringify(await exportAll()))
+    // plik częściowy: ten sam klucz wiersza, inna kwota, bez sekcji cen
+    const { prices: _p, ...rest } = full
+    const partial = { ...rest, raw: [{ ...full.raw[0], data: { amount: 300 } }] }
+    await importAll(partial, { missing: 'keep' })
+    expect((await db.raw.get('A|1:cash:1') as any).data.amount).toBe(300)
+    expect((await db.prices.get('AAA.PL'))!.price).toBe(12) // cena lokalna zachowana
+    expect(await getMeta('lastBackup', null)).toBeNull()
+    expect(await backupCurrent()).toBe(false)
+    // częściowe przywrócenie pliku o identycznej treści też wymaga nowej pełnej kopii
+    await markBackup()
+    await importAll((({ prices: _x, ...r }) => r)(JSON.parse(JSON.stringify(await exportAll()))), { missing: 'keep' })
+    expect(await backupCurrent()).toBe(false)
+    // pełna kopia bieżącego stanu
+    await markBackup()
+    expect(await backupCurrent()).toBe(true)
+    // pełne przywrócenie pliku oznacza kopię (dane = plik)
+    await importAll(full)
+    expect(await backupCurrent()).toBe(true)
+  })
   it('znacznik kopii sprzed tej zmiany pozostaje zgodny, gdy dodatkowe sekcje są puste', async () => {
     await db.tx.add(TX)
     const { digestOf } = await import('../src/core/backupState')

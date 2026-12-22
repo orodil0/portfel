@@ -54,10 +54,12 @@ export const FEED_PRICE_SOURCE = 'notowania'
  * A05: bieżący odcisk danych – wszystko, co wchodzi do kopii i czego nie da się odtworzyć z sieci: operacje, rachunki, stany, straty,
  * ustawienia oraz (#135) ceny wpisane ręcznie lub z raportów, rejestr problemów, dzienne wyceny z raportów i lista zaimportowanych danych źródłowych.
  * Ceny z pliku notowań i pamięci podręczne są poza odciskiem: ich odświeżenie nie czyni kopii nieaktualną.
+ * Dane źródłowe importu wchodzą z TREŚCIĄ wierszy, nie tylko z kluczami: zmiana kwoty pod tym samym kluczem (nowszy plik, częściowe
+ * przywrócenie) też czyni kopię nieaktualną (#135, weryfikacja f73a015).
  */
 export async function dataPrint(): Promise<DataPrint & { ids: number[] }> {
   const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
-    db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toCollection().primaryKeys()])
+    db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toArray()])
   const ids = tx.map(t => t.id!)
   const kept = prices.filter(p => p.source !== FEED_PRICE_SOURCE)
   const parts: unknown[] = [tx, accounts, snapshots, losses, settings.filter(Boolean)]
@@ -170,6 +172,9 @@ export async function importAll(d: unknown, opt: RestoreOptions = {}) {
   // A05: po przywróceniu dane na urządzeniu są takie jak w pliku – kopia istnieje, z datą jej wykonania
   // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
   if (chk.settings && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
+  // #135: przywrócenie niepełne (brak sekcji albo ustawień w pliku) – dane na urządzeniu nie odpowiadają już żadnemu jednemu plikowi.
+  // Wcześniejsze potwierdzenie kopii przestaje obowiązywać do czasu zapisania pełnej kopii bieżącego stanu, także po przeładowaniu.
+  else await db.meta.bulkDelete(['lastBackup', 'backupPending'])
   return chk
 }
 export async function wipe() { await db.delete(); location.reload() }

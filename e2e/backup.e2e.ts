@@ -78,6 +78,66 @@ test.describe('#135: kopia jest „wykonana” dopiero po potwierdzonym zapisie 
   })
 })
 
+test('#135 (weryfikacja f73a015): częściowe przywrócenie pliku ze zmienioną treścią wiersza źródłowego i bez sekcji cen blokuje nadanie identyfikatorów do zapisania pełnej kopii – także po przeładowaniu', async ({ page }) => {
+  const RAW = { key: `${A.key}:cash:1`, account: A.key, kind: 'cash', data: { amount: 200 } }
+  await start(page, { ...data(), raw: [RAW], prices: [{ symbol: 'XYZ', price: 100, currency: 'PLN', asOf: '2026-12-17', source: 'ręcznie' }] })
+  const card = page.locator('#aktywa-kwotowe')
+  const step1 = card.getByRole('button', { name: /1\. Pobierz kopię danych/ }), step2 = card.getByRole('button', { name: /2\. Nadaj identyfikatory/ })
+  await saveMode(page, 'ok')
+  await step1.click()
+  await expect(step2).toBeEnabled()
+  const full = await written(page), mark = await meta(page, 'lastBackup')
+  expect(full.raw).toEqual([RAW])
+  // drugi plik: ten sam klucz wiersza, inna kwota, bez sekcji cen
+  const { prices: _prices, ...rest } = full
+  const partial = { ...rest, raw: [{ ...RAW, data: { amount: 300 } }] }
+  await tab(page, /Więcej/)
+  await page.locator('input[type=file][accept=".json"]').setInputFiles({ name: 'czesciowa.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(partial)) })
+  const preview = page.locator('.card.warn', { hasText: 'Przywrócić kopię?' })
+  await preview.getByRole('radio', { name: /zostaw lokalne/ }).check()
+  await preview.getByRole('button', { name: 'Przywróć', exact: true }).click()
+  await expect(preview).toHaveCount(0)
+  // zapisane dane: nowa kwota, cena lokalna zachowana, potwierdzenie kopii skasowane
+  const s = await state(page)
+  expect(s.raw).toEqual([{ ...RAW, data: { amount: 300 } }])
+  expect(s.prices).toHaveLength(1)
+  expect(mark).toBeTruthy()
+  expect(await meta(page, 'lastBackup')).toBeUndefined()
+  // ekran po przeładowaniu: krok 2 zablokowany, stan kopii nie pokazuje dawnej kopii jako aktualnej
+  await page.reload()
+  await expect(page.locator('.app')).toBeVisible()
+  await expect(step1).toBeVisible()
+  await expect(step2).toBeDisabled()
+  expect((await state(page)).snapshots[0]).toMatchObject({ positions: [{ symbol: 'ABC' }] })
+  // pełna kopia bieżącego stanu odblokowuje – plik zawiera nową kwotę i cenę lokalną
+  await saveMode(page, 'ok')
+  await step1.click()
+  await expect(step2).toBeEnabled()
+  const fresh = await written(page)
+  expect(fresh.raw[0].data.amount).toBe(300)
+  expect(fresh.prices).toHaveLength(1)
+  await page.reload()
+  await expect(step2).toBeEnabled()
+  await step2.click()
+  await expect(card).toContainText('Nadano identyfikatory: 1.')
+})
+
+test('#135: zmiana treści wiersza źródłowego pod tym samym kluczem w drugiej karcie blokuje nadanie identyfikatorów w pierwszej', async ({ page, context }) => {
+  const RAW = { key: `${A.key}:cash:1`, account: A.key, kind: 'cash', data: { amount: 200 } }
+  await start(page, { ...data(), raw: [RAW] })
+  const card = page.locator('#aktywa-kwotowe')
+  const step2 = card.getByRole('button', { name: /2\. Nadaj identyfikatory/ })
+  await saveMode(page, 'ok')
+  await card.getByRole('button', { name: /1\. Pobierz kopię danych/ }).click()
+  await expect(step2).toBeEnabled()
+  const second = await context.newPage()
+  await second.goto('./')
+  await seed(second, { raw: [{ ...RAW, data: { amount: 300 } }] })
+  await second.close()
+  await page.reload()
+  await expect(step2).toBeDisabled()
+})
+
 test.describe('#20: odtworzenie kopii nie zmienia danych, dopóki plik nie przejdzie kontroli', () => {
   const restoreInput = (page: import('@playwright/test').Page) => page.locator('input[type=file][accept=".json"]')
   const file = (name: string, body: string) => ({ name, mimeType: 'application/json', buffer: Buffer.from(body) })
