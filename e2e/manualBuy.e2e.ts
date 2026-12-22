@@ -37,12 +37,14 @@ test('„Zapisz zakup bez wpłaty” zapisuje sam zakup; „Popraw dane” nicze
   expect((await read(page, 'tx')).length).toBe(1)
   await form.getByLabel('Ilość').fill('4') // 400 zł z 500 zł – wystarcza
   await form.getByRole('button', { name: /^Zapisz/ }).click()
+  await expect(page.locator('.card.saved')).toContainText('Zapisano')
   await expect(page.locator('#brak-gotowki')).toHaveCount(0)
   expect((await read(page, 'tx')).filter(r => r.type === 'BUY').length).toBe(1)
   // teraz zostało 100 zł: kolejny zakup 2 × 100 pyta, a zapis bez wpłaty dodaje tylko zakup
   const f2 = await fill(page, '2', '100')
   await f2.getByRole('button', { name: /^Zapisz/ }).click()
   await page.locator('#brak-gotowki').getByRole('button', { name: 'Zapisz zakup bez wpłaty' }).click()
+  await expect(page.locator('.card.saved')).toContainText('Zapisano')
   const rows = await read(page, 'tx')
   expect(rows.filter(r => r.type === 'DEPOSIT').length).toBe(1)
   expect(rows.filter(r => r.type === 'BUY').length).toBe(2)
