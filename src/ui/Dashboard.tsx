@@ -14,7 +14,7 @@ import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, rep
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
-import { trendRange } from '../core/trendRange'
+import { pricedFrom, trendRange } from '../core/trendRange'
 import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
@@ -131,9 +131,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const seriesTx = useMemo(() => bonds.length ? [...m.tx, ...bondTx(bonds)] : m.tx, [m.tx, bonds])
   const firstBond = bonds.map(l => l.bought).sort()[0]
   // #93: sama gotówka (operacje bez papierów) nie potrzebuje notowań – jej historia liczy się od pierwszej operacji
-  const needQuotes = useMemo(() => m.tx.some(t => keep(t.account) && !!t.symbol && (t.type === 'BUY' || t.type === 'SELL')), [m.tx, keep])
-  if (data && (coverage || firstRep || (hasTx && !needQuotes))) {
-    const { earliest, cov } = trendRange({ today, firstTx: hasTx ? firstTx : undefined, priced: needQuotes, coverage, firstRep, firstBond })
+  // pozycja kupiona i sprzedana tego samego dnia nie zostawia sztuk na koniec dnia – ceny są potrzebne dopiero od pierwszego dnia z papierami
+  const held = useMemo(() => pricedFrom(m.tx, keep), [m.tx, keep])
+  let unquotedFrom: string | undefined
+  if (data && (coverage || firstRep || hasTx)) {
+    const range = trendRange({ today, firstTx: hasTx ? firstTx : undefined, pricedFrom: held.from, coverage, firstRep, firstBond })
+    const { earliest, cov } = range
+    unquotedFrom = range.unquotedFrom
     const days = PERIODS.find(p => p[0] === period)![1]
     want = customFrom ?? (days === -1 ? `${today.slice(0, 4)}-01-01` : days ? addDays(today, -days) : earliest)
     from = want < earliest ? earliest : want
@@ -277,7 +281,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
         <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
           onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
-    {clamp && <p className="small warn">⚠ {clamp}</p>}</>)
+    {clamp && <p className="small warn">⚠ {clamp}</p>}
+    {unquotedFrom && unquotedFrom > from && <p className="small" data-unquoted={unquotedFrom}>Od {dayPl(unquotedFrom)} w portfelu są papiery bez notowań historycznych ({[...held.symbols].slice(0, 5).map(symLabel).join(', ')}{held.symbols.size > 5 ? '…' : ''}). Wcześniejsze wartości są pełne (gotówka i wyceny z raportów); od tego dnia wartość tych papierów to szacunek – od kosztu zakupu do dzisiejszej ceny, a bez tej ceny po koszcie – nigdy zero.</p>}</>)
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
