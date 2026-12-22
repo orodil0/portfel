@@ -1,7 +1,8 @@
 import { symLabel } from '../core/assetId'
-import { useState, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { setMeta } from '../db'
-import { createOpening } from '../model'
+import { createOpening, useLive } from '../model'
+import { createLinkOpening, importLinks, previewAccountChoice, previewUndo, undoImportLink, type ChoicePreview, type LinkRow } from '../importLink'
 import { TEMPLATE } from '../core/parsers/csv'
 import { TX_PL, type TxType } from '../core/types'
 import { zl, date } from '../fmt'
@@ -111,6 +112,46 @@ function MappingImport({ h }: { h: MappingHeld }) {
   return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
 }
 
+/** #71: pliki dopisane do innych rachunków – cofnięcie samego powiązania, z podglądem wartości przed potwierdzeniem. */
+function ImportLinks() {
+  const links = useLive<LinkRow[]>(importLinks, [])
+  const [ask, setAsk] = useState<{ from: string; to: string; now?: number; after?: number } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  if (!links?.length) return msg ? <p className="small" role="status">{msg}</p> : null
+  const open = async (l: LinkRow) => {
+    setMsg(''); setAsk({ from: l.from, to: l.to })
+    const p = await previewUndo(l.from, l.to).catch(() => null)
+    setAsk(a => (a && a.from === l.from && a.to === l.to ? { ...a, ...(p ?? {}) } : a))
+  }
+  const undo = async (l: LinkRow) => {
+    setBusy(true)
+    try {
+      const r = await undoImportLink(l.from, l.to)
+      setMsg(`✓ Cofnięto dopisanie ${l.fromLabel} do „${l.toLabel}”: usunięto ${r.removed} operacji z pliku${r.opening ? ` i bilans otwarcia utworzony przy dopisaniu (${r.opening})` : ''}. Ręczny stan i pozostałe wpisy bez zmian.`)
+    } catch (e: any) { setMsg(`⚠ Nie cofnięto: ${String(e?.message ?? e)}`) }
+    setAsk(null); setBusy(false)
+  }
+  return (
+    <details className="small" id="dopisane-pliki">
+      <summary>Pliki dopisane do innych rachunków ({links.length})</summary>
+      {msg && <p className="small" role="status">{msg}</p>}
+      {links.map(l => { const on = ask && ask.from === l.from && ask.to === l.to; return (
+        <div key={l.from + '→' + l.to} className="small" data-link={l.from} style={{ marginBottom: 8 }}>
+          <p>Rachunek z pliku <b>{l.fromLabel}</b> jest dopisywany do „{l.toLabel}” od {date(l.at.slice(0, 10))}. Operacji z pliku: {l.ops}.{' '}
+            {!on && <button onClick={() => open(l)} disabled={busy}>Cofnij dopisanie…</button>}</p>
+          {on && <div className="held">
+            <p>Cofnięcie usunie {l.ops} {l.ops === 1 ? 'operację dopisaną' : 'operacji dopisanych'} z tego rachunku z pliku{l.openingOps ? ` oraz bilans otwarcia utworzony przy dopisaniu (wpisów: ${l.openingOps})` : ''} i zapomni przypisanie – następny import zapyta ponownie.
+              {l.openingOps ? ` Rachunek „${l.toLabel}” wróci do liczenia wprost z ręcznego stanu.` : l.kept ? ` Na „${l.toLabel}” zostaje ${l.kept} innych operacji; bilans otwarcia zostanie uzgodniony z ręcznym stanem.` : ''} Ręczny stan z opisami, inne operacje, korekty i pozostałe rachunki nie są zmieniane.</p>
+            <p data-undo-preview>Wartość portfela: dziś {ask!.now === undefined ? '…' : zl(ask!.now)}, po cofnięciu {ask!.after === undefined ? '…' : zl(ask!.after)}.</p>
+            <button onClick={() => setAsk(null)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+            <button className="primary" onClick={() => undo(l)} disabled={busy}>Cofnij dopisanie</button>
+          </div>}
+        </div>) })}
+    </details>
+  )
+}
+
 /** Każde pytanie o rachunek to osobna karta: ponowione pytanie o ten sam plik zaczyna od czystego stanu (bez zablokowanych przycisków i starego wyboru). */
 const heldIds = new WeakMap<object, number>()
 let heldSeq = 0
@@ -124,6 +165,22 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
   const [fill, setFill] = useState(true)
   /** #71 B: wiersze zbieżne z dawnym celem, które użytkownik jawnie uznał za odrębne – domyślnie żaden. */
   const [distinct, setDistinct] = useState<string[]>([])
+  /** Rachunek liczony dziś wprost z ręcznego stanu: dopisanie historii wymaga bilansu otwarcia, inaczej reszta stanu wypada z sumy. */
+  const reconcilable = (key: string) => h.manual.some(m => m.key === key && m.stateAsOf && !m.hasHistory)
+  /** #71: porównanie wycen dla każdego wyboru – liczone przed zapisem na danych tymczasowych. */
+  const [preview, setPreview] = useState<Record<string, ChoicePreview | null>>({})
+  useEffect(() => {
+    let live = true
+    const targets = h.manual.filter(m => m.stateAsOf && !m.hasHistory).slice(0, 3).map(m => ({ key: m.key, label: m.label }))
+    if (!targets.length) return
+    void (async () => {
+      for (const u of h.unknown.filter(u => !u.noNumber && !u.conflict)) {
+        const p = await previewAccountChoice({ key: u.key, broker: u.broker, number: u.number, draft: h.draft.filter(t => t.account === u.key), targets }).catch(() => null)
+        if (live) setPreview(prev => ({ ...prev, [u.key]: p }))
+      }
+    })()
+    return () => { live = false }
+  }, [h])
   const run = async () => {
     setBusy(true)
     const imp = await import('../importer')
@@ -132,6 +189,9 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
       let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen, existed: h.existed })
       const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
       if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
+      // #71: dopisanie historii do rachunku liczonego dotąd z ręcznego stanu – bilans otwarcia od razu, żeby reszta stanu nie wypadła z sumy
+      const linked = fill ? h.unknown.filter(u => !u.noNumber && accounts[u.key] !== u.key && reconcilable(accounts[u.key])).map(u => ({ from: u.key, to: accounts[u.key] })) : []
+      if (linked.length && await createLinkOpening(linked)) msg += '; pozostałe pozycje ręcznego stanu uzupełniono bilansem otwarcia'
       importLog.release(h, '✓ ' + msg)
     }
     catch (e: any) {
@@ -171,7 +231,15 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
           </div>) })()}
           {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}
-          {!u.noNumber && to?.stateAsOf && !to.hasHistory && <p className="small warn">Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}). Po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli: różnice zobaczysz w banerze uzgodnienia i tam jednym przyciskiem utworzysz bilans otwarcia dla pozycji, których nie ma w pliku. Do tego czasu pozycje spoza pliku nie wejdą do wartości portfela.</p>}
+          {!u.noNumber && preview[u.key] && (() => { const p = preview[u.key]!, chosen = pick[u.key] ?? u.suggest ?? u.key; return (
+            <div className="scroll" data-preview={u.key}><table className="t small"><caption className="l small">Wartość portfela po imporcie – porównanie przed zapisem (dziś: {zl(p.now)})</caption>
+              <thead><tr><th className="l">Wybór</th><th>Wartość portfela</th><th className="l">Uwagi</th></tr></thead>
+              <tbody>
+                <tr data-choice="separate" className={chosen === u.key ? 'sel' : undefined}><td className="l">Nowy, osobny rachunek – odrębne inwestycje</td><td className="r">{zl(p.separate)}</td><td className="l">{Math.abs(p.separate - p.now) >= 0.005 ? `${p.separate > p.now ? '+' : '−'}${zl(Math.abs(p.separate - p.now))} względem dziś; jeśli to ta sama inwestycja, policzy się dwa razy` : ''}</td></tr>
+                {p.targets.map(t => <tr key={t.key} data-choice={t.key} className={chosen === t.key ? 'sel' : undefined}><td className="l">Dopisz do „{t.label}” z bilansem otwarcia – ta sama inwestycja</td><td className="r">{zl(t.reconciled)}</td>
+                  <td className="l">bez bilansu: {zl(t.joined)}, bo {zl(t.excluded)} z ręcznego stanu czasowo wypada z sumy</td></tr>)}
+              </tbody></table></div>) })()}
+          {!u.noNumber && to?.stateAsOf && !to.hasHistory && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie utwórz bilans otwarcia dla pozycji ręcznego stanu, których nie ma w pliku (zalecane). Rachunek „{to.label}” jest dziś liczony wprost z ręcznego stanu ({to.positions} poz., {date(to.stateAsOf)}); po dopisaniu historii będzie liczony z operacji, a stan posłuży do kontroli. Bez bilansu pozycje spoza pliku nie wejdą do wartości portfela, dopóki nie klikniesz „Utwórz bilans” na pulpicie. Dopisanie można potem cofnąć w „Pliki dopisane do innych rachunków” – ręczny stan i jego opisy nie są zmieniane.</label>}
         </div>) })}
       <p className="muted">{h.unknown.some(u => u.noNumber) ? 'Ponowny import tych samych zleceń trafi na ten sam rachunek bez pytania; nowy plik zapyta ponownie.' : 'Wybór zostanie zapamiętany: ponowny import tego rachunku trafi w to samo miejsce bez pytania.'}</p>
       <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
@@ -259,6 +327,7 @@ export function ImportBox() {
           <button className="primary" onClick={run} disabled={busy || staged.some(s => s.label === undefined)}>Zaimportuj ({staged.length})</button>
         </div>
       </div>}
+      <ImportLinks />
       <details className="small">
         <summary>Skąd wziąć pliki?</summary>
         <p><b>XTB:</b> xStation → Moje konto → Historia → Eksport do Excel (każdy rachunek osobno, najdłuższy okres).</p>

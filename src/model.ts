@@ -231,7 +231,7 @@ export function reconcile(m: Model): ReconRow[] {
 export const reconIssues = (rows: ReconRow[]) => rows.filter(r => r.symbol === null ? Math.abs(r.diff) >= 0.01 : r.diff > 1e-9 || r.gap || r.diff < -1e-9)
 
 /** Zapisuje zmiany bilansu otwarcia. Zwraca liczbę zmienionych wpisów. */
-async function applyOpening(c: OpeningChanges) {
+export async function applyOpening(c: OpeningChanges) {
   const n = c.add.length + c.update.length + c.remove.length
   if (!n) return 0
   await db.transaction('rw', db.tx, async () => {
@@ -244,6 +244,8 @@ async function applyOpening(c: OpeningChanges) {
 
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
+/** Operacje po ręcznych korektach, z podanych danych (bez odczytu bazy) – dla przeliczeń próbnych. */
+export const editTx = (tx: Tx[], data: Pick<ModelData, 'settings'>) => bookTx(applyTxEdits(tx, (data.settings.txEdits as Record<string, TxEdit>) ?? {}))
 async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
 
 /** Dane, których dotyczy zmiana symbolu aktywa kwotowego (#106 B): stany, operacje i ustawienia z kluczem symbolu. */

@@ -72,7 +72,7 @@ describe('#72: równoległe importy i mapa przypisań', () => {
     await Promise.all(db.tables.map(t => t.clear())); await db.accounts.bulkPut([A, B] as any)
     await (won[0] === A.key ? importFile(X(), { accounts: { 'X|1': A.key } }) : importFile(X2(), { accounts: { 'X|1': B.key } }))
     const alone = await dump()
-    const strip = (d: any) => ({ ...d, tx: d.tx.map(({ id: _id, batch: _b, ...t }: any) => t), issues: d.issues.map(({ id: _id, ...x }: any) => x) })
+    const strip = (raw: any) => { const d = JSON.parse(JSON.stringify(raw).replace(/"at":"[^"]+","batches"/g, '"at":"","batches"')); return { ...d, tx: d.tx.map(({ id: _id, batch: _b, ...t }: any) => t), issues: d.issues.map(({ id: _id, ...x }: any) => x) } }
     expect(strip(after)).toEqual(strip(alone))
   })
 
