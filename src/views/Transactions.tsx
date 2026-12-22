@@ -14,6 +14,7 @@ import { defaultAccount } from '../core/txDefaults'
 import { download } from './shared'
 
 /* ------------------------------------------------------------------ transakcje */
+const PAGE = 300
 export const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 /** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
@@ -150,6 +151,9 @@ export function Transactions({ m }: { m: Model }) {
   const [saved, setSaved] = useState<{ id: number; text: string; account: string } | null>(null)
   const [pin, setPin] = useState<number | null>(null), [flash, setFlash] = useState(false)
   const scrollBack = useRef<number | null>(null)
+  // #74 pkt 4: lista pokazuje porcjami po PAGE wpisów; starsze operacje są osiągalne przyciskiem pod listą
+  const [shown, setShown] = useState(PAGE)
+  useEffect(() => setShown(PAGE), [acc, f])
   const open = (t: Tx) => { scrollBack.current = window.scrollY; setEdit(t) }
   const show = () => {
     if (!saved) return
@@ -200,16 +204,21 @@ export function Transactions({ m }: { m: Model }) {
           {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
         <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w zakładce Więcej' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
       </div>
-      <p className="small muted">{list.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
+      <p className="small muted" id="tx-licznik">{list.length} transakcji{list.length > shown ? `, pokazano najnowsze ${shown}` : ''}. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
       {acc && m.accounts.get(acc)?.archived && <p className="small warn">Rachunek „{m.accounts.get(acc)!.label}” jest w archiwum – nowy wpis {first ? `trafi na ${m.accounts.get(first)?.label}` : 'wymaga wyboru innego rachunku w formularzu'}.</p>}
       <div className="card list">
-        {(pin !== null && !list.slice(0, 300).some(t => t.id === pin) ? [...list.filter(t => t.id === pin), ...list.slice(0, 300)] : list.slice(0, 300)).map(t => (
-          <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : undefined} className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
+        {(pin !== null && !list.slice(0, shown).some(t => t.id === pin) ? [...list.filter(t => t.id === pin), ...list.slice(0, shown)] : list.slice(0, shown)).map(t => (
+          <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : t.source !== 'xtb' ? 0 : undefined} role={t.source !== 'xtb' ? 'button' : undefined}
+            aria-label={t.source !== 'xtb' ? `Edytuj: ${[TX_PL[t.type], t.symbol].filter(Boolean).join(' ')} z ${date(t.date)}, ${m.engine.label(t.account)}` : undefined}
+            onKeyDown={e => { if (e.target === e.currentTarget && t.source !== 'xtb' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(t) } }}
+            className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
             <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
             <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
           </div>
         ))}
+        {list.length > shown && <div className="row"><button id="tx-starsze" onClick={() => setShown(n => n + PAGE)}>Pokaż starsze ({Math.min(PAGE, list.length - shown)} z {list.length - shown} pozostałych)</button>
+          <button onClick={() => setShown(list.length)}>Pokaż wszystkie ({list.length})</button></div>}
       </div>
     </>
   )
