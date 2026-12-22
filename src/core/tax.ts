@@ -63,15 +63,21 @@ export interface Pit38 { year: number; revenue: number; cost: number; income: nu
   /** A02: ostrzeżenia łańcucha odliczeń dla tego roku (np. kwota z zeznania ponad limit). */
   lossWarnings: string[] }
 
+/** A07: końcówki symboli giełd zagranicznych – dywidenda z takiego symbolu jest zagraniczna także przy wypłacie w zł. */
+const FOREIGN_SUFFIX = /\.(US|UK|DE|FR|NL|ES|IT|BE|PT|IE|AT|CH|DK|SE|NO|FI|CZ|HU)$/
 /** Źródło dywidendy: krajowa (podatek pobrany u źródła, bez PIT-38) albo zagraniczna (dopłata do 19%). */
 export type DivSource = 'PL' | 'zagranica'
 export interface DividendRow { account: string; label: string; symbol: string; gross: number; wht: number
   /** null = źródło nieznane: nie zgadujemy z waluty rozliczenia, dopłata nieustalona. */
   source: DivSource | null
   /** Skąd decyzja o źródle: wybór użytkownika albo propozycja aplikacji. */
-  basis: 'użytkownik' | 'symbol GPW (.PL)' | 'wypłata w walucie obcej' | 'brak danych'
+  /**
+   * A07: „użytkownik”, „ISIN (kraj XX)”, „giełda zagraniczna (.US)”, „symbol GPW (.PL), pobrany podatek 19%”,
+   * „wypłata w walucie obcej”, „brak danych”; przy źródle nieustalonym dla symbolu GPW: „symbol GPW, pobrany podatek X%”.
+   */
+  basis: string
   domestic: boolean; due: number | null }
-export interface DividendIssue { account: string; label: string; symbol: string | null; amount: number
+export interface DividendIssue { account: string; label: string; symbol: string | null; amount: number; /** A07: dlaczego aplikacja nie proponuje źródła. */ note?: string
   kind: 'źródło do potwierdzenia' | 'podatek bez dywidendy' | 'podatek bez symbolu' | 'dywidenda bez symbolu' }
 
 export class TaxEngine {
@@ -204,32 +210,59 @@ export class TaxEngine {
 
   private divGroups(year: number) {
     const c = this.cash.filter(e => e.year === year && TAXED.has(e.wrapper))
-    const groups = new Map<string, { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string> }>()
+    const groups = new Map<string, { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }>()
     for (const e of c) {
       if (e.type !== 'DIVIDEND' && e.type !== 'WHT') continue
       const k = `${e.account}§${e.symbol ?? ''}`
-      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? null, gross: 0, wht: 0, currencies: new Set<string>() }
-      if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency) } else g.wht += -e.pln
+      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? null, gross: 0, wht: 0, currencies: new Set<string>(), payouts: 0 }
+      if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency); g.payouts++ } else g.wht += -e.pln
       groups.set(k, g)
     }
     return [...groups.values()]
   }
 
+  private isins?: { byAccount: Map<string, Set<string>>; bySymbol: Map<string, Set<string>> }
+  /** A07: ISIN instrumentu – z operacji tego symbolu na rachunku, a gdy ich brak, z operacji symbolu na innych rachunkach. Dwa różne ISIN (#68) = brak przesłanki. */
+  private isinOf(account: string, symbol: string): string | null {
+    if (!this.isins) {
+      const byAccount = new Map<string, Set<string>>(), bySymbol = new Map<string, Set<string>>()
+      const add = (m: Map<string, Set<string>>, k: string, v: string) => { const set = m.get(k) ?? new Set<string>(); set.add(v); m.set(k, set) }
+      for (const t of this.tx) if (t.symbol && t.isin && /^[A-Z]{2}[A-Z0-9]{10}$/.test(t.isin.trim().toUpperCase())) { const v = t.isin.trim().toUpperCase(); add(byAccount, `${t.account}§${t.symbol}`, v); add(bySymbol, t.symbol, v) }
+      this.isins = { byAccount, bySymbol }
+    }
+    const set = this.isins.byAccount.get(`${account}§${symbol}`) ?? this.isins.bySymbol.get(symbol)
+    return set && set.size === 1 ? [...set][0] : null
+  }
+
   /**
-   * Dywidendy na rachunkach opodatkowanych. Źródło (kraj) to jawna decyzja: wybór użytkownika, a bez niego propozycja –
-   * symbol GPW „.PL” = krajowa, wypłata w walucie obcej = zagraniczna. Wypłata w PLN bez takiej przesłanki
-   * (np. po przewalutowaniu u brokera) pozostaje „do potwierdzenia” i nie dostaje zerowej dopłaty (#61).
+   * Dywidendy na rachunkach opodatkowanych. Źródło (kraj) to jawna decyzja: wybór użytkownika, a bez niego propozycja (A07, pierwsza pasująca):
+   * ISIN instrumentu (PL… = Polska, inny = zagranica), końcówka giełdy zagranicznej, symbol GPW „.PL” – ale tylko gdy pobrany podatek
+   * to 18,5–19,5% kwoty brutto (zagraniczna spółka z GPW ma zwykle inną stawkę u źródła), wypłata w walucie obcej.
+   * Bez przesłanki źródło pozostaje „do potwierdzenia” i nie dostaje zerowej dopłaty (#61).
    */
   dividends(year: number): DividendRow[] {
     return this.divGroups(year).filter(g => g.gross > 0).map(g => {
       const symbol = g.symbol ?? '?'
       const chosen = g.symbol ? this.divSource[g.symbol] : undefined
-      const foreignCcy = [...g.currencies].some(c => c !== 'PLN')
-      const source: DivSource | null = chosen ?? (g.symbol?.endsWith('.PL') ? 'PL' : foreignCcy ? 'zagranica' : null)
-      const basis: DividendRow['basis'] = chosen ? 'użytkownik' : source === 'PL' ? 'symbol GPW (.PL)' : source === 'zagranica' ? 'wypłata w walucie obcej' : 'brak danych'
+      const [source, basis] = chosen ? [chosen, 'użytkownik'] as const : this.divProposal(g)
       return { account: g.account, label: this.label(g.account), symbol, gross: g.gross, wht: g.wht, source, basis, domestic: source === 'PL',
         due: source === null ? null : source === 'PL' ? 0 : Math.max(0, RATE * g.gross - g.wht) }
     })
+  }
+
+  private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
+    const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
+    if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
+    const suffix = g.symbol?.match(FOREIGN_SUFFIX)?.[0]
+    if (suffix) return ['zagranica', `giełda zagraniczna (${suffix})`]
+    if (g.symbol?.endsWith('.PL')) {
+      const share = g.wht / g.gross, pct = `${(Math.round(share * 1000) / 10).toString().replace('.', ',')}%`
+      // polski płatnik zaokrągla podatek do pełnych złotych przy każdej wypłacie – przy małych kwotach 19% wychodzi poza przedział 18,5–19,5%
+      const rounded = g.wht > 0 && Math.abs(g.wht - Math.round(g.wht)) < 0.005 && Math.abs(g.wht - RATE * g.gross) <= 0.5 * g.payouts + 0.005
+      return (share >= 0.185 && share <= 0.195) || rounded ? ['PL', `symbol GPW (.PL), pobrany podatek ${pct}`] : [null, `symbol GPW, pobrany podatek ${pct}`]
+    }
+    if ([...g.currencies].some(c => c !== 'PLN')) return ['zagranica', 'wypłata w walucie obcej']
+    return [null, 'brak danych']
   }
 
   /** Wypłaty wymagające decyzji albo poprawki w imporcie – widoczne jako nieuzgodnione, nie znikają z zestawienia. */
@@ -240,7 +273,7 @@ export class TaxEngine {
       if (g.gross <= 0 && g.wht !== 0) out.push({ ...base, amount: -g.wht, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' })
       else if (g.gross > 0 && !g.symbol) out.push({ ...base, amount: g.gross, kind: 'dywidenda bez symbolu' })
     }
-    for (const d of this.dividends(year)) if (d.source === null && d.symbol !== '?') out.push({ account: d.account, label: d.label, symbol: d.symbol, amount: d.gross, kind: 'źródło do potwierdzenia' })
+    for (const d of this.dividends(year)) if (d.source === null && d.symbol !== '?') out.push({ account: d.account, label: d.label, symbol: d.symbol, amount: d.gross, kind: 'źródło do potwierdzenia', ...(d.basis !== 'brak danych' ? { note: d.basis } : {}) })
     return out
   }
 
