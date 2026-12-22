@@ -75,10 +75,12 @@ function RoleEditor({ role, sheets, value, onChange, flagged, optional }: {
   )
 }
 
-export function ColumnMappingCard({ h, onSubmit, onSkip }: {
+export function ColumnMappingCard({ h, onSubmit, onSkip, onManual }: {
   h: MappingHeld
   onSubmit: (layout: XtbLayout, remember: boolean) => Promise<void>
   onSkip: () => void
+  /** Plik innego brokera: przejście do ręcznego mapowania kolumn (src/mapping). */
+  onManual?: () => void
 }) {
   const n = h.need
   const [format, setFormat] = useState<'' | 'xtb' | 'other'>(n.recognized ? 'xtb' : '')
@@ -118,8 +120,10 @@ export function ColumnMappingCard({ h, onSubmit, onSkip }: {
           <option value="other">Inny broker albo inny plik</option>
         </select>
       </label>
-      {format === 'other' && <p className="small">Tego formatu aplikacja jeszcze nie obsługuje. Przepisz dane do szablonu CSV (Import plików › Skąd wziąć pliki › Pobierz szablon)
-        albo przekaż przykładowy plik bez danych osobowych, żeby dodać jego obsługę.</p>}
+      {format === 'other' && (onManual
+        ? <p className="small">Tego formatu aplikacja nie rozpoznaje sama. Możesz ręcznie wskazać, w których kolumnach są dane operacji. <button onClick={onManual}>Zmapuj ręcznie</button></p>
+        : <p className="small">Tego formatu aplikacja jeszcze nie obsługuje. Przepisz dane do szablonu CSV (Import plików › Skąd wziąć pliki › Pobierz szablon)
+        albo przekaż przykładowy plik bez danych osobowych, żeby dodać jego obsługę.</p>)}
       {format === 'xtb' && <>
         <p className="small muted">Gwiazdka oznacza dane niezbędne. Przy każdej kolumnie widać przykładowe wartości z pliku.</p>
         <RoleEditor role={XTB_CASH} sheets={h.sheets} value={cash} onChange={setCash} flagged={[...n.missing.cash, ...n.unsure.cash]} />

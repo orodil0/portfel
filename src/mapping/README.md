@@ -1,7 +1,6 @@
 # Ręczne mapowanie pliku (`src/mapping`)
 
 Osobny moduł: gdy aplikacja nie rozpozna pliku, użytkownik sam wskazuje, w których kolumnach są dane.
-Moduł nie jest jeszcze podpięty do ekranu importu – poniżej opis, jak to zrobić.
 
 ## Przebieg
 
@@ -32,27 +31,18 @@ Moduł nie jest jeszcze podpięty do ekranu importu – poniżej opis, jak to zr
 | `share.ts` | schemat do zgłoszenia i adres nowego zgłoszenia |
 | `store.ts` | zapamiętane mapowania |
 | `ManualMapping.tsx`, `mapping.css` | kreator |
-| `demo.html`, `demo.tsx` | podgląd przed podpięciem: `npm run dev`, adres `/src/mapping/demo.html` (nie wchodzi do wersji produkcyjnej) |
+| `demo.html`, `demo.tsx` | podgląd samego kreatora: `npm run dev`, adres `/src/mapping/demo.html` (nie wchodzi do wersji produkcyjnej) |
 
 ## Podpięcie do ekranu importu
 
-W miejscu, gdzie ekran importu łapie błąd `importFile` (dziś `src/views/Start.tsx`):
+Kreator jest podpięty w `src/views/Start.tsx` (`ManualImport`) i ładowany dopiero przy pierwszej propozycji:
 
-```tsx
-import readXlsx from 'read-excel-file/universal-single-thread'
-import { ManualMapping, canOfferMapping } from '../mapping'
+- plik tekstowy bez kolumn szablonu (`UnknownCsvLayout` z `core/parsers/csv.ts`) albo plik `.tsv` → wstrzymany import z kreatorem;
+- plik XLSX o nieznanym układzie → na karcie wyboru formatu, po wskazaniu „Inny broker albo inny plik”, przycisk „Zmapuj ręcznie”;
+- pytanie o rachunek po mapowaniu obsługują istniejące karty decyzji (`onHeld`);
+- pominięcie kreatora zostawia wpis w Transakcje › Do poprawy.
 
-// w catch po nieudanym imporcie, zamiast samego komunikatu błędu:
-if (canOfferMapping(file.name)) setManual({ file, reason: message })
-
-// w widoku:
-{manual && <ManualMapping file={manual.file} reason={manual.reason} importFile={imp.importFile} readXlsx={readXlsx}
-  onHeld={(e, f) => przejmijWstrzymanyImport(e, f)}   // np. ImportNeedsAccount – istniejące karty decyzji
-  onClose={msg => { setManual(null); if (msg) dopiszDoDziennika(msg) }} />}
-```
-
-`onHeld` zwraca `true`, gdy aplikacja przejęła plik (pytanie o rachunek) – kreator przechodzi wtedy do ostatniego kroku.
-Dla plików XLSX o nieznanym układzie propozycję można dodać na istniejącej karcie „Inny broker albo inny plik”.
+Testy w przeglądarce: `e2e/manualMapping.e2e.ts`.
 
 ## Schemat dla autora
 
