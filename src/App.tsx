@@ -114,7 +114,7 @@ export default function App() {
       <UndoBar />
       <nav className="tabbar">
         {TABS.map(([k, label, icon]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)} title={k === 'wiecej' && newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : undefined}>
+          <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)} title={k === 'wiecej' && newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : undefined}>
             <span className="ico">{icon}{k === 'wiecej' && newVersion && <i className="badge" aria-label="nowa wersja aplikacji" />}</span>{label}</button>
         ))}
       </nav>

@@ -44,10 +44,10 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
     <div className="card">
       <div className="row"><h3>Dywidendy</h3><b className="num">{zl(s.net)}</b></div>
       <div className="seg" role="group" aria-label="Okres dywidend">
-        <button className={range === 'all' ? 'on' : ''} onClick={() => setRange('all')}>Wszystkie</button>
-        <button className={range === '12m' ? 'on' : ''} onClick={() => setRange('12m')}>12 mies.</button>
-        {years.map(y => <button key={y} className={range === String(y) ? 'on' : ''} onClick={() => setRange(String(y))}>{y}</button>)}
-        <button className={range === 'custom' ? 'on' : ''} onClick={() => setRange('custom')}>Własny</button>
+        <button className={range === 'all' ? 'on' : ''} aria-pressed={range === 'all'} onClick={() => setRange('all')}>Wszystkie</button>
+        <button className={range === '12m' ? 'on' : ''} aria-pressed={range === '12m'} onClick={() => setRange('12m')}>12 mies.</button>
+        {years.map(y => <button key={y} className={range === String(y) ? 'on' : ''} aria-pressed={range === String(y)} onClick={() => setRange(String(y))}>{y}</button>)}
+        <button className={range === 'custom' ? 'on' : ''} aria-pressed={range === 'custom'} onClick={() => setRange('custom')}>Własny</button>
       </div>
       {range === 'custom' && <div className="row small" style={{ justifyContent: 'flex-start' }}>
         <label>od <input type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} style={{ width: 'auto' }} /></label>
