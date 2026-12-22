@@ -88,7 +88,7 @@ export function ImportLog() {
     <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
-      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={h.file.name + h.file.size} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
+      {held.map(h => 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )
 }
@@ -111,6 +111,11 @@ function MappingImport({ h }: { h: MappingHeld }) {
   return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} />
 }
 
+/** Każde pytanie o rachunek to osobna karta: ponowione pytanie o ten sam plik zaczyna od czystego stanu (bez zablokowanych przycisków i starego wyboru). */
+const heldIds = new WeakMap<object, number>()
+let heldSeq = 0
+const heldId = (h: object) => { let id = heldIds.get(h); if (!id) heldIds.set(h, id = ++heldSeq); return id }
+
 /** #71 (etap C): plik wskazuje rachunek, którego nie ma w aplikacji, a są rachunki dodane ręcznie – użytkownik wybiera cel. Nic nie zapisano. */
 function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccount }) {
   const [pick, setPick] = useState<Record<string, string>>({})
@@ -124,7 +129,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     const imp = await import('../importer')
     const accounts = Object.fromEntries(h.unknown.map(u => [u.key, pick[u.key] ?? u.suggest ?? u.key]))
     try {
-      let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen })
+      let msg = await imp.importFile(h.file, { accounts, distinct, seen: h.seen, existed: h.existed })
       const filled = fill ? h.unknown.filter(u => u.noNumber && h.manual.some(m => m.key === accounts[u.key] && m.stateAsOf)).map(u => accounts[u.key]) : []
       if (filled.length && await createOpening(filled)) msg += '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu'
       importLog.release(h, '✓ ' + msg)
@@ -140,13 +145,14 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     <div className="held">
       {h.unknown.some(u => u.noNumber)
         ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – wskaż, którego rachunku dotyczy. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
+        : h.unknown.some(u => u.appeared) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Od wyświetlenia poprzedniego pytania rachunek wskazany w pliku powstał w aplikacji (np. po imporcie w innej karcie), więc wcześniejszy wybór nie odpowiada już bieżącej sytuacji. Wybierz jeszcze raz, gdzie zapisać operacje.</p>
         : h.unknown.every(u => u.conflict) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Operacje z tego pliku były wcześniej dopisywane do innego rachunku, a rachunek wskazany w pliku też istnieje. Wybierz, gdzie zapisać operacje – inaczej te same operacje mogłyby policzyć się dwa razy.</p>
         : <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Plik zawiera {h.unknown.length === 1 ? 'rachunek, którego' : 'rachunki, których'} nie ma jeszcze w aplikacji. Jeśli to historia rachunku dodanego wcześniej ręcznie, dopisz ją do niego – inaczej ta sama inwestycja policzy się dwa razy.</p>}
       {h.unknown.map(u => { const to = h.manual.find(m => m.key === (pick[u.key] ?? u.suggest)); return (
         <div key={u.key} style={{ marginBottom: 8 }}>
           <label>{u.broker} {u.number} · {u.rows} {u.rows === 1 ? 'wiersz' : u.rows % 10 >= 2 && u.rows % 10 <= 4 && (u.rows % 100 < 12 || u.rows % 100 > 14) ? 'wiersze' : 'wierszy'}{u.symbols.length > 0 && ` · ${u.symbols.slice(0, 5).join(', ')}${u.symbols.length > 5 ? '…' : ''}`}
             <select aria-label={`Rachunek docelowy dla ${u.broker} ${u.number}`} value={pick[u.key] ?? u.suggest ?? u.key} onChange={e => setPick({ ...pick, [u.key]: e.target.value })} disabled={busy}>
-              <option value={u.key}>{u.conflict ? `Osobno na rachunku: ${u.conflict.ownLabel}` : u.noNumber ? 'Nowy, osobny rachunek PKO' : `Nowy, osobny rachunek (${u.broker} ${u.number})`}</option>
+              <option value={u.key}>{u.appeared ? `Na rachunku z pliku: ${u.appeared.label}` : u.conflict ? `Osobno na rachunku: ${u.conflict.ownLabel}` : u.noNumber ? 'Nowy, osobny rachunek PKO' : `Nowy, osobny rachunek (${u.broker} ${u.number})`}</option>
               {h.manual.map(m => <option key={m.key} value={m.key}>Dopisz do: {m.label}{m.stateAsOf ? ` (${u.noNumber ? 'stan' : 'stan ręczny'} z ${date(m.stateAsOf)})` : ''}{u.suggest === m.key ? (u.conflict ? ' – tam trafiał dotąd' : ' – pasuje do stanu papierów') : ''}</option>)}
             </select></label>
           {u.conflict && (() => { const c = u.conflict, separate = (pick[u.key] ?? u.suggest ?? u.key) === u.key; return (<div className="small" data-conflict={u.key}>
@@ -157,6 +163,11 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
               ? <><p className="small">Wiersze już zapisane na „{c.label}” <b>nie zostaną dopisane</b> na „{c.ownLabel}”. Zaznacz tylko te, które są odrębnymi operacjami – zostaną zapisane drugi raz. Pominięcie zostanie zapamiętane, więc ponowny import ich nie dopisze.</p>
                 {c.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>
               : <p className="small">Wiersze już zapisane na „{c.label}” zostaną rozpoznane i nie dopiszą się drugi raz.</p>)}
+          </div>) })()}
+          {u.appeared && (() => { const a = u.appeared, other = h.manual.find(m => m.key === pick[u.key]); return (<div className="small" data-appeared={u.key}>
+            <p className="small warn">Rachunek „{a.label}” istnieje już w aplikacji (operacji: {a.ops}). {a.overlap.length > 0 ? `Wierszy tego pliku zapisanych już na nim: ${a.overlap.length}.` : 'Żaden wiersz tego pliku nie jest jeszcze na nim zapisany.'}</p>
+            {a.overlap.length > 0 && other && <><p className="small">Wiersze już zapisane na „{a.label}” <b>nie zostaną dopisane</b> do „{other.label}”. Zaznacz tylko te, które są odrębnymi operacjami – zostaną zapisane drugi raz.</p>
+              {a.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>}
           </div>) })()}
           {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}

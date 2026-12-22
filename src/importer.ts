@@ -181,13 +181,22 @@ export interface NewFileAccount { key: string; broker: string; number: string; r
    * #71 B: rachunek z pliku ISTNIEJE w aplikacji, a zapamiętane przypisanie kieruje ten plik na inny rachunek (`key`).
    * `overlap` – wiersze pliku, które już są zapisane na tamtym rachunku; `id` to identyfikator, jaki wiersz dostałby na rachunku z pliku.
    */
-  conflict?: { key: string; label: string; archived?: string; ops: number; own: number; ownLabel: string; overlap: { row: number; text: string; id: string; onBoth: boolean; /** Dopasowanie do starszego wpisu z inną godziną (inna strefa czasowa) – niepewne. */ shifted?: boolean }[] } }
+  conflict?: { key: string; label: string; archived?: string; ops: number; own: number; ownLabel: string; overlap: { row: number; text: string; id: string; onBoth: boolean; /** Dopasowanie do starszego wpisu z inną godziną (inna strefa czasowa) – niepewne. */ shifted?: boolean }[] }
+  /**
+   * #72: rachunek z pliku POWSTAŁ po wyświetleniu pytania (np. import w innej karcie), a wybór z karty wskazywał inny rachunek –
+   * decyzja zapadła na nieaktualnym stanie. `overlap` – wiersze pliku już zapisane na nowo powstałym rachunku (`id` = identyfikator wiersza na nim).
+   */
+  appeared?: { label: string; ops: number; overlap: { row: number; text: string; id: string }[] } }
 export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
 /** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
 export class ImportNeedsAccount extends Error {
-  /** `seen` – zapamiętane przypisania rachunków z pliku w chwili wyświetlenia pytania (klucz bez wpisu = brak przypisania); karta odsyła je z decyzją (#72). */
-  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}) {
+  /**
+   * `seen` – zapamiętane przypisania rachunków z pliku w chwili wyświetlenia pytania (klucz bez wpisu = brak przypisania); karta odsyła je z decyzją (#72).
+   * `existed` – rachunki z pliku, które w tej chwili istniały w aplikacji; pojawienie się innego przed zapisem unieważnia wybór (#72).
+   */
+  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}, public existed: string[] = []) {
     super(unknown.some(u => u.noNumber) ? 'plik nie podaje numeru rachunku – wskaż rachunek, którego dotyczy'
+      : unknown.some(u => u.appeared) ? 'rachunek z pliku powstał w aplikacji po wyświetleniu pytania – wybierz jeszcze raz, gdzie zapisać operacje'
       : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
   }
 }
@@ -227,7 +236,9 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
   /** #71 B: wiersze zbieżne z dawnym celem, które użytkownik jawnie uznał za odrębne operacje (identyfikatory z karty). */
   distinct?: string[]
   /** #72: przypisania rachunków widziane przy wyświetleniu karty (ImportNeedsAccount.seen) – zmiana od tej chwili przerywa zapis. */
-  seen?: Record<string, string | null> }
+  seen?: Record<string, string | null>
+  /** #72: rachunki z pliku istniejące przy wyświetleniu karty (ImportNeedsAccount.existed) – powstanie rachunku od tej chwili wstrzymuje zapis na inny cel. */
+  existed?: string[] }
 
 /** Identyfikatory wierszy CSV na rachunkach docelowych: skrót treści z rachunkiem i licznik wystąpień identycznych wierszy (#2 A). */
 function csvIds(rows: CsvRow[], target: (key: string) => string): { account: string; k: number; extId: string; legacy: string; deviceId?: string; deviceLegacy?: string }[] {
@@ -402,7 +413,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const batch = hash(text)
     let n = 0, same = 0, warn = 0, skipped = 0, held = 0
     // #71 C: nowy rachunek z pliku może być historią rachunku dodanego ręcznie – pytamy przed zapisem, a odpowiedź pamiętamy
-    const route = await routeAccounts(file, rows, opt.accounts, opt.distinct, opt.seen)
+    const route = await routeAccounts(file, rows, opt.accounts, opt.distinct, opt.seen, opt.existed)
     // #72: plan i zapis w jednej transakcji – błąd w dowolnym miejscu (także przy ostrzeżeniach) nie zostawia części pliku.
     // #2 A: identyczne wiersze w jednym pliku to osobne transakcje (licznik wystąpień), ponowny import nic nie dubluje;
     // klucz obejmuje walutę i prowizję. Stare identyfikatory (bez licznika) przejmujemy, zachowując ręczne poprawki.
@@ -515,7 +526,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
  * Jawna decyzja z karty (`decided`) ma pierwszeństwo przed wszystkim, także przed istnieniem rachunku z pliku.
  * Zapamiętane przypisanie zmienia się tylko po jawnej decyzji.
  */
-async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases = {}, distinct: string[] = [], seen: Record<string, string | null> = {}) {
+async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases = {}, distinct: string[] = [], seen: Record<string, string | null> = {}, existed?: string[]) {
   const accounts = await db.accounts.toArray(), have = new Map(accounts.map(a => [a.key, a]))
   const saved = await getMeta<AccountAliases>('accountAliases', {})
   const choices = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
@@ -547,6 +558,16 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
           + (tw ? ` (zapisany z inną godziną: ${tw.date.slice(0, 16).replace('T', ' ')} UTC)` : ''),
         onBoth: found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy)), ...(tw ? { shifted: true } : {}) }] })
   }
+  const rowText = (r: CsvRow) => `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
+  /** Wiersze rachunku `key` z pliku, które są już zapisane na nim samym; `as` – identyfikator, jaki wiersz dostałby na rachunku `to`. */
+  const onOwn = async (key: string, to: string = key) => {
+    const mine = csvIds(rows, k => k), theirs = to === key ? mine : csvIds(rows, k => (k === key ? to : k))
+    const idx = rows.map((_, i) => i).filter(i => `${rows[i].broker}|${rows[i].number}` === key)
+    const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [mine[i].extId, mine[i].legacy])).toArray()).map(t => t.extId!))
+    return idx.filter(i => found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy))).map(i => ({ row: i + 2, id: mine[i].extId, as: theirs[i].extId, text: rowText(rows[i]) }))
+  }
+  /** #72: karta pytała o ten rachunek z pliku, gdy go jeszcze nie było w aplikacji. */
+  const askedBefore = (key: string) => existed !== undefined && key in seen && !existed.includes(key)
   const map = new Map<string, string>()
   const unknown: NewFileAccount[] = []
   const kept = new Set(choices.aliasKept), skipIds = new Map<string, string>() // identyfikator wiersza → nazwa rachunku, na którym już jest
@@ -555,7 +576,20 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     if (have.has(key)) {
       // #71 B: rachunek z pliku istnieje, a zapamiętane przypisanie wskazuje inny rachunek z operacjami
       const other = was && was !== key && (have.has(was) || (await db.tx.where('account').equals(was).count()) > 0) ? was : undefined
-      if (!other) { map.set(key, key); continue }
+      if (!other) {
+        // #72: jawny wybór innego rachunku z karty. Jeśli rachunek z pliku powstał dopiero po wyświetleniu pytania (inna karta),
+        // wybór zapadł na nieaktualnym stanie: nie zapisujemy ani tu, ani tam – pytamy jeszcze raz, pokazując aktualne cele.
+        if (existed !== undefined && key in seen && pick !== undefined && pick !== key) {
+          if (!askedBefore(key) && valid(pick)) { // użytkownik widział, że rachunek z pliku istnieje, i mimo to wskazał inny
+            map.set(key, pick); kept.add(key)
+            for (const o of await onOwn(key, pick)) if (!distinct.includes(o.id)) skipIds.set(o.as, have.get(key)!.label)
+            continue
+          }
+          e.appeared = { label: have.get(key)!.label, ops: await db.tx.where('account').equals(key).count(), overlap: (await onOwn(key)).map(({ row, id, text }) => ({ row, id, text })) }
+          unknown.push(e); continue
+        }
+        map.set(key, key); continue
+      }
       if (pick !== undefined && pick !== key && valid(pick)) { map.set(key, pick); if (pick === other) kept.add(key); continue } // jawnie: dalej na dawny cel
       if (pick === key) { // jawnie: osobno; wiersze zbieżne z dawnym celem tylko po potwierdzeniu
         map.set(key, key); kept.delete(key)
@@ -579,13 +613,13 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     unknown.push(e)
   }
   const manual = accounts.filter(a => a.manual && !a.archived)
-  if (unknown.length && (manual.length || unknown.some(u => u.lost || u.conflict))) {
+  if (unknown.length && (manual.length || unknown.some(u => u.lost || u.conflict || u.appeared))) {
     const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
     const targets: ManualTarget[] = []
     // dawny cel sprzecznego przypisania jest do wyboru także wtedy, gdy nie jest rachunkiem ręcznym
     const offer = [...manual, ...unknown.flatMap(u => (u.conflict && valid(u.conflict.key) && !manual.some(m => m.key === u.conflict!.key) ? [have.get(u.conflict.key)!] : []))]
     for (const a of offer) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
-    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])))
+    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key))
   }
   for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
   const moved = [...map].filter(([from, to]) => from !== to)
@@ -607,6 +641,11 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
       const next = { ...cur }
       let changed = false
       for (const [from, to] of map) {
+        // #72: rachunek z pliku powstał między podziałem wierszy a tym zapisem (inna karta), a ten import kieruje jego operacje gdzie indziej
+        if (from !== to && askedBefore(from)) {
+          const born = await db.accounts.get(from)
+          if (born) throw new ImportAliasConflict(file, from, born.label, label(to))
+        }
         // punkt odniesienia: przypisanie, które użytkownik widział, gdy karta zadała pytanie; bez karty – odczyt z początku tego importu.
         // Inna karta mogła w tym czasie przypisać ten sam rachunek z pliku gdzie indziej – wtedy decyzja zapadła na nieaktualnym stanie.
         const base = from in seen ? seen[from] ?? undefined : saved[from]
