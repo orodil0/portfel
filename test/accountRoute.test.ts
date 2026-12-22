@@ -67,6 +67,83 @@ describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () =
     expect(await total()).toBe(10000)
   })
 
+  it('T02: porównanie wycen przed zapisem – dziś 10 000, osobno 10 500, dopisanie z bilansem 10 000, bez bilansu 500 (9500 poza sumą); podgląd niczego nie zapisuje', async () => {
+    const { previewAccountChoice } = await import('../src/importLink')
+    const dump = async () => { const e = await exportAll() as any; delete e.exportedAt; return JSON.parse(JSON.stringify(e)) }
+    const e = await importFile(file()).catch(x => x)
+    expect(e.draft.map((t: any) => [t.account, t.type, t.symbol ?? null])).toEqual([['Fundusz|B', 'DEPOSIT', null], ['Fundusz|B', 'BUY', 'ABC']])
+    const before = await dump()
+    const p = await previewAccountChoice({ key: 'Fundusz|B', broker: 'Fundusz', number: 'B', draft: e.draft, targets: [{ key: A.key, label: A.label }] })
+    expect(Math.round(p.now)).toBe(10000)
+    expect(Math.round(p.separate)).toBe(10500)
+    expect(p.targets.map(t => [t.key, Math.round(t.reconciled), Math.round(t.joined), Math.round(t.excluded)])).toEqual([[A.key, 10000, 500, 9500]])
+    expect(await dump()).toEqual(before)
+  })
+
+  it('T02: dopisanie z bilansem od razu daje 10 000 i 5 sztuk; ponowny import bez zmian; cofnięcie samego powiązania przywraca stan sprzed importu z opisami', async () => {
+    const { createLinkOpening, importLinks, undoImportLink, previewUndo } = await import('../src/importLink')
+    const dump = async () => { const e = await exportAll() as any; delete e.exportedAt; return JSON.parse(JSON.stringify(e)) }
+    const start = await dump()
+    await importFile(file(), { accounts: { 'Fundusz|B': A.key } })
+    expect(await createLinkOpening([{ from: 'Fundusz|B', to: A.key }])).toBe(1)
+    expect(await total()).toBe(10000)
+    expect((await buildModel()).holdings.find(h => h.symbol === 'ABC')!.quantity).toBe(5)
+    expect((await db.tx.toArray()).filter(t => t.source === 'csv').map(t => t.origin)).toEqual(['Fundusz|B', 'Fundusz|B'])
+    const linked = await dump()
+    expect(await importFile(file('fundusz-ponownie.csv'))).toMatch(/0 nowych/)
+    expect(await total()).toBe(10000)
+    expect((await dump()).tx).toEqual(linked.tx)
+    expect(await importLinks()).toMatchObject([{ from: 'Fundusz|B', to: A.key, toLabel: 'Mój rachunek', ops: 2, openingOps: 1, kept: 0, opening: true }])
+    const pv = await previewUndo('Fundusz|B', A.key)
+    expect([Math.round(pv!.now), Math.round(pv!.after)]).toEqual([10000, 10000])
+    expect(await undoImportLink('Fundusz|B', A.key)).toEqual({ removed: 2, opening: 1 })
+    expect(await total()).toBe(10000)
+    const after = await dump()
+    // operacje, ręczny stan z opisami, ceny i przypisania jak przed importem; zostaje tylko pusta lista powiązań i rejestr importu
+    expect(after.tx).toEqual([])
+    expect(after.snapshots).toEqual(start.snapshots)
+    expect(after.prices).toEqual(start.prices)
+    expect(await getMeta('accountAliases', {})).toEqual({})
+    expect(await getMeta('importLinks', null)).toEqual([])
+    // następny import pyta ponownie
+    expect(await importFile(file()).catch(x => x)).toBeInstanceOf(ImportNeedsAccount)
+  })
+
+  it('T02: cofnięcie powiązania zachowuje późniejsze niezależne korekty – ręczną operację na tym rachunku, korektę ceny i operacje innego rachunku', async () => {
+    const { createLinkOpening, undoImportLink, previewUndo, importLinks } = await import('../src/importLink')
+    await importFile(file(), { accounts: { 'Fundusz|B': A.key } })
+    await createLinkOpening([{ from: 'Fundusz|B', to: A.key }])
+    // późniejsze, niezależne zmiany: wpłata ręczna 200 na A, osobny rachunek C z wpłatą 300, korekta ceny ABC na 110
+    await db.tx.add({ account: A.key, date: '2026-01-02T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 200, source: 'manual', note: 'korekta późniejsza' })
+    await db.accounts.put({ key: 'Inny|C', broker: 'Inny', number: 'C', label: 'Inny C', wrapper: 'Zwykły' } as any)
+    await db.tx.add({ account: 'Inny|C', date: '2026-01-02T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 300, source: 'manual' })
+    const abc = (await db.prices.toArray()).find(p => p.symbol === 'ABC')!
+    await db.prices.put({ ...abc, price: 110 })
+    expect(await total()).toBe(10000 + 200 + 300 + 50)
+    expect(await importLinks()).toMatchObject([{ ops: 2, openingOps: 0, kept: 1 }])
+    const pv = await previewUndo('Fundusz|B', A.key)
+    expect([Math.round(pv!.now), Math.round(pv!.after)]).toEqual([10550, 10550])
+    expect(await undoImportLink('Fundusz|B', A.key)).toEqual({ removed: 2, opening: 0 })
+    expect(await total()).toBe(10550)
+    const left = await db.tx.toArray()
+    expect(left.filter(t => t.source === 'csv')).toEqual([])
+    expect(left.filter(t => t.source === 'manual').map(t => [t.account, t.amount, t.note ?? null])).toEqual([[A.key, 200, 'korekta późniejsza'], ['Inny|C', 300, null]])
+    // bilans zostaje i przejmuje fundusz z ręcznego stanu: 5 sztuk ABC i reszta
+    expect(left.filter(t => t.source === 'opening').map(t => [t.symbol, t.quantity]).sort()).toEqual([[rest, 1], ['ABC', 5]].sort())
+    expect((await buildModel()).holdings.find(h => h.symbol === 'ABC')!.quantity).toBe(5)
+    expect((await db.prices.toArray()).find(p => p.symbol === 'ABC')!.price).toBe(110)
+  })
+
+  it('T02: dopisanie bez bilansu (500) i cofnięcie – z powrotem 10 000; cofnięcie nieistniejącego powiązania niczego nie zmienia', async () => {
+    const { undoImportLink } = await import('../src/importLink')
+    await importFile(file(), { accounts: { 'Fundusz|B': A.key } })
+    expect(await total()).toBe(500)
+    expect(await undoImportLink('Fundusz|B', A.key)).toEqual({ removed: 2, opening: 0 })
+    expect(await total()).toBe(10000)
+    expect(await db.tx.count()).toBe(0)
+    await expect(undoImportLink('Fundusz|B', A.key)).rejects.toThrow(/już nie ma/)
+  })
+
   it('bez rachunków ręcznych nic się nie zmienia: nowy rachunek powstaje bez pytania', async () => {
     await db.accounts.clear(); await db.snapshots.clear()
     expect(await importFile(file())).toMatch(/2 nowych/)

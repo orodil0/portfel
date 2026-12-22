@@ -194,7 +194,9 @@ export class ImportNeedsAccount extends Error {
    * `seen` – zapamiętane przypisania rachunków z pliku w chwili wyświetlenia pytania (klucz bez wpisu = brak przypisania); karta odsyła je z decyzją (#72).
    * `existed` – rachunki z pliku, które w tej chwili istniały w aplikacji; pojawienie się innego przed zapisem unieważnia wybór (#72).
    */
-  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}, public existed: string[] = []) {
+  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}, public existed: string[] = [],
+    /** #71: wiersze pliku dla pytanych rachunków jako operacje (na rachunku z pliku) – do porównania wycen przed zapisem; nic nie jest zapisane. */
+    public draft: Tx[] = []) {
     super(unknown.some(u => u.noNumber) ? 'plik nie podaje numeru rachunku – wskaż rachunek, którego dotyczy'
       : unknown.some(u => u.appeared) ? 'rachunek z pliku powstał w aplikacji po wyświetleniu pytania – wybierz jeszcze raz, gdzie zapisać operacje'
       : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
@@ -447,6 +449,8 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
         const have = known.get(p.extId)
         if (have) {
           same++
+          // #71: wiersz dopisany do innego rachunku przed wprowadzeniem cofania powiązań – uzupełniamy pochodzenie przy ponownym imporcie
+          if (!have.origin && have.source === 'csv' && p.account !== `${p.r.broker}|${p.r.number}`) migrate.push([have.id!, { origin: `${p.r.broker}|${p.r.number}` }])
           // inny plik = inna nazwa albo inna treść (dwa różne eksporty mogą się tak samo nazywać); starsze wpisy bez skrótu treści porównujemy po nazwie
           if ((!!have.file && have.file !== file.name) || (!!have.batch && have.batch !== batch)) {
             const r = p.r, list = probs.get(p.account) ?? []
@@ -494,7 +498,8 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
           }
           continue
         }
-        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch, clock: 'pl' } as Tx)
+        const fileKey = `${p.r.broker}|${p.r.number}`
+        fresh.push({ ...p.rest, account: p.account, source: 'csv', extId: p.extId, file: file.name, batch, clock: 'pl', ...(p.account !== fileKey ? { origin: fileKey } : {}) } as Tx)
         if (p.r.signFixed !== undefined) { // A01: wpłata/wypłata ze znakiem przeciwnym do typu – zapisana ze znakiem typu, do wglądu w rejestrze
           const r = p.r, list = probs.get(p.account) ?? []
           list.push({ where: `wiersz ${p.i + 2}`, date: r.date, amount: r.amount, currency: r.currency, level: 'warning', extId: p.extId,
@@ -514,7 +519,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
       n = fresh.length
       for (const [account, list] of probs) warn += await recordIssues(file.name, 'CSV', account, list)
       // wybór rachunku docelowego zapisuje się razem z operacjami: błąd zapisu powiązania nie zostawia operacji (#72)
-      await route.remember()
+      await route.remember(batch)
     })
     return `CSV: ${n} nowych transakcji (z ${rows.length})${route.note}${same ? `, ${same} już było w aplikacji` : ''}${skipped - held ? `, ${skipped - held} pominięto jako zapisane na innym rachunku` : ''}${held ? `, ${held} wstrzymano jako możliwe powtórzenie z inną godziną` : ''}${issuesNote(warn)}`
   }
@@ -619,7 +624,9 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     // dawny cel sprzecznego przypisania jest do wyboru także wtedy, gdy nie jest rachunkiem ręcznym
     const offer = [...manual, ...unknown.flatMap(u => (u.conflict && valid(u.conflict.key) && !manual.some(m => m.key === u.conflict!.key) ? [have.get(u.conflict.key)!] : []))]
     for (const a of offer) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
-    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key))
+    const asked = new Set(unknown.map(u => u.key))
+    const draft = rows.filter(r => asked.has(`${r.broker}|${r.number}`)).map(r => { const { broker, number, signFixed: _f, dateDevice: _d, ...rest } = r; return { ...rest, account: `${broker}|${number}`, source: 'csv' } as Tx })
+    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key), draft)
   }
   for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
   const moved = [...map].filter(([from, to]) => from !== to)
@@ -635,7 +642,7 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
      * ze zmianami tego importu (#72): niezależne przypisania z równoległych importów zostają oba, a sprzeczne dla tego samego
      * rachunku z pliku przerywają zapis (ImportAliasConflict) – operacje tego pliku nie są wtedy zapisywane.
      */
-    remember: async () => {
+    remember: async (batch: string) => {
       const cur = await getMeta<AccountAliases>('accountAliases', {})
       const label = (k: string) => have.get(k)?.label ?? k
       const next = { ...cur }
@@ -658,6 +665,15 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
         if (write) { next[from] = to; changed = true }
       }
       if (changed) await setMeta('accountAliases', next)
+      // #71: powiązanie rachunku z pliku z rachunkiem docelowym – podstawa cofnięcia samego dopisania (src/importLink.ts)
+      const links = await getMeta<{ from: string; to: string; at: string; batches: string[]; opening?: boolean }[]>('importLinks', [])
+      let linked = false
+      for (const [from, to] of moved) {
+        const l = links.find(x => x.from === from && x.to === to)
+        if (!l) { links.push({ from, to, at: new Date().toISOString(), batches: [batch] }); linked = true }
+        else if (!l.batches.includes(batch)) { l.batches.push(batch); linked = true }
+      }
+      if (linked) await setMeta('importLinks', links)
       // decyzje z karty: do bieżącego stanu dokładamy tylko różnicę wniesioną przez ten import
       const now = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
       const was = new Set(choices.aliasKept)
