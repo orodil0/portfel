@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { columnsOf, detectDelimiter, guessHeaderRow, splitCsv, tableFromText, decodeText } from '../src/mapping/read'
 import { detectDateOrder, detectDecimal, parseCurrency, parseDate, parseNumber, dateText } from '../src/mapping/parse'
-import { guessType, mappingProblems, requiredFields, sampleRows, suggestMapping, toTemplateCsv, validate, type Mapping } from '../src/mapping/convert'
+import { guessType, typeValues, mappingProblems, requiredFields, sampleRows, suggestMapping, toTemplateCsv, validate, type Mapping } from '../src/mapping/convert'
 import { anonHeader, issueUrl, issuesBase, schemaReport, MAX_URL } from '../src/mapping/share'
 import { parseCsv } from '../src/core/parsers/csv'
 
@@ -93,12 +93,17 @@ describe('mapowanie', () => {
     expect(m.types).toEqual({ buy: 'BUY', dividend: 'DIVIDEND', tax: 'WHT', sell: 'SELL' })
     expect(m).toMatchObject({ dateOrder: 'dmy', decimal: '.' })
     expect(guessType('Sprzedaż')).toBe('SELL')
+    // analiza kolumny typu: użytkownik wskazuje tylko oznaczenia nierozpoznane, z numerem przykładowego wiersza
+    expect(typeValues(setup().rows, m).filter(v => !v.known).map(v => [v.text, v.count, v.line])).toEqual([['Cash In', 1, 8], ['Summary', 1, 9]])
+    expect(typeValues(setup().rows, m).filter(v => v.known).map(v => v.text)).toEqual(['Buy', 'Dividend', 'Tax', 'Sell'])
   })
   it('nie przepuszcza dalej bez pól wymaganych i bez przypisania każdego typu', () => {
     const { rows, m } = setup()
     const p = mappingProblems(rows, m)
     expect(p).toEqual(['wskaż: Rachunek', 'przypisz typ operacji do: „Cash In”, „Summary”'])
     expect(mappingProblems(rows, complete(m))).toEqual([])
+    // krok przypisania kolumn nie zgłasza braków w oznaczeniach operacji – te mają własny krok
+    expect(mappingProblems(rows, m, true)).toEqual(['wskaż: Rachunek'])
     // typy z pliku wyznaczają pola wymagane warunkowo
     expect(requiredFields(rows, m)).toEqual(['data', 'typ', 'rachunek', 'waluta', 'symbol', 'ilosc', 'kwota'])
     const onlyCash: Mapping = { ...m, fields: { ...m.fields, typ: { value: 'DEPOSIT' } } }

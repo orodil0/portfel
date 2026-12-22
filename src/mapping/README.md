@@ -7,9 +7,11 @@ Osobny moduł: gdy aplikacja nie rozpozna pliku, użytkownik sam wskazuje, w kt�
 1. Import pliku kończy się błędem → aplikacja proponuje ręczne mapowanie.
 2. Użytkownik wskazuje plik i wiersz z nazwami kolumn (nie zawsze pierwszy), moduł czyta plik ponownie i pobiera nazwy kolumn.
 3. Tabela „dane aplikacji → kolumna w pliku” z podziałem na wymagane i opcjonalne. Bez wszystkich wymaganych nie da się przejść dalej.
-4. Walidacja: czy daty, liczby i waluty dają się odczytać; lista błędnych wierszy z numerem wiersza w pliku.
-5. Trzy losowe wiersze po mapowaniu do akceptacji.
-6. Zapis przez importer aplikacji, potem pytanie o przekazanie schematu mapowania autorowi.
+4. Oznaczenia operacji (gdy typ jest w kolumnie pliku): aplikacja analizuje kolumnę, sama rozpoznaje znane oznaczenia
+   („Buy”, „Kupno”, „Dividend”…), a użytkownik wskazuje tylko nierozpoznane – przy każdym jest przykładowy wiersz z pliku.
+5. Walidacja: czy daty, liczby i waluty dają się odczytać; lista błędnych wierszy z numerem wiersza w pliku.
+6. Trzy losowe wiersze po mapowaniu do akceptacji.
+7. Zapis przez importer aplikacji, potem pytanie o przekazanie schematu mapowania autorowi.
 
 ## Granice modułu
 
@@ -51,6 +53,8 @@ treść i wysyła ją ze swojego konta. Adres repozytorium wynika z adresu, pod 
 (`<konto>.github.io/<repo>/`); pod innym adresem zostaje samo kopiowanie treści (albo właściwość `issuesUrl`).
 
 W treści są: rodzaj pliku, separator, kodowanie, numer wiersza nagłówków, nazwy kolumn, rodzaj zawartości kolumn
-(liczby / daty / tekst), przypisania, układ daty, separator dziesiętny. Nie ma: wartości z wierszy, nazwy pliku,
+(liczby / daty / tekst), przypisania, układ daty, separator dziesiętny. Nie ma: kwot, dat, papierów, nazwy pliku,
 numeru rachunku ani innych wpisanych stałych. Nazwy kolumn są czyszczone z ciągów cyfr i adresów e-mail.
-Słownik zapisów typu operacji (np. „Kupno” → BUY) trafia do treści tylko po zaznaczeniu osobnej zgody.
+Oznaczenia operacji z pliku i ich znaczenie (np. „Cash In” → DEPOSIT) są dołączane domyślnie (decyzja właściciela 22.12.2026):
+bez nich nie da się dodać automatycznej obsługi pliku. Użytkownik może je odznaczyć; oznaczenia z cyframi albo dłuższe niż
+40 znaków są zawsze wycinane.

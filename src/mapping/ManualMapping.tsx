@@ -1,13 +1,14 @@
 /**
  * Kreator ręcznego mapowania pliku, którego aplikacja nie rozpoznała.
- * Kroki: propozycja → plik i wiersz nagłówków → przypisanie kolumn → walidacja → 3 losowe wiersze → import → pytanie o schemat.
+ * Kroki: propozycja → plik i wiersz nagłówków → przypisanie kolumn → oznaczenia operacji (co w pliku znaczy kupno, wpłata…) → walidacja
+ * → 3 losowe wiersze → import → pytanie o schemat.
  * Do chwili kliknięcia „Załaduj” nic nie jest zapisywane. Zapis wykonuje funkcja importu przekazana przez aplikację.
  */
 import { useMemo, useState } from 'react'
 import { TX_PL, TX_TYPES, type TxType } from '../core/types'
 import { cellText, columnLetter, columnsOf, DELIM_PL, guessHeaderRow, readTable, type Column, type Table, type XlsxReader } from './read'
 import { DATE_ORDER_PL, type DateOrder, type Decimal } from './parse'
-import { FIELDS, mappingProblems, refreshFormats, requiredFields, sampleRows, suggestMapping, templateFile, typeValues, validate, MAX_TYPE_VALUES,
+import { FIELDS, mappingProblems, refreshFormats, requiredFields, sampleRows, suggestMapping, templateFile, typeValues, validate, 
   type FieldDef, type FieldKey, type Mapping, type RowResult, type Source, type TypeChoice, type Validation } from './convert'
 import { issueUrl, issuesBase, schemaReport } from './share'
 import { loadMapping, saveMapping } from './store'
@@ -33,7 +34,7 @@ export interface ManualMappingProps {
   random?: () => number
 }
 
-type Step = 'offer' | 'header' | 'map' | 'check' | 'sample' | 'done'
+type Step = 'offer' | 'header' | 'map' | 'types' | 'check' | 'sample' | 'done'
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF', 'CZK', 'SEK', 'NOK', 'DKK', 'HUF']
 const colLabel = (c: Column) => `${columnLetter(c.index)}: ${c.name || '(bez nazwy)'}${c.samples.length ? ` – np. ${c.samples.join(', ').slice(0, 40)}` : ''}`
 const num = (n: number | null) => n === null ? '' : String(n).replace('.', ',')
@@ -97,7 +98,7 @@ export function ManualMapping(p: ManualMappingProps) {
   const [error, setError] = useState('')
   const [result, setResult] = useState('')
   const [held, setHeld] = useState(false)
-  const [dict, setDict] = useState(false)
+  const [dict, setDict] = useState(true)
   const [copied, setCopied] = useState(false)
 
   const rows = useMemo(() => table?.sheets.find(s => s.name === sheet)?.rows ?? [], [table, sheet])
@@ -130,6 +131,13 @@ export function ManualMapping(p: ManualMappingProps) {
     setMapping(refreshFormats(rows, { ...mapping, fields }, k === 'data' || k === 'ilosc' || k === 'cena' || k === 'kwota' || k === 'prowizja'))
   }
   const problems = useMemo(() => mapping ? mappingProblems(rows, mapping) : [], [rows, mapping])
+  /** Braki samego przypisania kolumn (krok 2) – oznaczenia operacji mają własny krok. */
+  const columnProblems = useMemo(() => mapping ? mappingProblems(rows, mapping, true) : [], [rows, mapping])
+  /** Typ operacji jest w kolumnie pliku: kreator ma dodatkowy krok „jak plik oznacza operacje”. */
+  const hasTypes = !!mapping?.fields.typ && 'col' in mapping.fields.typ
+  const total = hasTypes ? 5 : 4
+  const no = (s: Step) => ({ header: 1, map: 2, types: 3, check: hasTypes ? 4 : 3, sample: hasTypes ? 5 : 4 } as Record<string, number>)[s]
+  const typeColumn = hasTypes ? columns.find(c => c.index === (mapping!.fields.typ as { col: number }).col)?.name || '(bez nazwy)' : ''
   const required = useMemo(() => mapping ? requiredFields(rows, mapping) : [], [rows, mapping])
   const types = useMemo(() => mapping ? typeValues(rows, mapping) : [], [rows, mapping])
 
@@ -168,7 +176,7 @@ export function ManualMapping(p: ManualMappingProps) {
       </>}
 
       {step === 'header' && table && <>
-        <p><b>Krok 1 z 4.</b> Plik <b>{file.name}</b>{table.kind === 'csv' ? ` (pola rozdziela ${DELIM_PL[table.delimiter ?? ''] ?? 'inny znak'})` : ''}. Wskaż wiersz z nazwami kolumn – to nie zawsze pierwszy wiersz.</p>
+        <p><b>Krok 1.</b> Plik <b>{file.name}</b>{table.kind === 'csv' ? ` (pola rozdziela ${DELIM_PL[table.delimiter ?? ''] ?? 'inny znak'})` : ''}. Wskaż wiersz z nazwami kolumn – to nie zawsze pierwszy wiersz.</p>
         <div className="mm-form">
           <label>Inny plik
             <input type="file" accept=".csv,.txt,.tsv,.xlsx" onChange={e => { const f = e.target.files?.[0]; if (f) void open(f) }} />
@@ -193,7 +201,7 @@ export function ManualMapping(p: ManualMappingProps) {
       </>}
 
       {step === 'map' && mapping && <>
-        <p><b>Krok 2 z 4.</b> Przypisz kolumny pliku do danych aplikacji. Gwiazdka oznacza dane wymagane.{remembered ? ' Wczytałem przypisanie zapamiętane dla pliku o takich samych kolumnach.' : ''}</p>
+        <p><b>Krok 2 z {total}.</b> Przypisz kolumny pliku do danych aplikacji. Gwiazdka oznacza dane wymagane.{remembered ? ' Wczytałem przypisanie zapamiętane dla pliku o takich samych kolumnach.' : ''}</p>
         {([['Wymagane', true], ['Opcjonalne', false]] as const).map(([title, req]) => (
           <fieldset className="mm-set" key={title}>
             <legend>{title}</legend>
@@ -203,26 +211,6 @@ export function ManualMapping(p: ManualMappingProps) {
                 <FieldRow key={f.key} f={f} required={req} columns={columns} value={mapping.fields[f.key]} onChange={s => setField(f.key, s)} />)}</tbody>
             </table></div>
           </fieldset>))}
-        {mapping.fields.typ && 'col' in mapping.fields.typ && types.length > 0 && types.length <= MAX_TYPE_VALUES && (
-          <fieldset className="mm-set">
-            <legend>Typy operacji w pliku</legend>
-            <div className="scroll"><table className="small mm-map">
-              <thead><tr><th>Zapis w pliku</th><th>Typ w aplikacji</th></tr></thead>
-              <tbody>{types.map(v => (
-                <tr key={v.key} className={mapping.types[v.key] ? '' : 'warn'}>
-                  <td><b>{v.text}</b> <span className="muted">({v.count} {v.count === 1 ? 'wiersz' : 'wierszy'})</span></td>
-                  <td><select aria-label={`Typ dla ${v.text}`} value={mapping.types[v.key] ?? ''} onChange={e => {
-                    const t = { ...mapping.types }
-                    if (e.target.value) t[v.key] = e.target.value as TypeChoice; else delete t[v.key]
-                    change({ ...mapping, types: t })
-                  }}>
-                    <option value="">— wybierz —</option>
-                    {TX_TYPES.map(t => <option key={t} value={t}>{TX_PL[t as TxType]}</option>)}
-                    <option value="SKIP">pomiń takie wiersze</option>
-                  </select></td>
-                </tr>))}</tbody>
-            </table></div>
-          </fieldset>)}
         <fieldset className="mm-set">
           <legend>Format danych</legend>
           <div className="mm-form">
@@ -240,12 +228,48 @@ export function ManualMapping(p: ManualMappingProps) {
           <label className="mm-check"><input type="checkbox" checked={mapping.unsigned} onChange={e => change({ ...mapping, unsigned: e.target.checked })} />
             Kwoty w pliku są bez znaku – wypłatom, opłatom i podatkom nadaj minus według typu operacji</label>
         </fieldset>
-        {problems.length > 0 && <ul className="small warn mm-problems">{problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
-        <div className="row mm-actions"><Back to="header" /><Cancel /><button className="primary" disabled={busy || problems.length > 0} onClick={confirm}>Zatwierdź mapowanie</button></div>
+        {columnProblems.length > 0 && <ul className="small warn mm-problems">{columnProblems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+        <div className="row mm-actions"><Back to="header" /><Cancel />
+          {hasTypes ? <button className="primary" disabled={busy || columnProblems.length > 0} onClick={() => { setError(''); setStep('types') }}>Dalej: oznaczenia operacji</button>
+            : <button className="primary" disabled={busy || problems.length > 0} onClick={confirm}>Zatwierdź mapowanie</button>}
+        </div>
       </>}
 
+      {step === 'types' && mapping && (() => {
+        const unknown = types.filter(v => !v.known), known = types.filter(v => v.known)
+        const row = (v: typeof types[number], example: boolean) => (
+          <tr key={v.key} className={mapping.types[v.key] ? '' : 'warn'}>
+            <td><b>{v.text}</b> <span className="muted">({v.count} {v.count === 1 ? 'wiersz' : 'wierszy'})</span>
+              {example && <div className="muted mm-example">np. wiersz {v.line}: {(rows[v.line - 1] ?? []).map(cellText).filter(Boolean).join(' · ').slice(0, 140)}</div>}</td>
+            <td><select aria-label={`Typ dla ${v.text}`} value={mapping.types[v.key] ?? ''} onChange={e => {
+              const t = { ...mapping.types }
+              if (e.target.value) t[v.key] = e.target.value as TypeChoice; else delete t[v.key]
+              change({ ...mapping, types: t })
+            }}>
+              <option value="">— wybierz —</option>
+              {TX_TYPES.map(t => <option key={t} value={t}>{TX_PL[t as TxType]}</option>)}
+              <option value="SKIP">pomiń takie wiersze</option>
+            </select></td>
+          </tr>)
+        const head = <thead><tr><th>Oznaczenie w pliku</th><th>Operacja w aplikacji</th></tr></thead>
+        return <>
+          <p><b>Krok 3 z {total}.</b> Przeanalizowałem kolumnę <b>{typeColumn}</b>: {types.length === 1 ? 'jedno oznaczenie operacji' : `${types.length} różnych oznaczeń operacji`}, z tego {known.length} rozpoznanych.
+            {unknown.length > 0 ? ` Wskaż, czym ${unknown.length === 1 ? 'jest pozostałe' : `jest pozostałych ${unknown.length}`} – przy każdym jest przykładowy wiersz z pliku.` : ' Niczego nie musisz wskazywać – sprawdź tylko, czy rozpoznałem je dobrze.'}</p>
+          {unknown.length > 0 && <fieldset className="mm-set">
+            <legend>Do wskazania ({unknown.length})</legend>
+            <div className="scroll"><table className="small mm-map">{head}<tbody>{unknown.map(v => row(v, true))}</tbody></table></div>
+          </fieldset>}
+          {known.length > 0 && <fieldset className="mm-set">
+            <legend>Rozpoznane ({known.length}) – do sprawdzenia</legend>
+            <div className="scroll"><table className="small mm-map">{head}<tbody>{known.map(v => row(v, false))}</tbody></table></div>
+          </fieldset>}
+          {problems.length > 0 && <ul className="small warn mm-problems">{problems.map((x, i) => <li key={i}>{x}</li>)}</ul>}
+          <div className="row mm-actions"><Back to="map" /><Cancel /><button className="primary" disabled={busy || problems.length > 0} onClick={confirm}>Zatwierdź mapowanie</button></div>
+        </>
+      })()}
+
       {step === 'check' && check && <>
-        <p><b>Krok 3 z 4.</b> Sprawdziłem dane z pliku po mapowaniu. Nic jeszcze nie zostało zapisane.</p>
+        <p><b>Krok {no('check')} z {total}.</b> Sprawdziłem dane z pliku po mapowaniu. Nic jeszcze nie zostało zapisane.</p>
         <ul className="small">
           <li><b>{check.ok}</b> {check.ok === 1 ? 'wiersz poprawny' : 'wierszy poprawnych'}</li>
           {check.errors > 0 && <li className="warn"><b>{check.errors}</b> z błędami</li>}
@@ -266,11 +290,11 @@ export function ManualMapping(p: ManualMappingProps) {
         {check.dateAmbiguous && mapping && <label className="mm-check warn"><input type="checkbox" checked={dateOk} onChange={e => setDateOk(e.target.checked)} />
           W każdej dacie dzień i miesiąc można zamienić miejscami. Potwierdzam układ: {DATE_ORDER_PL[mapping.dateOrder]}</label>}
         {check.ok === 0 && <p className="small warn">Żaden wiersz nie jest poprawny – wróć i popraw mapowanie.</p>}
-        <div className="row mm-actions"><Back to="map" /><Cancel /><button className="primary" disabled={!canLoad} onClick={() => { draw(check); setStep('sample') }}>Pokaż przykładowe wiersze</button></div>
+        <div className="row mm-actions"><Back to={hasTypes ? 'types' : 'map'} /><Cancel /><button className="primary" disabled={!canLoad} onClick={() => { draw(check); setStep('sample') }}>Pokaż przykładowe wiersze</button></div>
       </>}
 
       {step === 'sample' && check && <>
-        <p><b>Krok 4 z 4.</b> Tak aplikacja odczytała {sample.length === 1 ? 'losowy wiersz' : `${sample.length} losowe wiersze`} z pliku. Porównaj je z plikiem (kolumna „Wiersz” to numer wiersza w pliku).</p>
+        <p><b>Krok {no('sample')} z {total}.</b> Tak aplikacja odczytała {sample.length === 1 ? 'losowy wiersz' : `${sample.length} losowe wiersze`} z pliku. Porównaj je z plikiem (kolumna „Wiersz” to numer wiersza w pliku).</p>
         <MappedTable rows={sample} />
         {sample.some(r => r.notes.length > 0) && <ul className="small muted">{sample.filter(r => r.notes.length).map(r => <li key={r.line}>wiersz {r.line}: {r.notes.join('; ')}</li>)}</ul>}
         <div className="row mm-actions">
@@ -284,10 +308,10 @@ export function ManualMapping(p: ManualMappingProps) {
       {step === 'done' && report && <>
         <p>{held ? <>⏸ <b>{file.name}</b>: import czeka na Twoją decyzję na karcie obok.</> : <>✓ <b>{file.name}</b>: {result}</>}</p>
         <p><b>Czy mogę przekazać autorowi schemat tego mapowania?</b> Pomoże to dodać automatyczną obsługę takich plików.</p>
-        <p className="small">Aplikacja niczego nie wysyła sama. Poniżej jest pełna treść zgłoszenia: tylko nazwy kolumn, przypisania i formaty, bez wartości z pliku, nazwy pliku i numeru rachunku.
+        <p className="small">Aplikacja niczego nie wysyła sama. Poniżej jest pełna treść zgłoszenia: nazwy kolumn, przypisania, formaty i – jeśli zostawisz zaznaczenie poniżej – oznaczenia operacji. Bez kwot, dat, papierów, nazwy pliku i numeru rachunku.
           {base ? ' Przycisk otworzy nowe zgłoszenie na GitHubie z tą treścią – wyślesz je ze swojego konta.' : ' Możesz skopiować treść i przekazać ją autorowi.'}</p>
         {types.length > 0 && mapping?.fields.typ && 'col' in mapping.fields.typ && <label className="mm-check"><input type="checkbox" checked={dict} onChange={e => setDict(e.target.checked)} />
-          Dołącz też słownik typów operacji (zapisy z kolumny typu, np. „{types[0].text}”)</label>}
+          Dołącz oznaczenia operacji z pliku i ich znaczenie (np. „{types[0].text}”) – bez nich autor nie doda automatycznej obsługi takiego pliku</label>}
         <pre className="mm-report small">{report.title}{'\n\n'}{report.body}</pre>
         <div className="row mm-actions">
           <button onClick={() => p.onClose(result || undefined)}>Nie, dziękuję</button>
