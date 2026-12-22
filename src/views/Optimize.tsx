@@ -62,7 +62,7 @@ export function Optimize({ m }: { m: Model }) {
         {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
         {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
         {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
-        {sim && sim.used.length > 0 && <p className="small muted">Loty wg FIFO: {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
+        {sim && sim.used.length > 0 && <p className="small muted">Partie zakupu (FIFO): {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
       </div>
     </>
   )

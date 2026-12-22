@@ -55,7 +55,7 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 const SECTIONS: [string, string][] = [
   ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
   ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
-  ['leaders', 'Liderzy i maruderzy'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
+  ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
 const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
@@ -119,7 +119,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
     fx: <FxExposure m={m} keep={keep} cash={p.cash} />,
     structure: <div className="grid">
       <Bars title="Klasa aktywów" rows={groupSum(items, x => x.cls, x => x.value)} />
-      <Bars title="Opakowanie" rows={groupSum(items, x => x.wrapper, x => x.value)} />
+      <Bars title="Typ rachunku" rows={groupSum(items, x => x.wrapper, x => x.value)} />
       <Bars title="Region" rows={groupSum(items, x => x.region, x => x.value)} />
       <Bars title="Rachunek" rows={groupSum(items, x => x.label, x => x.value)} />
     </div>,

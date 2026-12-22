@@ -233,7 +233,7 @@ export function Transactions({ m }: { m: Model }) {
             aria-label={t.source !== 'xtb' ? `Edytuj: ${[TX_PL[t.type], t.symbol].filter(Boolean).join(' ')} z ${date(t.date)}, ${m.engine.label(t.account)}` : undefined}
             onKeyDown={e => { if (e.target === e.currentTarget && t.source !== 'xtb' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(t) } }}
             className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
-            <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source}</div></div>
+            <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source === 'manual' ? 'Ręcznie' : t.source}</div></div>
             <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
           </div>

@@ -90,7 +90,7 @@ export default function App() {
     <div className={'app' + (newVersion ? ' has-update' : '')}>
       <UpdateBar next={newVersion} />
       <div ref={setTopbar} style={{ display: 'contents' }} />
-      <header><h1>Portfel</h1>{busy && <span className="muted small">liczę…</span>}</header>
+      <header><h1>{empty ? 'Portfel' : TABS.find(([k]) => k === tab)![1]}</h1>{busy && <span className="muted small">liczę…</span>}</header>
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}
         {stale && model && built && <p className="small"><b>Widzisz ostatnie udane wyliczenie z {date(built)}, godz. {new Date(built).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}.</b> Dane zmieniły się od tego czasu – kwoty poniżej mogą być nieaktualne.</p>}</div>}
       <main>

@@ -41,7 +41,7 @@ test('302 operacje: najstarsza wpłata jest osiągalna z listy, a wiersz otwiera
   await page.locator('#tx-starsze').click()
   await expect(rows).toHaveCount(302)
   await expect(page.locator('#tx-licznik')).not.toContainText('pokazano najnowsze')
-  const old = page.getByRole('button', { name: /Edytuj: Wpłata.* z 2020-01-01/ })
+  const old = page.getByRole('button', { name: /Edytuj: Wpłata.* z 01\.01\.2020/ })
   await expect(old).toHaveCount(1)
   // klawiatura: fokus na wierszu, Enter otwiera edycję
   await old.focus()
