@@ -11,6 +11,7 @@ import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
 import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
+import { ResultMap } from './ResultMap'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -266,7 +267,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const sumGain = (xs: typeof list) => xs.some(a => a.gain === null) ? null : xs.reduce((s, a) => s + a.gain!, 0)
   const sumCost = (xs: typeof list) => xs.reduce((s, a) => s + a.cost, 0)
   const tiles = [...shown.map(a => ({ name: a.name, value: a.value!, gain: a.gain, ret: mapMode === 'buy' ? a.gainPct : a.symbols.length === 1 ? retOf.get(a.symbols[0]) ?? null : null, sub: a.labels.join(', '), annual: a.parts.every(isBond) ? a.annualPct : null })),
-    ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '', annual: null as number | null } })()] : [])]
+    ...(restList.length ? [(() => { const g = sumGain(restList), c = sumCost(restList); return { name: `Pozostałe (${restList.length})`, value: restList.reduce((s, a) => s + a.value!, 0), gain: g, ret: mapMode === 'buy' && g !== null && c ? (g / c) * 100 : null, sub: '', annual: null as number | null, rest: true } })()] : [])]
   // gotówka nie ma stopy zwrotu, więc nie jest kaflem mapy wyników (decyzja właściciela 18.12) – widać ją w tabeli pozycji i w podsumowaniu
   const rects = squarify(tiles.map(t => t.value), 100, 100, restList.length ? tiles.length - 1 : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
@@ -336,14 +337,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <button className={mapMode === 'period' ? 'on' : ''} aria-pressed={mapMode === 'period'} onClick={() => setMapMode('period')}>Wynik w okresie {periodLabel}</button>
           <button className={bondsTogether ? 'on' : ''} aria-pressed={bondsTogether} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
         </div>
-        <div className="treemap" role="img" aria-label={`Pozycje według wartości; kolor to ${mapMode === 'buy' ? 'wynik od zakupu' : 'wynik pozycji w okresie'}`}>
-          {tiles.map((t, i) => { const r = rects[i]; const k = t.ret === null ? 0 : Math.min(1, Math.abs(t.ret) / cap); return (
-            <div key={t.name} className={'tile ' + (t.ret === null ? 'none' : t.ret >= 0 ? 'up' : 'down') + (k > 0.45 ? ' strong' : '')}
-              style={{ left: `${r.x}%`, top: `${r.y}%`, width: `${r.w}%`, height: `${r.h}%`, ['--k' as any]: (0.12 + 0.88 * k).toFixed(2) }}
-              title={`${t.name}${t.sub ? ` (${t.sub})` : ''}: wartość ${zl(t.value)}${mapMode === 'buy' ? `, wynik ${t.gain === null ? 'nieznany (brak kosztu zakupu)' : zl(t.gain)}${t.annual !== null ? `, średnio ${pc(t.annual)} rocznie` : ''}` : ''}, ${pc(t.ret)}`}>
-              <b>{t.name}</b><span className="num">{pc(t.ret)}</span>{mapMode === 'buy' && t.gain !== null && <span className="num small">{t.gain >= 0 ? '+' : '−'}{zl(Math.abs(t.gain))}</span>}{mapMode === 'buy' && t.annual !== null && <span className="num small">śr. {pc(t.annual)}/rok</span>}</div>) })}
-        </div>
-        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}.</p></div>}</Fragment>),
+        <ResultMap key={mapMode} tiles={tiles} rects={rects} cap={cap} mapMode={mapMode} periodLabel={periodLabel} zl={zl} pc={pc} />
+        <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}. Najedź albo dotknij kafelek, żeby zobaczyć szczegóły; kliknij (na telefonie drugi raz), żeby przejść do pozycji.</p></div>}</Fragment>),
     leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Największe wzrosty i spadki</h3><div className="list">
         {rows.map(r => { const rel = bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
