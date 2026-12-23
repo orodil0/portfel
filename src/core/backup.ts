@@ -114,6 +114,8 @@ export function checkBackup(d: unknown): BackupCheck {
     if (!Array.isArray(s) || !s.every(isObj)) throw new Error(`Uszkodzona kopia: sekcja „${t}” ma zły format.`)
     counts[t] = s.length
   }
+  // dane modułu dodatkowego: aplikacja ich nie interpretuje, sprawdza tylko kształt (moduł → klucz → wartość)
+  if (d.ext !== undefined && !(isObj(d.ext) && Object.values(d.ext).every(isObj))) throw new Error('Uszkodzona kopia: sekcja danych modułu ma zły format.')
   const problems = checkRows(d)
   if (problems.length) throw new Error(`Uszkodzona kopia: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? ` (i ${problems.length - 5} więcej)` : ''}.`)
   let settings: Record<string, unknown> | null = null, orphanEdits: string[] = []

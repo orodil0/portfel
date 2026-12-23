@@ -33,12 +33,15 @@ describe('granica aplikacja–moduł', () => {
     const bad: string[] = []
     for (const f of files.filter(f => !inExt(f))) for (const spec of imports(f)) {
       const t = target(f, spec)
-      if (t && inExt(t) && t !== EXT && t !== join(EXT, 'index')) bad.push(`${rel(f)} → ${spec}`)
+      // wyjątek: baza aplikacji sięga po sam magazyn danych modułu (kopia zapasowa, usuwanie danych) – plik bez zależności od aplikacji
+      const backup = rel(f) === 'src/db.ts' && t === join(EXT, 'storage')
+      if (t && inExt(t) && t !== EXT && t !== join(EXT, 'index') && !backup) bad.push(`${rel(f)} → ${spec}`)
     }
     expect(bad).toEqual([])
-    // dokładnie trzy miejsca styku: App (przeliczenia), pulpit (kafelek) i „Więcej” (widok)
+    // miejsca styku: App (przeliczenia), pulpit (kafelek), „Więcej” (widok) i baza (dane modułu w kopii zapasowej)
     const users = files.filter(f => !inExt(f) && imports(f).some(s => { const t = target(f, s); return !!t && inExt(t) })).map(rel).sort()
-    expect(users).toEqual(['src/App.tsx', 'src/views/More.tsx', 'src/views/Portfolio.tsx'])
+    expect(users).toEqual(['src/App.tsx', 'src/db.ts', 'src/views/More.tsx', 'src/views/Portfolio.tsx'])
+    expect(imports(join(EXT, 'storage.ts')).filter(s => s.startsWith('.'))).toEqual(['./api-v1'])
   })
   it('do obliczeń aplikacji sięga tylko cienka warstwa host.ts; ładowanie modułu jest w jednym miejscu', () => {
     const core = files.filter(inExt).filter(f => imports(f).some(s => { const t = target(f, s); return !!t && t.startsWith(join(SRC, 'core') + '/') })).map(rel)

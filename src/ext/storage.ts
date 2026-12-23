@@ -37,16 +37,19 @@ export function moduleStorage(module: string): HostStorage {
   }
 }
 
-/** Wszystkie dane modułów – do sekcji w kopii zapasowej (aplikacja nie interpretuje wartości). */
-export async function exportExtStorage(): Promise<Record<string, Record<string, unknown>>> {
-  if (!(await Dexie.exists(EXT_DB))) return {}
-  const out: Record<string, Record<string, unknown>> = {}
+/** Dane modułów w kopii zapasowej: identyfikator modułu → klucz → wartość. */
+export type ExtData = Record<string, Record<string, unknown>>
+
+/** Wszystkie dane modułów – do sekcji w kopii zapasowej (aplikacja nie interpretuje wartości). Bez bazy modułów: pusty obiekt, baza nie powstaje. */
+export async function exportExtStorage(): Promise<ExtData> {
+  if (!handle && !(await Dexie.exists(EXT_DB))) return {}
+  const out: ExtData = {}
   for (const r of await open().kv.toArray()) (out[r.module] ??= {})[r.key] = r.value
   return out
 }
 
 /** Zastępuje dane modułów zawartością sekcji z kopii zapasowej, w jednej transakcji. */
-export async function importExtStorage(data: Record<string, Record<string, unknown>>) {
+export async function importExtStorage(data: ExtData) {
   const rows: Row[] = Object.entries(data).flatMap(([module, kv]) => Object.entries(kv).map(([key, value]) => ({ module, key, value: plain(value) })))
   const d = open()
   await d.transaction('rw', d.kv, async () => { await d.kv.clear(); await d.kv.bulkPut(rows) })

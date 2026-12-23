@@ -4,7 +4,7 @@
  */
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
-import { test, expect, start, acc, tx, tab } from './helpers'
+import { test, expect, start, acc, tx, tab, saveMode, written } from './helpers'
 
 const STUB = readFileSync(new URL('../test/ext/stub-module/module.js', import.meta.url), 'utf8')
 const DATA = {
@@ -121,4 +121,20 @@ test('moduł wymagający innej wersji interfejsu: nie jest uruchamiany, w „Wi�
   await expect(page.locator('[data-ext-notice="incompatible"]')).toContainText('Zaktualizuj moduł „Atrapa”')
   await expect(page.locator('[data-ext-notice="incompatible"]')).toContainText('^2.0')
   expect(await events(page)).toEqual([])
+})
+
+test('dane modułu trafiają do kopii zapasowej, a „Usuń wszystkie dane” kasuje także bazę modułu', async ({ page }) => {
+  await withStub(page)
+  await start(page, DATA)
+  await tab(page, /Więcej/)
+  await view(page).getByRole('button', { name: 'Zapisz w danych atrapy' }).click()
+  await expect(view(page).locator('[data-stub=saved]')).toHaveText('zapisano: 1')
+  await saveMode(page, 'ok')
+  await page.getByRole('button', { name: 'Eksportuj dane' }).click()
+  await expect(page.locator('#stan-kopii')).toContainText(/Ostatnia kopia/)
+  expect((await written(page)).ext).toEqual({ atrapa: { licznik: 1 } })
+  page.on('dialog', d => void d.accept())
+  await page.getByRole('button', { name: 'Usuń wszystkie dane' }).click()
+  await expect(page.getByRole('button', { name: /Rozumiem|Zaczynam|Dalej|Akceptuj/ }).first()).toBeVisible()
+  expect(await page.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).not.toContain('portfel-premium')
 })
