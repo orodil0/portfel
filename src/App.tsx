@@ -7,14 +7,15 @@ import { n2, qty, date } from './fmt'
 import { useQuotes } from './ui/Quotes'
 import { UpdateBar, useNewVersion } from './ui/Update'
 import { UndoBar } from './ui/Undo'
-import { ImportLog, Onboarding, Welcome } from './views/Start'
+import { ImportLog, Welcome } from './views/Start'
+import { Begin, NoOperations } from './views/Begin'
 import { Portfolio } from './views/Portfolio'
 import { TaxView } from './views/Tax'
 import { Optimize } from './views/Optimize'
 import { Wrappers } from './views/Wrappers'
 import { Transactions } from './views/Transactions'
 import { More, SettingsCheckBanner } from './views/More'
-import { accountFormRequest, downloadBackup } from './views/shared'
+import { downloadBackup } from './views/shared'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
 const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
@@ -99,7 +100,10 @@ export default function App() {
         {model && !empty && <BackupReminder dep={model} onBackup={async () => { await downloadBackup() }} />}
         <BackupOutcome />
         {model && <UnpricedCard m={model} />}
-        {tab === 'wiecej' ? null : empty ? <Onboarding onManual={() => { accountFormRequest.open = true; setTab('wiecej') }} /> : !model ? <p className="muted">Wczytuję…</p> : (
+        {/* #03: stan startowy jest w jednym stałym miejscu, więc kreator i podgląd kopii nie znikają, gdy pojawi się pierwszy rachunek */}
+        {tab === 'portfel' && <Begin empty={!!empty} />}
+        {tab === 'wiecej' || (empty && tab === 'portfel') ? null : empty ? <div className="card"><p>Najpierw dodaj dane.</p><button className="primary" onClick={() => setTab('portfel')}>Zacznij</button></div>
+          : !model ? <p className="muted">Wczytuję…</p> : tab === 'portfel' && model.tx.length === 0 && model.snapshots.length === 0 && model.unpriced.length === 0 ? <NoOperations onAdd={() => setTab('transakcje')} onState={() => setTab('wiecej')} /> : (
           <>
             {tab === 'portfel' && <Portfolio m={model} topbar={topbar} />}
             {tab === 'podatek' && <TaxView m={model} />}

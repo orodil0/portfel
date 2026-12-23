@@ -22,21 +22,32 @@ test('powitanie wymienia wszystkie źródła, z którymi aplikacja się łączy;
   for (const u of [...net.external, ...net.feed]) expect(u).not.toMatch(/Alfa|Test%7C1|1000/)
 })
 
-test('pierwszy widok bez danych: „Dodaj rachunek ręcznie” otwiera formularz rachunku; po zapisaniu rachunek jest w bazie', async ({ page }) => {
+test('start bez pliku: trzy wybory; ręczny stan w dwóch krokach zapisuje rachunek i gotówkę; inne zakładki prowadzą na start', async ({ page }) => {
   await start(page)
-  await page.locator('#start-recznie').getByRole('button', { name: '+ Dodaj rachunek ręcznie' }).click()
-  const card = page.locator('#rachunki')
-  await expect(card.getByLabel('Instytucja')).toBeVisible()
-  await expect(card.getByLabel('Instytucja')).toBeInViewport()
-  await card.getByLabel('Instytucja').fill('Bank Testowy')
-  await card.getByLabel('Nazwa').fill('Konto próbne')
-  await card.getByRole('button', { name: 'Zapisz rachunek' }).click()
-  await expect(card.locator('input[value="Konto próbne"]')).toBeVisible()
-  await expect(card.getByRole('button', { name: 'Stan na dzień' })).toBeVisible()
-  expect(await read(page, 'accounts')).toMatchObject([{ broker: 'Bank Testowy', label: 'Konto próbne', manual: true }])
-  // ponowne wejście na zakładkę nie otwiera formularza samo
-  await tab(page, /Portfel/); await tab(page, /Więcej/)
-  await expect(page.locator('#rachunki').getByLabel('Instytucja')).toHaveCount(0)
+  await expect(page.locator('#start-recznie')).toBeVisible()
+  await expect(page.locator('#start-kopia')).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Import/ }).first()).toBeVisible()
+  for (const t of [/Podatek/, /Optymalizuj/, /IKE/, /Transakcje/]) {
+    await tab(page, t)
+    await expect(page.locator('main')).toContainText('Najpierw dodaj dane')
+  }
+  await page.locator('main').getByRole('button', { name: 'Zacznij' }).click()
+  await page.locator('#start-recznie').getByRole('button').click()
+  await page.getByLabel('Nazwa rachunku').fill('Konto próbne')
+  await page.getByRole('button', { name: 'Dalej' }).click()
+  await page.getByLabel(/^Wolne środki w zł/).fill('1234')
+  await page.getByRole('button', { name: 'Zapisz stan' }).click()
+  await expect(page.locator('#kreator-stan')).toHaveCount(0)
+  await expect(page.locator('main')).toContainText('1234,00 zł')
+  await expect(page.locator('main')).not.toContainText('NaN')
+  expect(await read(page, 'accounts')).toMatchObject([{ label: 'Konto próbne', manual: true }])
+  expect(await read(page, 'snapshots')).toMatchObject([{ cash: 1234 }])
+})
+
+test('rachunek bez operacji: Portfel proponuje pierwszą operację, bez NaN', async ({ page }) => {
+  await start(page, { accounts: [acc(1, 'Pusty')] })
+  await expect(page.locator('#pierwsza-operacja')).toBeVisible()
+  await expect(page.locator('main')).not.toContainText('NaN')
 })
 
 test('symulacja sprzedaży: pozycja znana tylko z raportu dostaje wyjaśnienie zamiast „brakuje sztuk”; pozycja z historią liczy się jak dotąd', async ({ page }) => {
