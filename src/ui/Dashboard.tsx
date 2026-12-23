@@ -277,8 +277,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
 
   // --- podatek i możliwa oszczędność (jak w zakładce Optymalizuj)
   const year = +today.slice(0, 4), pit = m.engine.pit38(year)
-  const lossesNow = -holdings.filter(h => !h.fromReport && h.wrapper === 'Zwykły' && (h.gain ?? 0) < 0).reduce((s, h) => s + h.gain!, 0)
-  const save = Math.min(lossesNow, Math.max(0, pit.income - pit.lossDeduction)) * 0.19
+  // 14: ta sama funkcja silnika co w „Optymalizuj”; zakres zawsze wszystkie rachunki zwykłe, niezależnie od wybranego widoku
+  const save = m.engine.harvest(year, m.holdings).saving
+  const taxedInView = [...m.accounts.values()].some(a => keep(a.key) && a.wrapper === 'Zwykły')
 
   // --- mapa: pole = wartość, kolor = wynik na aktywie od zakupu (albo zmiana ceny w okresie)
   const retOf = new Map(pos.map(p => [p.symbol, p.ret]))
@@ -321,11 +322,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <section className="kpi"><span>{MEASURES.gain}{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
           <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">od początku · {perf.xirr !== null ? <>stopa roczna {pc(perf.xirr * 100)}</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
         <section className="kpi" data-versus><span>{infl ? 'Porównanie z inflacją' : versus(meta.label)}</span><b className={'num ' + cls(twrDiff)}>{twrDiff === null ? '—' : pp(twrDiff)}</b><span>{estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : twrDiff !== null ? `portfel ${pc(my)}, ${infl ? 'inflacja' : 'indeks'} ${pc(bv)}` : data && mine.length > 1 && bl.length < 2 ? 'za krótki okres do porównania' : 'brak danych'}</span></section>
-        {summary ? <>
-          <section className="kpi"><span>Podatek {year}</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
-        </> : <>
-          <section className="kpi"><span>Wolne środki</span><b className="num">{zl(cashTotal)}</b><span>{perf.cash.map(c => c.currency).filter((c, i, a) => a.indexOf(c) === i).join(', ') || 'brak'}</span></section>
-        </>}
+        {taxedInView
+          ? <section className="kpi" data-tax-tile><span>Podatek {year} · rachunki zwykłe</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save > 0 ? <span data-tax-save>możesz obniżyć o {zl(save)}</span> : 'prognoza PIT-38'}{!summary && ' · wszystkie rachunki zwykłe, nie tylko ten widok'}</span></section>
+          : <section className="kpi" data-tax-tile><span>Podatek {year} · rachunki zwykłe</span><span data-tax-scope>PIT-38 dotyczy rachunków zwykłych – w tym widoku ich nie ma</span></section>}
         <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}{best?.since ? ` · od zakupu ${dayPl(best.since)}` : best?.added ? ' · z dokupieniami' : ''}</span>
           {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
         <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}{worst?.since ? ` · od zakupu ${dayPl(worst.since)}` : worst?.added ? ' · z dokupieniami' : ''}</span>
