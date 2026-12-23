@@ -9,6 +9,8 @@
  * - Wpis „zeznanie” (kwota z PIT-38, np. obejmująca innych brokerów) zastępuje kandydata z historii i jest potwierdzony z definicji.
  * - Łańcuch liczony rok po roku, najstarsza strata pierwsza (wcześniej wygasa). Kwoty faktycznie odliczone w złożonych
  *   zeznaniach (`filed`) mają pierwszeństwo przed wyliczeniem.
+ * - Jedna strata nie daje odliczeń większych od siebie: kwoty z zeznań są ograniczane do pozostałej części, a sprzeczny zapis
+ *   (`lossConflict`) jest zgłaszany w ostrzeżeniach każdego roku.
  * - Strata już rozliczona w zeznaniach (w całości: `settled`, w części: kwota w `filed` albo `usedUnknown`) nie jest odliczana drugi raz:
  *   rozliczona część nie obniża podatku w żadnym wyliczeniu (PIT-38, symulacja sprzedaży, optymalizacja – wszystkie korzystają z tego łańcucha).
  * Szacunek, nie doradztwo podatkowe.
@@ -64,6 +66,23 @@ export function lossItems(rows: Loss[], candidates: Map<number, number>, assumeC
   return out.sort((a, b) => a.year - b.year)
 }
 
+/**
+ * Sprzeczny zapis jednej straty (#213): odliczenia zapisane po roku, w którym rozliczono ją w całości, albo suma zapisanych odliczeń
+ * większa od straty. Łańcuch liczy wtedy najwyżej kwotę straty, a opis trafia do ostrzeżeń każdego roku. Zwraca opis albo undefined.
+ */
+export function lossConflict(i: Pick<LossItem, 'year' | 'amount' | 'filed' | 'usedUnknown' | 'settledAll'>): string | undefined {
+  const filed = Object.entries(i.filed ?? {}).map(([y, v]) => [+y, Math.max(0, v)] as const).filter(([, v]) => v > 0).sort((a, b) => a[0] - b[0])
+  const zł = (x: number) => `${r2(x).toFixed(2).replace('.', ',')} zł`
+  const tail = ' Aplikacja liczy najwyżej kwotę straty – popraw wpisy tej straty.'
+  if (i.settledAll) {
+    const sy = i.settledAll.year, late = filed.filter(([y]) => sy === undefined || y > sy)
+    if (late.length) return `strata z ${i.year} r.: oznaczona jako rozliczona w całości ${sy === undefined ? 'wcześniej' : `w zeznaniu za ${sy} r.`}, a zapisano też odliczenia: ${late.map(([y, v]) => `${zł(v)} za ${y} r.`).join(', ')}.${tail}`
+  }
+  const sum = Math.max(0, i.usedUnknown ?? 0) + filed.reduce((a, [, v]) => a + v, 0)
+  if (sum > i.amount + 0.005) return `strata z ${i.year} r.: zapisane odliczenia z zeznań (${zł(sum)}) przekraczają stratę (${zł(i.amount)}).${tail}`
+  return undefined
+}
+
 export interface LossChain {
   /** Odliczenie w roku `t` (suma ze wszystkich strat). */
   deduction(t: number): number
@@ -93,6 +112,9 @@ export function lossChain(items: LossItem[], income: (t: number) => number, upTo
     return s
   }
   const live = items.filter(i => i.confirmed)
+  // sprzeczne zapisy: ostrzeżenie w każdym roku, nie tylko w roku konfliktu
+  const standing = new Map<LossItem, string>()
+  for (const i of live) { const c = lossConflict(i); if (c) standing.set(i, c) }
   const first = Math.min(...live.map(i => i.year), upTo)
   for (let t = first + 1; t <= upTo; t++) {
     const avail = live.filter(i => i.year >= t - CARRY_YEARS && i.year <= t - 1)
@@ -105,9 +127,10 @@ export function lossChain(items: LossItem[], income: (t: number) => number, upTo
       const left = Math.max(0, i.amount - before(i, t)), closing = i.settledAll?.year === t
       if (i.filed?.[t] === undefined && !closing) continue
       fixed.add(i)
-      const v = closing ? left : Math.max(0, i.filed![t])
+      // kwota z zeznania nigdy nie przekracza pozostałej części straty: jedna strata nie da odliczeń większych od siebie (#213)
+      const asked = closing ? left : Math.max(0, i.filed![t]), v = Math.min(asked, left)
       if (i.oneOff?.year === t) notes.push(`strata z ${i.year} r.: dla ${t} r. wpisano kwotę z zeznania – wybrane odliczenie jednorazowe nie jest stosowane`)
-      if (v > left + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza pozostałą część straty`)
+      if (asked > left + 0.005) { if (!standing.has(i)) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza pozostałą część straty – policzono ${r2(left).toFixed(2).replace('.', ',')} zł`) }
       else if (v > 0.5 * i.amount + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza 50% straty (odliczenie jednorazowe?)`)
       if (v) use.set(k(i.year, t), r2(v))
       sum += v
@@ -130,7 +153,7 @@ export function lossChain(items: LossItem[], income: (t: number) => number, upTo
     deduction: t => total.get(t) ?? 0,
     used: (y, t) => use.get(k(y, t)) ?? 0,
     usedBefore: (y, t) => { const i = items.find(x => x.year === y); return i ? r2(before(i, t)) : 0 },
-    warnings: t => warn.get(t) ?? [],
+    warnings: t => [...[...standing].filter(([i]) => i.year < t).map(([, c]) => c), ...(warn.get(t) ?? [])],
   }
 }
 

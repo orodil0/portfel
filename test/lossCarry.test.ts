@@ -277,3 +277,41 @@ describe('strata już rozliczona w złożonym zeznaniu nie obniża podatku drugi
     expect(lossProblems({ year: 2024, amount: 8000, settled: { all: false } })).toHaveLength(1)
   })
 })
+
+describe('#213: jedna strata nie daje odliczeń większych od siebie; sprzeczny zapis widać w każdym roku', () => {
+  const tx = [...result(2024, 12000), ...result(2025, 12000), ...result(2026, 12000)]
+  const loss = (extra: Partial<Loss>): Loss => ({ year: 2023, amount: 8000, origin: 'zeznanie', ...extra })
+  const used = (l: Loss) => { const e = engine(tx, [l]); return { d: [2024, 2025, 2026].map(y => e.pit38(y).lossDeduction), before: e.pit38(2026).lossUsage[0].usedBefore, e } }
+
+  it('zgłoszenie audytora: 3000 zł za 2025 r., potem „w całości” za 2024 r. – w 2025 r. 0 zł (podatek 2280 zł), razem 8000 zł, ostrzeżenie także w 2026 r.', () => {
+    const { d, before, e } = used(loss({ filed: { 2025: 3000 }, settled: { all: true, year: 2024 } }))
+    expect(d).toEqual([8000, 0, 0]); expect(before).toBe(8000)
+    expect(e.pit38(2025).taxSales).toBe(2280)
+    for (const y of [2024, 2025, 2026]) expect(e.pit38(y).lossWarnings.join(' ')).toMatch(/rozliczona w całości w zeznaniu za 2024 r\., a zapisano też odliczenia: 3000,00 zł za 2025 r\./)
+    expect(e.lossTable(2026)[0].conflict).toMatch(/3000,00 zł za 2025 r\./)
+  })
+
+  it('„w całości” bez roku i 3000 zł za 2025 r.: nic nie jest odliczane; 5000 + 5000 zł z zeznań: 5000 i 3000 zł', () => {
+    const a = used(loss({ filed: { 2025: 3000 }, settled: { all: true } }))
+    expect([a.d, a.before]).toEqual([[0, 0, 0], 8000])
+    expect(a.e.pit38(2026).lossWarnings.join(' ')).toMatch(/rozliczona w całości wcześniej/)
+    const b = used(loss({ filed: { 2024: 5000, 2025: 5000 } }))
+    expect([b.d, b.before]).toEqual([[5000, 3000, 0], 8000])
+    for (const y of [2024, 2026]) expect(b.e.pit38(y).lossWarnings.join(' ')).toMatch(/zapisane odliczenia z zeznań \(10000,00 zł\) przekraczają stratę \(8000,00 zł\)/)
+    const c = used(loss({ usedUnknown: 6000, filed: { 2024: 3000 } }))
+    expect([c.d, c.before]).toEqual([[2000, 0, 0], 8000])
+  })
+
+  it('zapisy zgodne zostają bez ostrzeżeń: „w całości” za 2025 r. z kwotą za 2025 albo 2024 r.; kwota z zeznania większa od reszty po wyliczeniu aplikacji jest ograniczana z uwagą w tym roku', () => {
+    for (const filed of [{ 2025: 3000 }, { 2024: 3000 }] as Record<number, number>[]) {
+      const x = used(loss({ filed, settled: { all: true, year: 2025 } }))
+      expect(x.before).toBe(8000); expect(x.e.lossTable(2026)[0].conflict).toBeUndefined()
+      expect(x.e.pit38(2026).lossWarnings).toEqual([])
+    }
+    // 2024: aplikacja odlicza 4000 zł; w zeznaniu za 2025 r. wpisano 5000 zł, zostało 4000 zł
+    const y = used(loss({ filed: { 2025: 5000 } }))
+    expect([y.d, y.before]).toEqual([[4000, 4000, 0], 8000])
+    expect(y.e.pit38(2025).lossWarnings.join(' ')).toMatch(/przekracza pozostałą część straty – policzono 4000,00 zł/)
+    expect(y.e.lossTable(2026)[0].conflict).toBeUndefined()
+  })
+})
