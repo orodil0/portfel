@@ -9,7 +9,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }
 
 const { db, getMeta, setMeta, exportAll, importAll } = await import('../src/db')
 const { importFile, ImportNeedsAccount } = await import('../src/importer')
-const { buildModel } = await import('../src/model')
+const { buildModel, createOpening } = await import('../src/model')
 const { performance } = await import('../src/core/performance')
 const { importLinks, previewUndo, undoImportLink, UndoPlanChanged } = await import('../src/importLink')
 
@@ -204,10 +204,10 @@ describe('#71: zbieżne wpisy pozostawione na A są wskazywane przed kolejnym im
 
   it('import B po cofnięciu pyta i wymienia zbieżne wiersze; „osobno” bez zaznaczenia nie zapisuje ich drugi raz i pamięta decyzję', async () => {
     await leave()
-    expect(await getMeta('importUndone', {})).toEqual({ 'Fundusz|B': A.key })
+    expect(await getMeta('importUndone', {})).toEqual({ 'Fundusz|B': { to: [A.key] } })
     const e = await importFile(file()).catch(x => x)
     expect(e).toBeInstanceOf(ImportNeedsAccount)
-    expect(e.unknown[0].left).toMatchObject({ key: A.key, label: 'Mój rachunek', overlap: [{ row: 2 }, { row: 3 }] })
+    expect(e.unknown[0].left).toMatchObject([{ key: A.key, label: 'Mój rachunek', overlap: [{ row: 2 }, { row: 3 }] }])
     const before = await total()
     expect(await importFile(file(), { accounts: { 'Fundusz|B': 'Fundusz|B' }, seen: e.seen, existed: e.existed })).toMatch(/0 nowych.*2 pominięto jako zapisane na innym rachunku/)
     expect(await total()).toBe(before)
@@ -220,7 +220,7 @@ describe('#71: zbieżne wpisy pozostawione na A są wskazywane przed kolejnym im
   it('wiersz zaznaczony jako odrębna operacja jest zapisywany na osobnym rachunku, pozostałe nie', async () => {
     await leave()
     const e = await importFile(file()).catch(x => x)
-    const dep = e.unknown[0].left.overlap.find((o: any) => /DEPOSIT/.test(o.text))
+    const dep = e.unknown[0].left[0].overlap.find((o: any) => /DEPOSIT/.test(o.text))
     expect(await importFile(file(), { accounts: { 'Fundusz|B': 'Fundusz|B' }, distinct: [dep.id], seen: e.seen, existed: e.existed })).toMatch(/1 nowych.*1 pominięto/)
     expect((await db.tx.toArray()).filter(t => t.account === 'Fundusz|B').map(t => t.type)).toEqual(['DEPOSIT'])
   })
@@ -230,7 +230,7 @@ describe('#71: zbieżne wpisy pozostawione na A są wskazywane przed kolejnym im
     await db.accounts.update(A.key, { manual: false } as any)
     const e = await importFile(file()).catch(x => x)
     expect(e).toBeInstanceOf(ImportNeedsAccount)
-    expect(e.unknown[0].left.overlap).toHaveLength(2)
+    expect(e.unknown[0].left[0].overlap).toHaveLength(2)
     expect(e.manual.map((m: any) => m.key)).toEqual([A.key])
     expect(await db.accounts.count()).toBe(1)
   })
@@ -299,5 +299,52 @@ describe('#72: operacje, przypisanie, powiązanie, bilans i jego oznaczenie zapi
     // bilans zostaje i jest uzgodniony z ręcznym stanem: 5 ABC i reszta, razem 10 000 zł
     expect((await db.tx.toArray()).filter(t => t.source === 'opening')).toHaveLength(2)
     expect(await total()).toBe(10000)
+  })
+})
+
+/** #72, uwagi z 23.12 (wariant B): starsze dane – operacje z pliku na rachunku z ręcznym stanem, bez bilansu. Wycenę przywraca „Utwórz bilans”, nie cofnięcie. */
+describe('#72: podgląd cofnięcia wskazuje „Utwórz bilans”, gdy rachunek ma ręczny stan i operacje bez bilansu', () => {
+  const old = async () => {
+    await importFile(file(), { accounts: { 'Fundusz|B': A.key } }) // bez bilansu
+    await db.tx.toCollection().modify(t => { delete t.linked })
+    const dep = (await db.tx.toArray()).find(t => t.type === 'DEPOSIT')!
+    await setMeta('txEdits', { [dep.extId!]: { note: 'korekta właściciela' } })
+  }
+
+  it('cofnięcie bez zaznaczania zostawia 500 zł; podgląd podaje wycenę po bilansie (10 000 zł) i wpisy, które doda; niczego nie zapisuje', async () => {
+    await old()
+    expect(await total()).toBe(500)
+    const before = await dump()
+    const p = (await previewUndo('Fundusz|B', A.key))!
+    expect([Math.round(p.now), Math.round(p.after)]).toEqual([500, 500])
+    expect(p.balance).toMatchObject({ asOf: expect.stringMatching(/^2026-01-01/), items: [{ name: 'Reszta', value: 9500, currency: 'PLN' }] })
+    expect(Math.round(p.balance!.after)).toBe(10000)
+    expect(await dump()).toEqual(before)
+  })
+
+  it('„Utwórz bilans” bez cofania: 10 000 zł, obie operacje, korekta i dopisanie zostają; podgląd już nie proponuje bilansu; ponowny import i drugi bilans niczego nie dodają', async () => {
+    await old()
+    expect(await createOpening([A.key])).toBe(1)
+    expect(await total()).toBe(10000)
+    expect((await db.tx.toArray()).filter(t => t.source === 'csv')).toHaveLength(2)
+    expect(Object.values(await getMeta<Record<string, unknown>>('txEdits', {}))).toEqual([{ note: 'korekta właściciela' }])
+    expect(await importLinks()).toHaveLength(1)
+    expect((await previewUndo('Fundusz|B', A.key))!.balance).toBeUndefined()
+    expect(await importFile(file())).toMatch(/0 nowych/)
+    expect(await createOpening([A.key])).toBe(0)
+    expect(await total()).toBe(10000)
+  })
+
+  it('podgląd uwzględnia korekty wpisów: zakup poprawiony z 5 na 3 szt. – bilans doda także 2 szt. ABC', async () => {
+    await old()
+    const buy = (await db.tx.toArray()).find(t => t.type === 'BUY')!
+    await setMeta('txEdits', { [buy.extId!]: { quantity: 3 } })
+    const p = (await previewUndo('Fundusz|B', A.key))!
+    expect(p.balance!.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Reszta', value: 9500 }), expect.objectContaining({ name: 'ABC', quantity: 2, value: 200 })]))
+  })
+
+  it('dopisanie z bilansem (nowe importy): podgląd nie proponuje bilansu', async () => {
+    await link()
+    expect((await previewUndo('Fundusz|B', A.key))!.balance).toBeUndefined()
   })
 })

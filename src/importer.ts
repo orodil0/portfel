@@ -14,6 +14,7 @@ import { detectPkoOrders, parsePkoOrders } from './core/parsers/pkoOrders'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './core/parsers/mbankCsv'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
 import { openingChanges } from './core/opening'
+import { undoneOf, type UndoneMap } from './core/undone'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
 
@@ -192,9 +193,11 @@ export interface NewFileAccount { key: string; broker: string; number: string; r
   appeared?: { label: string; ops: number; overlap: { row: number; text: string; id: string }[] }
   /**
    * #71: dopisanie tego rachunku z pliku do rachunku `key` zostało cofnięte, ale część operacji tam pozostała (pochodzenie niepewne).
-   * `overlap` – wiersze pliku zbieżne z pozostawionymi wpisami, o których jeszcze nie zdecydowano; zapis gdzie indziej policzyłby je drugi raz.
+   * Osobny wpis dla każdego takiego rachunku (po kilku cofnięciach może ich być kilka; przy starszym zapisie cofnięć – każdy rachunek
+   * ze zbieżnymi wpisami). `overlap` – wiersze pliku zbieżne z pozostawionymi wpisami, o których jeszcze nie zdecydowano;
+   * zapis gdzie indziej policzyłby je drugi raz.
    */
-  left?: { key: string; label: string; overlap: { row: number; text: string; id: string }[] } }
+  left?: { key: string; label: string; overlap: { row: number; text: string; id: string }[] }[] }
 export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
 /** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
 export class ImportNeedsAccount extends Error {
@@ -647,21 +650,29 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
   const kept = new Set(choices.aliasKept), skipIds = new Map<string, string>() // identyfikator wiersza → nazwa rachunku, na którym już jest
   // #71: po cofnięciu dopisania część operacji mogła zostać na dawnym rachunku docelowym (pochodzenie niepewne) –
   // zanim te same wiersze trafią gdzie indziej, użytkownik decyduje, czy to odrębne operacje
-  const undone = await getMeta<AccountAliases>('importUndone', {}), decidedBefore = new Set(choices.skipped)
+  const undone = await getMeta<UndoneMap>('importUndone', {}), decidedBefore = new Set(choices.skipped)
   for (const [key, e] of inFile) {
     const was = saved[key], pick = decided[key]
-    const back = undone[key]
-    if (back && back !== key && !(was === back && valid(was)) && pick !== back) {
-      const ov = (await overlapWith(key, back)).filter(o => !o.onBoth)
-      const open = ov.filter(o => !decidedBefore.has(o.id))
-      if (open.length && pick === undefined) {
-        e.left = { key: back, label: have.get(back)?.label ?? back, overlap: open.map(({ row, id, text }) => ({ row, id, text })) }
-        unknown.push(e); continue
+    const back = undoneOf(undone[key])
+    if (back) {
+      // rachunek, na który wiersze trafią bez pytania: tam zapisane wpisy są rozpoznawane po identyfikatorze i nie dublują się
+      const dest = pick ?? (valid(was) ? was : key)
+      // nowy zapis: każdy rachunek, z którego cofnięto dopisanie; starszy zapis (jeden cel, mógł zostać nadpisany): wszystkie rachunki
+      const backs = [...new Set([...back.to, ...(back.wide ? accounts.map(a => a.key) : [])])].filter(b => b !== key && b !== dest)
+      const found: { key: string; label: string; ov: { row: number; id: string; text: string }[] }[] = []
+      for (const b of backs) {
+        const ov = (await overlapWith(key, b)).filter(o => !o.onBoth)
+        if (ov.length) found.push({ key: b, label: have.get(b)?.label ?? b, ov })
       }
-      if (pick !== undefined && ov.length) {
-        // zapis na rachunku z pliku albo na trzecim rachunku: zbieżne wiersze tylko po jawnym potwierdzeniu
+      // wcześniejsza decyzja jest zapisana pod identyfikatorem wiersza na rachunku, na który plik wtedy trafiał
+      const at = dest === key || !found.length ? undefined : csvIds(rows, k => (k === key ? dest : k))
+      const settled = (o: { row: number; id: string }) => decidedBefore.has(o.id) || (!!at && decidedBefore.has(at[o.row - 2].extId))
+      const open = found.map(f => ({ key: f.key, label: f.label, overlap: f.ov.filter(o => !settled(o)).map(({ row, id, text }) => ({ row, id, text })) })).filter(f => f.overlap.length)
+      if (open.length && pick === undefined) { e.left = open; unknown.push(e); continue }
+      if (pick !== undefined && found.length) {
+        // zapis na rachunku z pliku albo na innym rachunku: zbieżne wiersze tylko po jawnym potwierdzeniu
         const there = pick === key ? undefined : csvIds(rows, k => (k === key ? pick : k))
-        for (const o of ov) if (!distinct.includes(o.id)) skipIds.set(there ? there[o.row - 2].extId : o.id, have.get(back)?.label ?? back)
+        for (const f of found) for (const o of f.ov) if (!distinct.includes(o.id)) skipIds.set(there ? there[o.row - 2].extId : o.id, f.label)
       }
     }
     if (have.has(key)) {
@@ -704,11 +715,11 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
     unknown.push(e)
   }
   const manual = accounts.filter(a => a.manual && !a.archived)
-  if (unknown.length && (manual.length || unknown.some(u => u.lost || u.conflict || u.appeared || u.left))) {
+  if (unknown.length && (manual.length || unknown.some(u => u.lost || u.conflict || u.appeared || u.left?.length))) {
     const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
     const targets: ManualTarget[] = []
     // dawny cel sprzecznego przypisania jest do wyboru także wtedy, gdy nie jest rachunkiem ręcznym
-    const offer = [...manual, ...unknown.flatMap(u => { const k = u.conflict?.key ?? u.left?.key; return k && valid(k) && !manual.some(m => m.key === k) ? [have.get(k)!] : [] })]
+    const offer = [...manual, ...unknown.flatMap(u => { const ks = u.conflict ? [u.conflict.key] : (u.left ?? []).map(l => l.key); return ks.filter(k => valid(k) && !manual.some(m => m.key === k)).map(k => have.get(k)!) })]
     for (const a of offer) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
     const asked = new Set(unknown.map(u => u.key))
     const draft = rows.filter(r => asked.has(`${r.broker}|${r.number}`)).map(r => { const { broker, number, signFixed: _f, dateDevice: _d, ...rest } = r; return { ...rest, account: `${broker}|${number}`, source: 'csv' } as Tx })
