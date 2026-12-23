@@ -17,6 +17,7 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
+import { ExtSlot } from '../ext'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
@@ -75,6 +76,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
+      {m && <ExtSlot name="moreView" />}
       {restore && <RestorePreview r={restore} onClose={notes => { setRestore(null); setRestored(notes ?? null) }} />}
       {restored && <div className="card" id="kopia-przywrocona" role="status"><b>Kopia przywrócona.</b> Przed zapisem została odtworzona i przeliczona na osobnych danych.
         {restored.length > 0 && <><p className="small">Uwagi, które nie są wadą pliku:</p><ul className="small">{restored.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
