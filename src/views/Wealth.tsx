@@ -8,6 +8,7 @@ import { SAVING_TYPES, daysSinceUpdate, history, savingsSummary, yearlyInterest,
 import { addSaving, deleteWealth, removeBalance, setBalance, updateSaving } from '../wealth'
 import { useRates } from '../ui/wealthRates'
 import { LoansCard } from './Loans'
+import { PropertiesCard } from './Properties'
 
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
 const today = () => localDay()
@@ -121,11 +122,11 @@ function SavingLine({ r, day }: { r: SavingRow; day: string }) {
 export function WealthSection() {
   const items = useLive(() => db.wealth.toArray())
   const [adding, setAdding] = useState(false)
-  const rates = useRates((items ?? []).map(w => w.currency))
+  const rates = useRates((items ?? []).flatMap(w => 'currency' in w ? [w.currency] : []))
   if (!items) return null
   const day = today()
   const sum = savingsSummary(items, day, c => rates?.[c] ?? null)
-  const waiting = !rates && items.some(w => w.currency !== 'PLN')
+  const waiting = !rates && items.some(w => 'currency' in w && w.currency !== 'PLN')
   return (<>
     <div className="card" id="oszczednosci"><h3>Oszczędności</h3>
       <p className="small muted">Konta oszczędnościowe, lokaty, konta osobiste i gotówka. Saldo wpisujesz samodzielnie. Te kwoty nie wchodzą do wyniku inwestycji, stóp zwrotu ani do PIT-38 – odsetki rozlicza bank.</p>
@@ -140,6 +141,7 @@ export function WealthSection() {
       {!sum.rows.length && !adding && <p className="small muted">Brak wpisów.</p>}
       {adding ? <SavingForm onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>+ Dodaj oszczędności</button>}
     </div>
+    <PropertiesCard items={items} rates={rates} />
     <LoansCard items={items} rates={rates} />
   </>)
 }
