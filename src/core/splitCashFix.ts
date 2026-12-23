@@ -1,5 +1,6 @@
 import { splitCashFields, txProblems } from './validate'
 import type { Tx, TxType } from './types'
+import { localDay } from './day'
 
 /**
  * #107 B: stary wpis „Podział” z kwotą, ceną albo prowizją rozdzielamy na czysty podział i – jeśli użytkownik to potwierdzi –
@@ -15,7 +16,7 @@ export const splitCashId = (t: Tx) => `splitcash:${t.extId ?? `id${t.id}`}`
 const n2 = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 /** Plan rozdzielenia dla wpisu Z BAZY (nie z modelu po korektach). Rzuca błąd z opisem, gdy wpis albo wybór są niepoprawne. */
-export function splitCashPlan(t: Tx, choice: SplitCashChoice, today = new Date().toISOString().slice(0, 10)): SplitCashPlan {
+export function splitCashPlan(t: Tx, choice: SplitCashChoice, today = localDay()): SplitCashPlan {
   const fields = splitCashFields(t as unknown as Record<string, unknown>)
   if (t.id === undefined || !fields.length) throw new Error('Ten podział nie ma już kwoty, ceny ani prowizji – nie ma czego rozdzielać.')
   const original = `pierwotny zapis: ${fields.map(f => `${f.label} ${n2(f.value)} ${t.currency}`).join(', ')}`

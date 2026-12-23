@@ -29,6 +29,7 @@ import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
 import { reportState } from '../core/reports'
+import { localDay } from '../core/day'
 
 export const BENCH = [
   { id: 'SP500', label: 'S&P 500', long: 'S&P 500 – indeks cenowy bez dywidend, przeliczony na zł po kursie NBP', about: 'indeks cenowy bez dywidend, przeliczony na zł po kursie NBP', fx: 'USD' },
@@ -59,7 +60,7 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
     ;(async () => {
       const prices = new Map<string, Series>()
       for (const s of symbols) { const x = await seriesFor(s); if (x) prices.set(s, x) }
-      const first = [...prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] ?? new Date().toISOString().slice(0, 10)
+      const first = [...prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] ?? localDay()
       const b = bench === 'HICP' ? await loadInflation() : await loadSeries(bench)
       const now = new Date().toISOString()
       if (bench === 'SP500') await m.fx.ensure('USD', first, now)
@@ -94,7 +95,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const valCcy = view.ccy === 'auto' ? (ccy && VAL_CCY.includes(ccy) ? ccy : 'PLN') : view.ccy
   const setBench = (b: BenchId) => setView({ bench: b }), setValCcy = (c: string) => setView({ ccy: c }), setMapMode = (m: 'buy' | 'period') => setView({ mapMode: m })
   /** Własny początek okresu (RRRR-MM-DD) – zastępuje przyciski. */
-  const [customFrom, setCustomRaw] = useState<string | null>(() => validFrom(rememberedFrom, new Date().toISOString().slice(0, 10)))
+  const [customFrom, setCustomRaw] = useState<string | null>(() => validFrom(rememberedFrom, localDay()))
   const setCustomFrom = (d: string | null) => { rememberedFrom = d; setCustomRaw(d) }
   const setPeriod = (p: PeriodId) => { setView({ period: p }); setCustomFrom(null) }
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
@@ -112,7 +113,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const holdings = m.holdings.filter(h => keep(h.account))
   const hasTx = m.tx.some(t => keep(t.account))
   const meta = BENCH.find(b => b.id === bench)!
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDay()
 
   // --- podziały akcji: liczba sztuk zmienia się tylko operacją „Podział”; notowania dają widoki kursu i ostrzeżenia
   const dismissed = useLive(() => getMeta<string[]>('splitDismissed', [])) ?? []
