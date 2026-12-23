@@ -6,3 +6,4 @@ public/data/
 test-results/
 playwright-report/
 tsconfig.tsbuildinfo
+public/ext/

@@ -17,6 +17,7 @@ import { Wrappers } from './views/Wrappers'
 import { Transactions } from './views/Transactions'
 import { More, SettingsCheckBanner } from './views/More'
 import { downloadBackup } from './views/shared'
+import { useExtHost } from './ext'
 
 type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
 const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
@@ -85,6 +86,8 @@ export default function App() {
   // bilans otwarcia uzgadniany z raportem na chwilę raportu po każdej zmianie danych (bez podwajania po imporcie historii)
   useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
 
+  // moduł dodatkowy (jeśli jest): dostaje każde przeliczenie; bez modułu to wywołanie nic nie robi
+  useExtHost(model, () => setTab('wiecej'))
   const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
   // A04: gdy są już dane (po pierwszym imporcie albo wpisie), prosimy przeglądarkę o trwałe przechowywanie
   usePersist(!!model && !empty)

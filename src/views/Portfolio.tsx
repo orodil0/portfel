@@ -16,6 +16,7 @@ import type { Holding } from '../core/tax'
 import { QuotesStatus } from '../ui/Quotes'
 import { Dividends } from '../ui/Dividends'
 import { Dashboard } from '../ui/Dashboard'
+import { ExtSlot } from '../ext'
 import { CapitalCard } from '../ui/Capital'
 import { AmbiguousPrices, MissingCosts, MissingPrices, saveReportCost, StaleRates, SuspectPrices } from '../ui/Prices'
 import { costKey } from '../core/reports'
@@ -178,6 +179,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
       <StaleRates rows={m.fx.staleSummary()} />
       <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
+      <ExtSlot name="dashboardTile" scope={scope} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={[...layout.filter(x => x.on).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />

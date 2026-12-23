@@ -5,6 +5,7 @@ import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type Manu
 import { db, localCounts, wipe, getMeta, setMeta } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
+import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
 import { checkBackup, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
@@ -77,6 +78,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       </div>
       <FxCard />
       {m && <ClassCard m={m} />}
+      {m && <ExtSlot name="moreView" />}
       {restore && <RestorePreview r={restore} onClose={notes => { setRestore(null); setRestored(notes ?? null) }} />}
       {restored && <div className="card" id="kopia-przywrocona" role="status"><b>Kopia przywrócona.</b> Przed zapisem została odtworzona i przeliczona na osobnych danych.
         {restored.length > 0 && <><p className="small">Uwagi, które nie są wadą pliku:</p><ul className="small">{restored.map((n, i) => <li key={i}>{n}</li>)}</ul></>}

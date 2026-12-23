@@ -1,0 +1,56 @@
+/** Spięcie modułu dodatkowego z widokami aplikacji: jeden haczyk w App i sloty w widokach. Bez modułu sloty niczego nie rysują. */
+import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { getMeta } from '../db'
+import { seriesFor } from '../feedData'
+import type { Model } from '../model'
+import type { SlotName } from './api-v1'
+import { API_VERSION, DEV_KEY, createRuntime } from './runtime'
+
+const runtime = createRuntime({
+  setting: getMeta,
+  series: seriesFor,
+  devSwitch: () => { try { return localStorage.getItem(DEV_KEY) } catch { return null } },
+  base: () => location.href,
+  load: url => import(/* @vite-ignore */ url),
+})
+
+const useExt = () => useSyncExternalStore(runtime.subscribe, runtime.getState)
+
+/** W App: przekazuje modułowi każde nowe przeliczenie i obsługuje prośbę o otwarcie jego widoku. */
+export function useExtHost(model: Model | null, openView: () => void) {
+  useEffect(() => { if (model) runtime.setModel(model) }, [model])
+  const open = useRef(openView)
+  open.current = openView
+  useEffect(() => runtime.onOpenView(() => open.current()), [])
+}
+
+/**
+ * Miejsce na widok modułu. Wyjątek przy montowaniu albo sprzątaniu wyłącza moduł z komunikatem – reszta aplikacji działa dalej.
+ * `scope` – zakres pulpitu przekazywany modułowi; po jego zmianie slot jest montowany od nowa.
+ */
+export function ExtSlot({ name, scope = '*' }: { name: SlotName; scope?: string }) {
+  const st = useExt()
+  const box = useRef<HTMLDivElement>(null)
+  const mount = st.status === 'ready' ? st.instance.slots[name] : undefined
+  useEffect(() => {
+    const el = box.current
+    if (!mount || !el) return
+    let clean: (() => void) | void
+    try { clean = mount(el, { scope }) } catch (e) { runtime.fail(e); return }
+    // po prośbie modułu o otwarcie widoku: przewinięcie po tym, jak zakładka ustawi własną pozycję strony
+    let frame = 0
+    if (name === 'moreView' && runtime.takeViewRequest()) frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => el.scrollIntoView({ block: 'center' })) })
+    return () => { cancelAnimationFrame(frame); try { if (typeof clean === 'function') clean() } catch (e) { runtime.fail(e) } finally { el.replaceChildren() } }
+  }, [mount, scope, name])
+  if (st.status === 'failed') return (
+    <div className="card warn small" role="status" data-ext-notice="failed"><b>{st.name ? `Moduł „${st.name}” został wyłączony z powodu błędu.` : 'Moduł dodatkowy został wyłączony z powodu błędu.'}</b>{' '}
+      Pozostałe funkcje aplikacji działają normalnie, a Twoje dane są nienaruszone. Po odświeżeniu strony moduł spróbuje uruchomić się ponownie.
+      <div className="muted">Szczegóły: {st.message}</div></div>
+  )
+  if (st.status === 'incompatible' && name === 'moreView') return (
+    <div className="card warn small" role="status" data-ext-notice="incompatible"><b>Zaktualizuj moduł „{st.name}”.</b>{' '}
+      Ta wersja modułu wymaga interfejsu aplikacji {st.requires}, a aplikacja udostępnia wersję {API_VERSION}. Do czasu aktualizacji moduł jest wyłączony; pozostałe funkcje działają normalnie.</div>
+  )
+  if (!mount) return null
+  return <div className="card" data-ext-slot={name} ref={box} />
+}
