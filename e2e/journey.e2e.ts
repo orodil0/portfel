@@ -24,7 +24,7 @@ test('powitanie → import → formularze → eksport → ponowne otwarcie → o
 
   // formularz ceny: bez ceny pozycja jest poza sumą, po zapisaniu wchodzi do wyceny
   await tab(page, /Portfel/)
-  await expect(page.locator('.hero')).toContainText('Wycena częściowa')
+  await expect(page.locator('.hero')).toContainText('Znana wartość · brak ceny 1 poz.')
   const missing = page.locator('#brakujace-ceny')
   await missing.getByLabel('Cena ABC').fill('120')
   await missing.getByRole('button', { name: 'Zapisz' }).click()

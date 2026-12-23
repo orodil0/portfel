@@ -1,3 +1,4 @@
+import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
 import { AssetIdsCard } from '../ui/AssetIds'
 import { createPortal } from 'react-dom'
@@ -482,7 +483,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <div className="kpis">
         <div className="kpi"><span>Wpłaty netto</span><b>{zl(p.netInvested)}</b><span className="muted">wpłacono {zl(p.paidIn)} · wypłacono {zl(paidOut(p))}</span></div>
-        <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
+        <div className="kpi"><span data-result-value>{p.untracked > 0 ? MEASURES.trackedValue : MEASURES.value}</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
           : p.uncosted ? <div className="kpi hl" data-uncosted-kpi><span>Wynik</span><b>—</b><span className="muted"><a href="#sprzedaz-bez-zakupu">sprzedaż bez zakupu: {p.uncosted} ›</a></span></div>
           : <div className="kpi hl"><span>{p.result < 0 ? 'Wynik' : 'Zysk'}{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}

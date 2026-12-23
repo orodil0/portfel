@@ -22,7 +22,8 @@ import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { AccountsMap } from './AccountsMap'
-import { zl, inCcy, pct as pc, pp, sign as cls } from '../fmt'
+import { zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } from '../fmt'
+import { MEASURES, dateRange, valueLabel } from './labels'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
@@ -240,6 +241,11 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
   const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
   const v0 = valLine[0]?.value, v1 = valLine.at(-1)?.value
+  /** Kwoty zdania rozkładu: z groszami, w walucie wykresu. */
+  const exact = (v: number) => (valCcy === 'PLN' ? zl(v) : inCcy(v, valCcy))
+  const signed = (v: number) => (valCcy === 'PLN' ? zlSigned(v) : `${zero(v) > 0 ? '+' : ''}${inCcy(v, valCcy)}`)
+  /** Składniki zmiany wartości w okresie; zerowe pomijamy. Suma = v1 − v0 co do grosza (valueLines). */
+  const split = ([...(hasResult ? [['wpłaty netto w okresie', flowCh], ['wynik', resCh]] : []), ...(repPts ? [[MEASURES.loose.toLowerCase(), looseCh]] : [])] as [string, number][]).filter(([, v]) => zero(v) !== 0)
 
   // --- pozycje: wynik w okresie z notowań (cena w zł na początku i dziś)
   const bySym = new Map<string, { symbol: string; name: string; value: number; first: string }>()
@@ -277,6 +283,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rects = squarify(tiles.map(t => t.value), 100, 100, restList.length ? tiles.length - 1 : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
+  /** Rachunki, z których składa się kwota wartości (pozycje albo gotówka w widoku). */
+  const viewAccs = [...new Set([...holdings.map(h => h.account), ...perf.cash.map(c => c.account), ...perf.untrackedAccounts])]
   // data ostatniej aktualizacji wycen: najnowsza i najstarsza cena użyta w wycenie
   const priced = holdings.filter(h => h.price !== null && h.priceAsOf)
   const newest = priced.reduce((x, h) => h.priceAsOf!.slice(0, 10) > x ? h.priceAsOf!.slice(0, 10) : x, '')
@@ -292,8 +300,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
-        <section className="kpi"><span>Zysk od początku{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
-          <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">{perf.xirr !== null ? <>{pc(perf.xirr * 100)} rocznie</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
+        <section className="kpi"><span>{MEASURES.gain}{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
+          <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">od początku · {perf.xirr !== null ? <>stopa roczna {pc(perf.xirr * 100)}</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
         <section className="kpi"><span>Na tle {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : weighted ? pc(diff) : pp(diff)}</b><span>{weighted && !estimated ? `${real!.excess >= 0 ? '+' : '−'}${zl(Math.abs(real!.excess))} ${infl ? (real!.excess >= 0 ? 'ponad inflację' : 'poniżej inflacji') : (real!.excess >= 0 ? 'więcej niż w indeksie' : 'mniej niż w indeksie')}` : estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
         {summary ? <>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
@@ -326,7 +334,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             <select value={valCcy} onChange={e => setValCcy(e.target.value)} style={{ width: 'auto' }}>{VAL_CCY.map(c => <option key={c}>{c}</option>)}</select></label></div>
         {periodPicker}
         {valLine.length > 1 ? <>
-          <div className="small">{money(v1!)} · zmiana w okresie {(v1! - v0!) >= 0 ? '+' : '−'}{money(Math.abs((v1! - v0!)))}{hasResult && <>, z tego wpłaty minus wypłaty {flowCh >= 0 ? '+' : '−'}{money(Math.abs(flowCh))} i wynik {resCh >= 0 ? '+' : '−'}{money(Math.abs(resCh))}</>}{repPts && <>{hasResult ? ' oraz' : ', w całości'} zmiana wyceny rachunków z raportów {looseCh >= 0 ? '+' : '−'}{money(Math.abs(looseCh))} (wpłaty nieznane – to nie jest ani wynik, ani wpłata)</>}</div>
+          <div className="small num" data-value-split>{exact(v1!)} · Zmiana wartości {signed(v1! - v0!)}{split.length > 0 && <> = {split.map(([name, v], i) => <Fragment key={name}>{i > 0 && ' + '}{name} {signed(v)}</Fragment>)}</>}{valCcy !== 'PLN' && ` (w ${valCcy}; zmiana kursu złotego jest częścią wyniku)`}</div>
+          {repPts && zero(looseCh) !== 0 && <div className="small muted">{MEASURES.loose}: wpłaty na te rachunki są nieznane, więc ta kwota nie jest ani wynikiem, ani wpłatą.</div>}
           <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
             lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: repPts ? 'Wpłacone netto + wycena rachunków z raportów' : 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
           : <p className="small muted">{valNote || (!hasTx && !repAcc.length ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : failed ? `Nie udało się policzyć wartości w tym okresie: ${failed}.` : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
@@ -361,13 +370,16 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   return (
     <>
       <div className="hero">
-        <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
-        <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)} title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : undefined}>{estimated && my !== null ? '≈ ' : ''}{pc(my)}</span></div>
+        <div className="small" data-value-label>{valueLabel(viewAccs.length, viewAccs.length === 1 ? m.engine.label(viewAccs[0]) : undefined, perf.missingPrices)}</div>
+        <div className="row"><span className="big num" data-value>{zl(perf.endValue)}</span></div>
+        {perf.untracked > 0 && <div className="small num" data-tracked>objęte wynikiem {zl(perf.endValue - perf.untracked)} ({viewAccs.filter(a => !perf.untrackedAccounts.includes(a)).length} z {viewAccs.length}) · bez historii wpłat {zl(perf.untracked)} · <a href="#wplaty-bez-historii">Uzupełnij wpłaty ›</a></div>}
         {ccy && ccyRate && <div className="small num" title="Wartość w walucie rachunku, przeliczona z wyceny w złotych po bieżącym średnim kursie NBP">= {inCcy(perf.endValue / ccyRate, ccy)} · kurs {ccyRate.toFixed(4).replace('.', ',')} zł</div>}
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${symLabel(oldest.symbol)})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {symLabel(oldest.symbol)}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
-        <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
+        <div className="small">w tym wolne środki {zl(cashTotal)}</div>
         {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
-        <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+        <div className="small" data-period-result>{!hasResult ? 'Wynik niedostępny: brak historii wpłat' : data ? (mine.length > 1
+          ? <>{MEASURES.periodResult} {customFrom ? '' : `${period} `}({dateRange(from, mine.at(-1)!.date)}): <b className={'num up-' + cls(gain)} data-period-gain>{zlSigned(gain)}</b> · stopa TWR <b className={'num up-' + cls(my)} data-period-rate title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : 'Stopa ważona czasem – nie zależy od wpłat i wypłat'}>{estimated ? '≈ ' : ''}{pc(my)}</b>{estimated && ' (szacunek)'}{reportedNames.length > 0 && ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}`}</>
+          : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       <SignCheckNote m={m} keep={keep} />
