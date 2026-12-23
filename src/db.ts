@@ -1,8 +1,9 @@
 import Dexie, { type Table } from 'dexie'
-import { BACKUP_VERSION, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
+import { BACKUP_VERSION, KEEP_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
+import type { WealthItem } from './core/wealth'
 
 /** Wszystkie dane leżą wyłącznie w IndexedDB tej przeglądarki. */
 export interface RawXtb { key: string; account: string; kind: 'closed' | 'cash' | 'lot'; asOf: string; data: XtbClosed | XtbCash | XtbLot }
@@ -18,6 +19,8 @@ export class PortfelDB extends Dexie {
   meta!: Table<Meta, string>
   issues!: Table<ImportIssue, number>
   valuations!: Table<Valuation, [string, string]>
+  /** Majątek poza rachunkami inwestycyjnymi (oszczędności; dalej kredyty i nieruchomości). Model i silnik podatkowy tej tabeli nie czytają. */
+  wealth!: Table<WealthItem, string>
   constructor(name = 'portfel') {
     super(name)
     this.version(1).stores({
@@ -30,6 +33,7 @@ export class PortfelDB extends Dexie {
       meta: 'key',
     })
     this.version(2).stores({ issues: '++id, &key, status, account', valuations: '[account+date], account' })
+    this.version(3).stores({ wealth: 'id, kind' })
   }
 }
 export const db = new PortfelDB()
@@ -45,7 +49,7 @@ export async function exportAll() {
   for (const m of await db.meta.bulkGet(SETTINGS_KEYS)) if (m && m.value !== undefined) settings[m.key] = m.value
   return { app: 'portfel', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), settings,
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
-    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray() }
+    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray(), wealth: await db.wealth.toArray() }
 }
 
 /** Źródło cen pobieranych automatycznie z pliku notowań – odtwarzalne z sieci, więc poza odciskiem danych. */
@@ -57,20 +61,22 @@ export const FEED_PRICE_SOURCE = 'notowania'
  * Dane źródłowe importu wchodzą z TREŚCIĄ wierszy, nie tylko z kluczami: zmiana kwoty pod tym samym kluczem (nowszy plik, częściowe
  * przywrócenie) też czyni kopię nieaktualną (#135, weryfikacja f73a015).
  */
-export async function dataPrint(): Promise<DataPrint & { ids: number[] }> {
-  const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
-    db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toArray()])
+export async function dataPrint(): Promise<DataPrint & { ids: number[]; wealth: number }> {
+  const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw, wealth] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
+    db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toArray(), db.wealth.toArray()])
   const ids = tx.map(t => t.id!)
   const kept = prices.filter(p => p.source !== FEED_PRICE_SOURCE)
   const parts: unknown[] = [tx, accounts, snapshots, losses, settings.filter(Boolean)]
   // dodatkowe sekcje wchodzą do skrótu tylko wtedy, gdy coś w nich jest – znacznik kopii sprzed tej zmiany pozostaje zgodny dla danych bez nich
   if (kept.length || issues.length || valuations.length || raw.length) parts.push({ prices: kept, issues, valuations, raw })
-  return { digest: digestOf(parts), ids, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
+  // majątek (oszczędności) tak samo: osobna część skrótu tylko wtedy, gdy są wpisy
+  if (wealth.length) parts.push({ wealth })
+  return { digest: digestOf(parts), ids, wealth: wealth.length, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
     counts: { tx: tx.length, accounts: accounts.length, snapshots: snapshots.length, losses: losses.length } }
 }
 /** A05: zapamiętuje, że kopia danych w obecnym stanie istnieje (po eksporcie albo po przywróceniu z pliku). */
 export async function markBackup(at = new Date().toISOString()) {
-  const { ids: _ids, ...print } = await dataPrint()
+  const { ids: _ids, wealth: _wealth, ...print } = await dataPrint()
   const mark: BackupMark = { at, ...print }
   await db.meta.bulkPut([{ key: 'lastBackup', value: mark }, { key: 'backupSnooze', value: null }])
   return mark
@@ -79,7 +85,7 @@ export async function markBackup(at = new Date().toISOString()) {
 export async function exportWithMark(): Promise<{ data: Awaited<ReturnType<typeof exportAll>>; text: string; mark: BackupMark }> {
   return db.transaction('r', db.tables, async () => {
     const data = await exportAll()
-    const { ids: _ids, ...print } = await dataPrint()
+    const { ids: _ids, wealth: _wealth, ...print } = await dataPrint()
     return { data, text: JSON.stringify(data), mark: { at: data.exportedAt, ...print } }
   })
 }
@@ -105,7 +111,10 @@ export async function backupCurrent(): Promise<boolean> {
 export async function getBackupStatus(today = new Date()): Promise<BackupStatus & { at: string | null }> {
   const [mark, snooze, print] = await Promise.all([getMeta<BackupMark | null>('lastBackup', null), getMeta<string | null>('backupSnooze', null), dataPrint()])
   const upTo = mark ? print.ids.filter(i => i <= mark.maxTxId).length : 0
-  return { ...backupStatus(mark, print, upTo, today, snooze), at: mark?.at ?? null }
+  const st = backupStatus(mark, print, upTo, today, snooze)
+  // same oszczędności (bez rachunków i operacji) to też dane do zabezpieczenia: pierwsza kopia jest przypominana jak przy rachunkach
+  if (!st.hasData && print.wealth > 0) { st.hasData = true; if (st.never) { st.changed = true; st.changes = print.wealth; st.remind = !(snooze && today.toISOString() < snooze) } }
+  return { ...st, at: mark?.at ?? null }
 }
 /** Jak długo wynik stanu kopii służy kolejnym pytającym o ten sam stan danych. */
 export const STATUS_SHARE_MS = 2000
@@ -148,7 +157,7 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
   await target.transaction('rw', [...tables, target.meta], async () => {
     for (const t of TABLES) {
       const absent = chk.missing.includes(t)
-      if (absent && opt.missing === 'keep') continue
+      if (absent && (opt.missing === 'keep' || KEEP_IF_ABSENT.includes(t))) continue
       await (target as any)[t].clear()
       if (!absent) await ((target as any)[t] as Table<any, any>).bulkPut(f[t])
     }
@@ -171,7 +180,9 @@ export async function importAll(d: unknown, opt: RestoreOptions = {}) {
   await writeBackup(db, chk, d as Record<string, any>, opt)
   // A05: po przywróceniu dane na urządzeniu są takie jak w pliku – kopia istnieje, z datą jej wykonania
   // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
-  if (chk.settings && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
+  // sekcja niezależna, której plik nie zawiera, została z urządzenia: jeśli ma wiersze, stan urządzenia nie jest już treścią pliku
+  const keptLocal = (await Promise.all(chk.missing.filter(t => KEEP_IF_ABSENT.includes(t)).map(t => ((db as any)[t] as Table<any, any>).count()))).some(n => n > 0)
+  if (chk.settings && !keptLocal && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
   // #135: przywrócenie niepełne (brak sekcji albo ustawień w pliku) – dane na urządzeniu nie odpowiadają już żadnemu jednemu plikowi.
   // Wcześniejsze potwierdzenie kopii przestaje obowiązywać do czasu zapisania pełnej kopii bieżącego stanu, także po przeładowaniu.
   else await db.meta.bulkDelete(['lastBackup', 'backupPending'])

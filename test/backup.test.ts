@@ -63,7 +63,7 @@ describe('starsza kopia v1', () => {
 
   it('brak sekcji ≠ pusta lista: wycen nie ma w pliku – wybór użytkownika', async () => {
     const c = checkBackup(v1())
-    expect(c.missing).toEqual(['issues', 'valuations'])
+    expect(c.missing).toEqual(['issues', 'valuations', 'wealth'])
     await seed(); await importAll(v1(), { missing: 'keep' })
     expect(await db.valuations.count()).toBe(1)
     await reset(); await seed(); await importAll(v1(), { missing: 'clear' })

@@ -7,12 +7,18 @@ import { validConfirmation, validEntry } from './capital'
 import { editProblems, splitCash, txProblems } from './validate'
 import { lossProblems } from './losses'
 import { validUndone } from './undone'
+import { wealthProblems } from './wealth'
 
 export const BACKUP_VERSION = 2
 
 /** Tabele danych w kopii. `tx` i `accounts` są wymagane, reszta mogła nie istnieć w starszych kopiach. */
-export const TABLES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'losses', 'issues', 'valuations'] as const
+export const TABLES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'losses', 'issues', 'valuations', 'wealth'] as const
 export type TableName = typeof TABLES[number]
+/**
+ * Sekcje niezależne od operacji i rachunków: gdy starsza kopia ich nie zawiera, wiersze z urządzenia zawsze zostają
+ * (przywrócenie kopii sprzed majątku netto nie kasuje wpisanych oszczędności). Pusta lista w pliku nadal czyści sekcję.
+ */
+export const KEEP_IF_ABSENT: readonly TableName[] = ['wealth']
 const REQUIRED: TableName[] = ['tx', 'accounts']
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -162,10 +168,10 @@ export function knownMetaKey(k: string) {
 /** Klucze główne tabel (jak w bazie) – powtórzony klucz nadpisałby wiersz po cichu. */
 const PK: Record<TableName, (r: Record<string, unknown>) => unknown> = {
   tx: r => r.id, accounts: r => r.key, raw: r => r.key, snapshots: r => r.account, prices: r => r.symbol,
-  losses: r => r.year, issues: r => r.id, valuations: r => r.account === undefined || r.date === undefined ? undefined : `${r.account} ${r.date}`,
+  losses: r => r.year, issues: r => r.id, wealth: r => r.id, valuations: r => r.account === undefined || r.date === undefined ? undefined : `${r.account} ${r.date}`,
 }
 /** Klucze, które muszą być podane (reszta tabel ma klucz nadawany przez bazę). */
-const PK_REQUIRED: TableName[] = ['accounts', 'raw', 'snapshots', 'prices', 'losses', 'valuations']
+const PK_REQUIRED: TableName[] = ['accounts', 'raw', 'snapshots', 'prices', 'losses', 'valuations', 'wealth']
 const okDate = (v: unknown) => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const fin = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 
@@ -200,6 +206,7 @@ export function checkRows(d: Record<string, unknown>): string[] {
   })
   rows('accounts').forEach((a, i) => { for (const k of ['label', 'wrapper']) if (typeof a[k] !== 'string') out.push(`rachunek nr ${i + 1}: brak pola ${k}`) })
   rows('losses').forEach((l, i) => { for (const e of lossProblems(l)) out.push(`strata nr ${i + 1}: ${e}`) }) // A02: stary i nowy format
+  rows('wealth').forEach((w, i) => { for (const e of wealthProblems(w)) out.push(`majątek nr ${i + 1}: ${e}`) })
   rows('prices').forEach((p, i) => { if (!fin(p.price) || !okDate(p.asOf) || typeof p.currency !== 'string' || !p.currency) out.push(`cena nr ${i + 1}: błędna cena, waluta lub data`) })
   return out
 }
