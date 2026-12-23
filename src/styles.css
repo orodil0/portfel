@@ -157,7 +157,9 @@ a { color: var(--link); text-decoration: underline } a.btn { text-decoration: no
 }
 
 /* #16: cała treść na telefonie */
-.exp { display: none }
+.exp { display: none } .t td.phone-only { display: none }
+.bar.struct { grid-template-columns: 1fr auto; width: 100%; border: 0; background: none; padding: 4px 0; text-align: left; font-size: 13px; color: var(--text); row-gap: 3px; min-height: 44px } .bar.struct .bt { grid-column: 1 / -1 } .bar.struct .bv { text-align: right; white-space: nowrap }
+.barparts { list-style: none; margin: 0 0 6px; padding: 0 0 0 12px } .barparts li { display: flex; justify-content: space-between; gap: 8px }
 @media (max-width: 599px) {
   table.collapse, table.collapse tbody, table.stack, table.stack tbody { display: block; width: 100% }
   table.collapse thead, table.stack thead { display: none }
@@ -167,6 +169,13 @@ a { color: var(--link); text-decoration: underline } a.btn { text-decoration: no
   table.collapse tr:not(.open) td[data-label] { display: none }
   table.collapse .desk { display: none }
   table.collapse td:first-child { display: block }
+  table.collapse td:empty { display: none }
+  /* lista pozycji zachowuje sortowanie: nagłówki jako rząd przycisków nad listą */
+  table.collapse.positions thead { display: block } table.collapse.positions thead tr { display: flex; flex-wrap: wrap; gap: 4px; border: 0 }
+  table.collapse.positions thead th { display: block; border: 0; padding: 0; text-align: left } table.collapse.positions thead button.sort { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; font-size: 12px }
+  table.collapse tr.open td.phone-only { display: block; text-align: left } table.collapse tr.open td.phone-only:empty { display: none }
+  table.collapse tfoot, table.collapse tfoot tr { display: block } table.collapse tfoot th { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; border: 0; text-align: right }
+  table.collapse tfoot th[data-label]::before { content: attr(data-label); color: var(--muted); font-weight: 400 } table.collapse tfoot th:empty { display: none }
   table.collapse .exp { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border: 0; background: none; padding: 4px 0; text-align: left }
   table.collapse .sum { text-align: right } .exp progress { display: block; width: 100%; height: 6px }
   table.stack td input, table.stack td select { flex: 1 1 60%; min-width: 0 }

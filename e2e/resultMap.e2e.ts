@@ -47,7 +47,7 @@ test.describe('dotyk', () => {
     await page.getByRole('button', { name: 'Gotowe' }).click()
     const tile = map(page).locator('.tile').first()
     await tile.tap()
-    await expect(page.locator('.mapcard')).toContainText('Wynik od zakupu')
+    await expect(page.locator('.mapcard')).toContainText('Zysk niezrealizowany')
     await page.getByRole('button', { name: 'Pokaż pozycję ›' }).tap()
     await expect(page.locator('#ukryta-sekcja')).toContainText('jest ukryta')
     await expect(page.locator('tr[data-walor="AAADLUGA.PL"]')).toBeInViewport()
