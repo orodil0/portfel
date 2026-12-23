@@ -2,7 +2,6 @@
  * Mapa rachunków: wartość, wpłaty netto i zysk każdego aktywnego rachunku „od początku”.
  * Bez nowych wzorów – każda liczba pochodzi z `performance()` policzonego dla jednego rachunku,
  * więc reguły #93 (pokrycie wpisów wyceną, potwierdzenie kompletności) działają tu tak samo jak w wyniku portfela.
- * „Zysk do wpłat” = zysk ÷ wpłaty netto: osobna miara, nie stopa roczna (tą jest tylko XIRR).
  */
 import { accountCurrency, isArchived } from './accounts'
 import type { CapitalConfirmed, CapitalFlows } from './capital'
@@ -26,8 +25,6 @@ export interface AccountRow {
   currency: string | null; valueCcy: number | null
   status: AccountStatus
   netInvested: number | null; profit: number | null
-  /** Zysk do wpłat w %, null gdy brak wyniku albo wpłaty netto ≤ 0. */
-  profitPct: number | null
   xirr: number | null
   /** Wpłaty potwierdzone bez dat: wynik w zł tak, XIRR nie. */
   undated: boolean
@@ -43,7 +40,7 @@ export interface AccountRow {
 
 export interface AccountsOverview {
   rows: AccountRow[]
-  total: { value: number; missingPrices: number; netInvested: number; profit: number; profitPct: number | null; xirr: number | null; covered: number; count: number }
+  total: { value: number; missingPrices: number; netInvested: number; profit: number; xirr: number | null; covered: number; count: number }
 }
 
 export interface OverviewInput {
@@ -67,7 +64,6 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
     return {
       account: a.key, name: m.engine.label(a.key), kind: m.engine.wrapper(a.key), value: p.endValue, missingPrices: p.missingPrices, currency, valueCcy, status,
       netInvested: ok ? p.netInvested : null, profit: ok ? p.result : null,
-      profitPct: ok && p.netInvested > 0.005 ? (p.result / p.netInvested) * 100 : null,
       xirr: ok ? p.xirr : null, undated: p.xirrExcluded.includes(a.key),
       pending: p.pendingCapital.reduce((s, f) => s + f.amount, 0), gap, uncosted: p.uncosted, share: 0,
     }
@@ -77,7 +73,7 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
   const positive = rows.reduce((s, r) => s + Math.max(0, r.value), 0)
   for (const r of rows) r.share = positive > 0 ? Math.max(0, r.value) / positive : 0
   return { rows, total: { value: all.endValue, missingPrices: all.missingPrices, netInvested: cov.netInvested, profit: cov.result,
-    profitPct: covered.size && cov.netInvested > 0.005 ? (cov.result / cov.netInvested) * 100 : null, xirr: covered.size ? cov.xirr : null, covered: covered.size, count: rows.length } }
+    xirr: covered.size ? cov.xirr : null, covered: covered.size, count: rows.length } }
 }
 
 /** Próg udziału, poniżej którego rachunek nie dostaje własnego kafelka na mapie. */
@@ -90,8 +86,6 @@ export interface RestTile {
   /** Liczba rachunków z wynikiem; wpłaty i zysk dotyczą tylko ich. */
   covered: number
   netInvested: number; profit: number
-  /** Zysk do wpłat w %, tylko gdy wszystkie rachunki mają wynik i wpłaty netto > 0. */
-  profitPct: number | null
 }
 
 /**
@@ -107,8 +101,7 @@ export function mapTiles(rows: AccountRow[], min = SMALL_SHARE): { tiles: Accoun
   const netInvested = ok.reduce((s, r) => s + r.netInvested!, 0), profit = ok.reduce((s, r) => s + r.profit!, 0)
   return { tiles: shown.filter(r => r.share >= min), rest: {
     accounts: small, value: small.reduce((s, r) => s + r.value, 0), share: small.reduce((s, r) => s + r.share, 0),
-    missingPrices: small.reduce((s, r) => s + r.missingPrices, 0), covered: ok.length, netInvested, profit,
-    profitPct: ok.length === small.length && netInvested > 0 ? profit / netInvested * 100 : null } }
+    missingPrices: small.reduce((s, r) => s + r.missingPrices, 0), covered: ok.length, netInvested, profit } }
 }
 
 /** Najmniejszy udział pola kafelka w mapie: mniejsze wartości są rysowane w tym minimum, żeby dało się je odczytać i kliknąć. */
