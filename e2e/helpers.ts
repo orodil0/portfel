@@ -5,7 +5,7 @@ export { expect }
 export type Rows = Record<string, unknown>[]
 export type State = Record<string, Rows>
 
-const STORES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'losses', 'meta', 'issues', 'valuations']
+const STORES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'losses', 'meta', 'issues', 'valuations', 'wealth']
 /** Pamięć podręczna odtwarzalna z sieci – poza porównaniem stanu (jak CACHE_KEYS w src/core/backup.ts). */
 const CACHE = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed', 'quotesPending']
 const isCache = (k: string) => CACHE.some(c => (c.endsWith(':') ? k.startsWith(c) : k === c))

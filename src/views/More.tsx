@@ -6,7 +6,7 @@ import { db, localCounts, wipe, getMeta, setMeta } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { BackupInfo } from '../ui/Backup'
-import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
+import { checkBackup, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
 import { WRAPPERS, type Account } from '../core/types'
 import { zl, date } from '../fmt'
@@ -17,6 +17,7 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
+import { WealthSection } from './Wealth'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
@@ -65,6 +66,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       <VersionCard next={newVersion} />
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
+      <WealthSection />
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
@@ -95,7 +97,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
 
 const TABLE_LABEL: Record<TableName, string> = {
   tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
-  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny',
+  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny', wealth: 'oszczędności',
 }
 export interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
 
@@ -118,7 +120,8 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
   const [miss, setMiss] = useState<'clear' | 'keep'>('clear')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const lostMissing = c.missing.filter(t => local[t] > 0)
+  const lostMissing = c.missing.filter(t => local[t] > 0 && !KEEP_IF_ABSENT.includes(t))
+  const keptMissing = c.missing.filter(t => local[t] > 0 && KEEP_IF_ABSENT.includes(t))
   const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
   return (
     <div className="card warn"><h3>Przywrócić kopię?</h3>
@@ -139,6 +142,7 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
         <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
         <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
       </>}
+      {keptMissing.length > 0 && <p className="small" id="sekcje-zostaja">Kopia powstała przed dodaniem sekcji: {keptMissing.map(t => `${TABLE_LABEL[t]} (${local[t]} na urządzeniu)`).join(', ')}. Te wpisy zostaną na urządzeniu bez zmian.</p>}
       {c.orphanEdits.length > 0 && <div className="small" id="osierocone-korekty">
         <p className="small">⚠ <b>Korekty bez wpisu w kopii: {c.orphanEdits.length}.</b> Kopia zawiera poprawki wpisów z importu, ale nie zawiera samych wpisów, których dotyczą. Korekty zostaną zachowane i nic nie zmienią, dopóki nie zaimportujesz ponownie pliku źródłowego z tymi wpisami.</p>
         <details><summary>Identyfikatory wpisów</summary>{c.orphanEdits.slice(0, 50).map(id => <div key={id}>{id}</div>)}{c.orphanEdits.length > 50 && <div>… i {c.orphanEdits.length - 50} kolejnych</div>}</details>
