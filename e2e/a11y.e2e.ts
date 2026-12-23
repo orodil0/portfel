@@ -38,7 +38,7 @@ test('390 px: zakładki, okresy i przyciski mają co najmniej 44 px; aktywne poz
     expect(low).toEqual([])
   }
   await tab(page, /Portfel/)
-  await expect(page.getByRole('group', { name: 'Okres wykresu' }).getByRole('button', { name: 'Max' }).first()).toHaveAttribute('aria-pressed', /true|false/)
+  await expect(page.getByRole('group', { name: 'Okres', exact: true }).getByRole('button', { name: 'Max' })).toHaveAttribute('aria-pressed', /true|false/)
   await page.keyboard.press('Tab')
   expect(await page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle)).toBe('solid')
 })

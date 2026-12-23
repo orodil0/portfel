@@ -178,3 +178,9 @@ a { color: var(--link); text-decoration: underline } a.btn { text-decoration: no
 :root { --f-hero: 30px; --f-kpi: 20px; --f-view: 22px; --f-card: 16px; --f-small: 13px; line-height: 1.45 }
 h1 { font-size: var(--f-view) } h3 { font-size: var(--f-card) } .small { font-size: var(--f-small) }
 .hero .big { font-size: var(--f-hero) } .kpi b, .tiles .kpi b { font-size: var(--f-kpi) }
+
+/* 11: jeden wybór okresu w karcie głównej – jeden wiersz przewijany w bok, cele dotyku 44 × 44 px */
+.hero .seg.dark { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-margin-top: 80px } .hero .seg.dark::-webkit-scrollbar { display: none }
+.hero .seg.dark button { flex: 1 0 auto; min-width: 44px; min-height: 44px }
+.hero .seg.dark .from { display: inline-flex; gap: 4px; align-items: center; flex: 0 0 auto; padding: 0 6px; color: #b8b8b2; border-radius: 8px } .hero .seg.dark .from.on { background: #fff; color: #18181b }
+.hero .seg.dark .from input { width: auto; min-height: 36px; background: transparent; color: inherit; border: 1px solid #55555a; color-scheme: dark } .hero .seg.dark .from.on input { color-scheme: light; border-color: #c8c8c2 }

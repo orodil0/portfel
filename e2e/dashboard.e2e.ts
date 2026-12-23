@@ -10,7 +10,7 @@ test('„Max” bez notowań: A (wpłata 2000 z 1.06.2026) + B (wycena 1000 i wp
     meta: [{ key: 'capitalFlows', value: { 'Test|2': [{ mode: 'day', when: '2025-02-01', amount: 1000 }] } }],
   })
   const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Wartość portfela w czasie' }) })
-  await card.getByRole('button', { name: 'Max' }).click()
+  await page.locator('.hero').getByRole('button', { name: 'Max' }).click()
   // przed potwierdzeniem wpłat: pełna wartość od pierwszej wyceny, zmiana wyceny B poza wynikiem
   await expect(card).toContainText('3100,00 zł · Zmiana wartości +2100,00 zł = wpłaty netto w okresie +2000,00 zł + zmiana stanu bez historii wpłat +100,00 zł')
   await expect(card).not.toContainText('Za mało danych')
@@ -41,7 +41,7 @@ const trend = (page: import('@playwright/test').Page) => page.locator('.card', {
 async function maxChart(page: import('@playwright/test').Page) {
   await page.reload()
   const card = trend(page)
-  await card.getByRole('button', { name: 'Max' }).click()
+  await page.locator('.hero').getByRole('button', { name: 'Max' }).click()
   await expect(card.locator('svg').first()).toBeVisible()
   return { svg: await card.locator('svg').first().innerHTML(), text: await card.innerText() }
 }

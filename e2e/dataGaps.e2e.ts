@@ -19,7 +19,7 @@ test('10: pozycja bez ceny – „Znana wartość” w karcie głównej i w pask
   // kilka braków naraz: najważniejszy w wierszu, reszta pod licznikiem
   await expect(hero.locator('[data-gap-more] summary')).toHaveText('+1 inny ›')
   // wykres wartości: ta sama kwota szacunku
-  await valueCard(page).getByRole('button', { name: '1M', exact: true }).click()
+  await hero.getByRole('button', { name: '1M', exact: true }).click()
   await expect(valueCard(page).locator('[data-chart-estimate]')).toHaveText('Szacunek po koszcie 22 198,00 zł (w tym 2000,00 zł bez ceny)')
   // zysk przy braku ceny: „—” z przyczyną, nigdy 0
   const tile = page.locator('.tiles .kpi').first()
