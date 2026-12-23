@@ -39,19 +39,17 @@ describe('mapa rachunków: wiersze z performance() per rachunek', () => {
     expect(row(o, A).share).toBeCloseTo(2100 / 3550, 12)
   })
 
-  it('pełna historia: wpłaty netto, zysk i zysk do wpłat; strata ze znakiem', () => {
+  it('pełna historia: wpłaty netto, zysk; strata ze znakiem', () => {
     const { o } = build()
     expect([row(o, A).status, row(o, A).netInvested, row(o, A).profit]).toEqual(['ok', 2000, 100])
-    expect(row(o, A).profitPct).toBeCloseTo(5, 10)
     expect(row(o, A).xirr).toBeGreaterThan(0)
     expect([row(o, C).netInvested, row(o, C).profit]).toEqual([500, -50])
-    expect(row(o, C).profitPct).toBeCloseTo(-10, 10)
   })
 
   it('rachunek z raportu bez wpłat: wchodzi do wartości i udziału, bez wpłat, zysku, % i XIRR', () => {
     const { o } = build()
     const b = row(o, B)
-    expect([b.status, b.value, b.netInvested, b.profit, b.profitPct, b.xirr]).toEqual(['unknown', 1000, null, null, null, null])
+    expect([b.status, b.value, b.netInvested, b.profit, b.xirr]).toEqual(['unknown', 1000, null, null, null])
     expect(b.share).toBeGreaterThan(0)
   })
 
@@ -64,7 +62,6 @@ describe('mapa rachunków: wiersze z performance() per rachunek', () => {
   it('potwierdzone wpłaty z datami: jak pełna historia, z XIRR', () => {
     const b = row(build([E('day', '2026-02-10', 800)]).o, B)
     expect([b.status, b.netInvested, b.profit, b.undated]).toEqual(['ok', 800, 200, false])
-    expect(b.profitPct).toBeCloseTo(25, 10)
     expect(b.xirr).toBeGreaterThan(0)
   })
 
@@ -76,12 +73,11 @@ describe('mapa rachunków: wiersze z performance() per rachunek', () => {
   it('wpłata nowsza niż ostatnia wycena nie zmienia wpłat ani %, jest pokazana jako oczekująca', () => {
     const b = row(build([E('day', '2026-02-10', 800), E('day', '2026-12-10', 500)]).o, B)
     expect([b.status, b.netInvested, b.profit, b.pending]).toEqual(['ok', 800, 200, 500])
-    expect(b.profitPct).toBeCloseTo(25, 10)
   })
 
   it('wpłaty netto ≤ 0: zysk w zł tak, procentu nie ma', () => {
     const a = row(build([], { extra: [cash(A, '2026-07-01', 'WITHDRAWAL', -2000)] }).o, A)
-    expect([a.value, a.netInvested, a.profit, a.profitPct]).toEqual([100, 0, 100, null])
+    expect([a.value, a.netInvested, a.profit]).toEqual([100, 0, 100])
   })
 
   it('wartość 0: wiersz zostaje, udział 0', () => {
@@ -102,7 +98,6 @@ describe('mapa rachunków: wiersz „Razem”', () => {
       expect(cov.reduce((s, r) => s + r.profit!, 0)).toBeCloseTo(o.total.profit, 9)
       expect(cov.reduce((s, r) => s + r.netInvested!, 0)).toBeCloseTo(o.total.netInvested, 9)
       expect(o.total.profit).toBeCloseTo(whole.result, 9) // ten sam zysk co w wyniku portfela
-      expect(o.total.profitPct).toBeCloseTo((o.total.profit / o.total.netInvested) * 100, 10)
     })
 
   it('zakres widoku: liczy tylko wskazane rachunki', () => {
@@ -115,13 +110,13 @@ describe('mapa rachunków: wiersz „Razem”', () => {
 
 describe('mapa rachunków: rachunki o udziale poniżej 3% jako „Pozostałe”', () => {
   const r = (name: string, value: number, total: number, extra: Partial<AccountRow> = {}): AccountRow => ({ account: name + '|1', name, kind: 'Zwykły', value, missingPrices: 0, currency: null, valueCcy: null,
-    status: 'ok', netInvested: value * 0.8, profit: value * 0.2, profitPct: 25, xirr: null, undated: false, pending: 0, gap: [], uncosted: 0, share: value / total, ...extra })
+    status: 'ok', netInvested: value * 0.8, profit: value * 0.2, xirr: null, undated: false, pending: 0, gap: [], uncosted: 0, share: value / total, ...extra })
 
   it('dwa małe rachunki łączą się w jeden kafelek z sumą wartości, udziału, wpłat i zysku; duże zostają osobno', () => {
     const rows = [r('Duży', 9000, 10000), r('Średni', 600, 10000), r('Mały', 250, 10000), r('Drobny', 150, 10000)]
     const { tiles, rest } = mapTiles(rows)
     expect(tiles.map(t => t.name)).toEqual(['Duży', 'Średni'])
-    expect(rest).toMatchObject({ value: 400, covered: 2, netInvested: 320, profit: 80, profitPct: 25 })
+    expect(rest).toMatchObject({ value: 400, covered: 2, netInvested: 320, profit: 80 })
     expect(rest!.accounts.map(t => t.name)).toEqual(['Mały', 'Drobny'])
     expect(rest!.share).toBeCloseTo(0.04)
     // nic nie ginie: kafelki razem mają wartość wszystkich rachunków
@@ -141,9 +136,9 @@ describe('mapa rachunków: rachunki o udziale poniżej 3% jako „Pozostałe”'
   })
 
   it('mały rachunek bez wyniku: suma wartości pełna, wpłaty tylko z rachunków z wynikiem, bez procentu', () => {
-    const rows = [r('A', 9700, 10000), r('B', 200, 10000), r('C', 100, 10000, { status: 'unknown', netInvested: null, profit: null, profitPct: null })]
+    const rows = [r('A', 9700, 10000), r('B', 200, 10000), r('C', 100, 10000, { status: 'unknown', netInvested: null, profit: null })]
     const { rest } = mapTiles(rows)
-    expect(rest).toMatchObject({ value: 300, covered: 1, netInvested: 160, profit: 40, profitPct: null })
+    expect(rest).toMatchObject({ value: 300, covered: 1, netInvested: 160, profit: 40 })
   })
 
   it('rachunek o wartości 0 nie ma kafelka i nie wchodzi do „Pozostałych”', () => {

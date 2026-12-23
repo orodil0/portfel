@@ -39,7 +39,7 @@ test('mysz: najechanie pokazuje szczegóły w granicach mapy, kliknięcie przewi
 
 test.describe('dotyk', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
-  test('pierwsze dotknięcie pokazuje szczegóły, przycisk prowadzi do pozycji; ukryta sekcja pyta o włączenie', async ({ page }) => {
+  test('pierwsze dotknięcie pokazuje szczegóły, przycisk prowadzi do pozycji; ukryta sekcja pokazuje podgląd', async ({ page }) => {
     await start(page, DATA)
     await page.getByRole('button', { name: 'Układ pulpitu' }).click()
     await page.getByLabel(/Aktualne pozycje/).click()
@@ -49,8 +49,9 @@ test.describe('dotyk', () => {
     await tile.tap()
     await expect(page.locator('.mapcard')).toContainText('Wynik od zakupu')
     await page.getByRole('button', { name: 'Pokaż pozycję ›' }).tap()
-    await expect(page.locator('#pozycje-ukryte')).toContainText('jest ukryta')
-    await page.getByRole('button', { name: 'Włącz i pokaż' }).tap()
+    await expect(page.locator('#ukryta-sekcja')).toContainText('jest ukryta')
     await expect(page.locator('tr[data-walor="AAADLUGA.PL"]')).toBeInViewport()
+    await page.getByRole('button', { name: 'Włącz' }).tap()
+    await expect(page.locator('#ukryta-sekcja')).toHaveCount(0)
   })
 })

@@ -12,6 +12,8 @@ import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
 import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
 import { ResultMap } from './ResultMap'
+import { sanitizeView, validFrom, VIEW_VERSION } from '../core/viewState'
+import { readStore, writeStore } from './viewStore'
 import { cumulativeInflation } from '../core/sources/eurostat'
 import type { Point, Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -73,20 +75,26 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
   return { data, err }
 }
 
+const VIEW_KEY = 'portfel:view'
+let rememberedFrom: string | null = null
+const VIEW_ALLOWED = { periods: PERIODS.map(p => p[0]), benchmarks: BENCH.map(b => b.id), currencies: VAL_CCY as readonly string[], defaults: { period: '3M' as PeriodId, bench: 'SP500' as BenchId, ccy: 'PLN', mapMode: 'buy' as 'buy' | 'period' } }
+
 /**
  * @param summary widok sumaryczny (wszystkie rachunki) – tylko w nim pokazujemy podatek. Benchmark jest w każdym widoku: stopa TWR nie zależy od wpłat, więc pojedynczy rachunek też da się porównać z indeksem.
  * @param keep które rachunki wchodzą do widoku.
  */
 export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sections, extra }: { m: Model; keep: (a: string) => boolean; summary: boolean; perf: Performance; bondsTogether: boolean; onBonds: (together: boolean) => void
   /** Widoczne sekcje w kolejności wybranej przez użytkownika. */ sections: string[]; extra: Record<string, ReactNode> }) {
-  const [bench, setBench] = useState<BenchId>('SP500')
-  const [period, setPeriodRaw] = useState<PeriodId>('3M')
+  // #04: okres, benchmark, waluta i tryb mapy zostają na tym urządzeniu; własny początek tylko do zamknięcia albo przeładowania strony
+  const [view, setViewRaw] = useState(() => sanitizeView(readStore('localStorage', VIEW_KEY), VIEW_ALLOWED))
+  const setView = (patch: Partial<typeof view>) => setViewRaw(v => { const next = { ...v, ...patch }; writeStore('localStorage', VIEW_KEY, JSON.stringify({ v: VIEW_VERSION, ...next })); return next })
+  const { period, bench, ccy: valCcy, mapMode } = view
+  const setBench = (b: BenchId) => setView({ bench: b }), setValCcy = (c: string) => setView({ ccy: c }), setMapMode = (m: 'buy' | 'period') => setView({ mapMode: m })
   /** Własny początek okresu (RRRR-MM-DD) – zastępuje przyciski. */
-  const [customFrom, setCustomFrom] = useState<string | null>(null)
-  const setPeriod = (p: PeriodId) => { setPeriodRaw(p); setCustomFrom(null) }
+  const [customFrom, setCustomRaw] = useState<string | null>(() => validFrom(rememberedFrom, new Date().toISOString().slice(0, 10)))
+  const setCustomFrom = (d: string | null) => { rememberedFrom = d; setCustomRaw(d) }
+  const setPeriod = (p: PeriodId) => { setView({ period: p }); setCustomFrom(null) }
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
-  const [mapMode, setMapMode] = useState<'buy' | 'period'>('buy')
-  const [valCcy, setValCcy] = useState('PLN')
   const [, setFxTick] = useState(0)
   const { data, err } = useMarket(m, bench, keep)
   // kursy NBP waluty wykresu wartości: pobierane raz na cały okres historii

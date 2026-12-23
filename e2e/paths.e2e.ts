@@ -85,12 +85,12 @@ test('04: wybór portfela i ukryte sekcje pulpitu zostają po zmianie zakładki 
   await expect(page.locator('.toolbar-value')).toContainText('3050,00 zł')
   await expect(scope).toHaveValue(beta!)
   await expect(page.getByRole('heading', { name: /Aktualne pozycje/ })).toHaveCount(0)
-  // filtr listy transakcji jest tylko na czas pobytu w zakładce (stan obecny)
+  // #04: filtr listy transakcji zostaje na czas sesji
   await tab(page, /Transakcje/)
   await page.locator('.card.row select').selectOption({ label: 'Beta' })
   await tab(page, /Portfel/)
   await tab(page, /Transakcje/)
-  await expect(page.locator('.card.row select')).toHaveValue('')
+  await expect(page.locator('.card.row select')).not.toHaveValue('')
 })
 
 test('04: Anuluj w formularzu operacji wraca do listy w tym samym miejscu', async ({ page }) => {

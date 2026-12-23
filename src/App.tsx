@@ -7,6 +7,7 @@ import { n2, qty, date } from './fmt'
 import { useQuotes } from './ui/Quotes'
 import { UpdateBar, useNewVersion } from './ui/Update'
 import { UndoBar } from './ui/Undo'
+import { useTabHistory } from './ui/nav'
 import { ImportLog, Welcome } from './views/Start'
 import { Begin, NoOperations } from './views/Begin'
 import { Portfolio } from './views/Portfolio'
@@ -44,8 +45,11 @@ function UnpricedCard({ m }: { m: Model }) {
 
 /** A03: odstęp, w którym kolejne zmiany danych łączą się w jedno przeliczenie. */
 const REBUILD_DELAY_MS = 150
+/** #04: zakładki, które nie słuchają wyboru portfela, mówią to w nagłówku. */
+const SCOPE: Partial<Record<Tab, string>> = { podatek: 'Zakres: wszystkie rachunki zwykłe.', opakowania: 'Zakres: wszystkie rachunki IKE, IKZE i OKI.' }
+
 export default function App() {
-  const [tab, setTab] = useState<Tab>('portfel')
+  const [tab, setTab] = useTabHistory<Tab>('portfel', TABS.map(t => t[0]))
   const [model, setModel] = useState<Model | null>(null)
   const [busy, setBusy] = useState(false)
   /** Miejsce na pasek widoku na samej górze strony (nad nagłówkiem i komunikatami). */
@@ -92,6 +96,7 @@ export default function App() {
       <UpdateBar next={newVersion} />
       <div ref={setTopbar} style={{ display: 'contents' }} />
       <header><h1>{empty ? 'Portfel' : TABS.find(([k]) => k === tab)![1]}</h1>{busy && <span className="muted small">liczę…</span>}</header>
+      {!empty && SCOPE[tab] && <p className="small muted" data-scope>{SCOPE[tab]}</p>}
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}
         {stale && model && built && <p className="small"><b>Widzisz ostatnie udane wyliczenie z {date(built)}, godz. {new Date(built).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}.</b> Dane zmieniły się od tego czasu – kwoty poniżej mogą być nieaktualne.</p>}</div>}
       <main>
