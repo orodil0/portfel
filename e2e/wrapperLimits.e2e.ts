@@ -2,7 +2,7 @@
  * A14 i A06 w przeglądarce: przelew przychodzący na IKE wymaga klasyfikacji, rok bez limitu nie daje zwrotu z IKZE,
  * a kolejność IKE i IKZE zależy od stawki podatku. Zapisane ustawienia i ekran sprawdzane po przeładowaniu. Dane fikcyjne.
  */
-import { test, expect, start, meta, tab, acc, tx } from './helpers'
+import { test, expect, start, seed, meta, tab, acc, tx } from './helpers'
 import type { Page } from '@playwright/test'
 
 const IKE = acc(2, 'Moje IKE', { wrapper: 'IKE' }), IKZE = acc(3, 'Moje IKZE', { wrapper: 'IKZE' })
@@ -63,4 +63,54 @@ test('A06: 30 000 zł w 2026 r. – przy stawce 8,5% najpierw IKE 28 260 zł, po
   await expect(rows.nth(1)).toContainText(/18\s696,00 zł/)
   // kalkulator korzysta z tego samego horyzontu
   await expect(page.locator('.card', { has: page.getByRole('heading', { name: /Co jeśli zainwestuję/ }) }).getByLabel('Lata', { exact: true })).toHaveValue('30')
+})
+
+/** #195 wariant B: zapisana decyzja o przelewie ma pierwszeństwo – podobny wypływ dopisany później nie usuwa jej z ekranu ani z sumy. */
+for (const [A, name] of [[IKE, 'IKE'], [IKZE, 'IKZE']] as const) for (const day of ['02', '05']) {
+  test(`#195: ${name} – wpływ 5000 zł oznaczony „wpłata”, potem wypływ 5000 zł z tego samego rachunku ${day}.02: po przeładowaniu wpłacono 5000 zł i decyzja widoczna`, async ({ page }) => {
+    await start(page, { accounts: [IKE, IKZE], meta: [{ key: 'pitRate', value: 0.12 }], tx: [{ id: 1, ...tx(A.key, '2026-02-01', 'TRANSFER', { amount: 5000 }) }] })
+    await tab(page, /IKE\/IKZE/)
+    const paid = page.locator(`[data-paid="${name}"]`)
+    const expand = () => page.locator('table.collapse tr', { has: paid }).locator('button.exp').click()
+    const select = page.getByLabel(new RegExp(`Przelew z 01\\.02\\.2026 na Moje ${name}`))
+    await select.selectOption('wpłata')
+    await expect.poll(() => meta(page, 'wrapperFlows')).toEqual({ 'id:1': 'wpłata' })
+    await expand()
+    await expect(paid).toContainText('5000,00 zł')
+
+    // niezależny przelew wychodzący dopisany później, bez oznaczenia zwrotu
+    await seed(page, { tx: [{ id: 2, ...tx(A.key, `2026-02-${day}`, 'TRANSFER', { amount: -5000 }) }] })
+    await tab(page, /IKE\/IKZE/)
+    await expand()
+    await expect(paid).toContainText('5000,00 zł')
+    await expect(page.locator(`[data-pending="${name}"]`)).toHaveCount(0)
+    await expect(select).toHaveValue('wpłata')
+    await expect(page.locator('[data-flow-pair]')).toHaveCount(0) // ten sam rachunek to nie druga strona przelewu
+    expect(await meta(page, 'wrapperFlows')).toEqual({ 'id:1': 'wpłata' })
+    if (name === 'IKZE') await expect(page.locator('.kpi', { hasText: 'Zwrot podatku z wpłat na IKZE' })).toContainText('600,00 zł')
+  })
+}
+
+test('#195: wypływ z drugiego rachunku IKE dzień po oznaczonej wpłacie – decyzja zostaje, przy przelewie jest informacja o możliwej drugiej stronie; zmiana na „do potwierdzenia” łączy obie strony', async ({ page }) => {
+  const IKE2 = acc(4, 'IKE podkonto', { wrapper: 'IKE' })
+  await start(page, { accounts: [IKE, IKE2], meta: [{ key: 'wrapperFlows', value: { 'id:1': 'wpłata' } }], tx: [
+    { id: 1, ...tx(IKE.key, '2026-02-01', 'TRANSFER', { amount: 5000 }) },
+    { id: 2, ...tx(IKE2.key, '2026-02-02', 'TRANSFER', { amount: -5000 }) }] })
+  await tab(page, /IKE\/IKZE/)
+  const paid = page.locator('[data-paid="IKE"]')
+  await page.locator('table.collapse tr', { has: paid }).locator('button.exp').click()
+  await expect(paid).toContainText('5000,00 zł')
+  const select = page.getByLabel(/Przelew z 01\.02\.2026 na Moje IKE/)
+  await expect(select).toHaveValue('wpłata')
+  const hint = page.locator('[data-flow-pair="id:1"]')
+  await expect(hint).toContainText(/Możliwa druga strona: wypływ 5000,00 zł z „IKE podkonto” z 02\.02\.2026/)
+  // wskazówka mieści się w ekranie telefonu
+  expect(await hint.evaluate(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth })).toBe(true)
+
+  // poprawienie oznaczenia: bez decyzji obie strony tworzą przelew wewnętrzny – nie jest wpłatą
+  await select.selectOption('')
+  await expect.poll(() => meta(page, 'wrapperFlows')).toEqual({})
+  await expect(paid).toContainText('0,00 zł')
+  await expect(paid).not.toContainText('5000')
+  await expect(page.locator('#przelewy-ike')).toHaveCount(0)
 })

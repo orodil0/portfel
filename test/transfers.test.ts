@@ -72,3 +72,24 @@ describe('#64: przelew własny jest przepływem, nie zyskiem', () => {
     expect(twr(vs.points).at(-1)!.value).toBeCloseTo(0)
   })
 })
+
+describe('#195: para w tej samej walucie wymaga dwóch rachunków', () => {
+  const leg = (account: string, date: string, amount: number, currency = 'PLN', pln = amount) => ({ account, date, currency, amount, pln })
+  it('dwie przeciwne operacje w tej samej walucie na jednym rachunku nie są parą – obie strony bez pary, wynik wstępny, suma bez zmian', () => {
+    const c = checkTransfers([leg('A|1', '2026-02-01', 5000), leg('A|1', '2026-02-02', -5000)], () => true)
+    expect(c.lone.map(l => [l.account, l.amount, l.outside])).toEqual([['A|1', 5000, false], ['A|1', -5000, false]])
+    expect(c).toMatchObject({ pairedNet: 0, preliminary: true })
+  })
+  it('te same kwoty na dwóch rachunkach nadal są parą', () => {
+    const c = checkTransfers([leg('A|1', '2026-02-01', -5000), leg('B|1', '2026-02-02', 5000)], () => true)
+    expect(c).toMatchObject({ lone: [], pairedNet: 0, preliminary: false })
+  })
+  it('wymiana walut na jednym rachunku (różne waluty) nadal jest parą', () => {
+    const c = checkTransfers([leg('A|1', '2026-02-01', -1000), leg('A|1', '2026-02-01', 248, 'EUR', 992)], () => true)
+    expect(c.lone).toEqual([])
+  })
+  it('wpływ na A i dwa wypływy (z A i z B): parę tworzy wypływ z B, także gdy ten z A jest bliżej w czasie', () => {
+    const c = checkTransfers([leg('A|1', '2026-02-02', 5000), leg('A|1', '2026-02-02', -5000), leg('B|1', '2026-02-04', -5000)], () => true)
+    expect(c.lone.map(l => [l.account, l.amount])).toEqual([['A|1', -5000]])
+  })
+})
