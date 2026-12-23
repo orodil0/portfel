@@ -1,5 +1,5 @@
 /** Audyt #93 (po #150): okres „Max” dla samej gotówki i rachunku z raportów – bez notowań. Dane fikcyjne. */
-import { test, expect, start, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx } from './helpers'
 
 test('„Max” bez notowań: A (wpłata 2000 z 1.06.2026) + B (wycena 1000 i wpłata 1000 z 1.02.2025, stan 1100) – początek 1.02.2025, koniec 3100, wynik 100 po potwierdzeniu wpłat', async ({ page }) => {
   await start(page, {
@@ -16,7 +16,10 @@ test('„Max” bez notowań: A (wpłata 2000 z 1.06.2026) + B (wycena 1000 i wp
   await expect(card).not.toContainText('Za mało danych')
   await expect(card).toContainText('2025') // oś czasu sięga 2025 r.
   // po potwierdzeniu kompletności wpłat rachunek B wchodzi do wyniku: wynik 100 zł
+  // potwierdzenie jest przy wyniku (Analizy), wykres wartości na Pulpicie
+  await tab(page, /Analizy/)
   await page.getByRole('button', { name: /Potwierdzam: to wszystkie wpłaty i wypłaty/ }).click()
+  await tab(page, /Pulpit/)
   await expect(card).toContainText('3100,00 zł · Zmiana wartości +2100,00 zł = wpłaty netto w okresie +2000,00 zł + wynik +100,00 zł')
   // sam rachunek A (tylko gotówka): wykres od wpłaty, a nie „Za mało danych”
   const pick = page.getByRole('combobox').first()

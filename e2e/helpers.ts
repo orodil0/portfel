@@ -85,7 +85,27 @@ export async function state(page: Page, skipMeta: string[] = []): Promise<State>
   return out
 }
 
-export const tab = (page: Page, name: RegExp) => page.locator('.tabbar').getByRole('button', { name }).click()
+/** Części zakładki „Podatki” (przełącznik pod nagłówkiem). */
+const TAX_PARTS = { 'Podatek': 'PIT-38', 'Optymalizuj': 'Co jeśli sprzedam', 'IKE/IKZE': 'IKE/IKZE/OKI' } as const
+/**
+ * Przejście do widoku. Pasek ma pięć zakładek (Pulpit, Pozycje, Analizy, Podatki, Historia), „Dane i ustawienia” otwiera ⚙ w nagłówku.
+ * Nazwy sprzed zmiany nawigacji (06) nadal działają i prowadzą tam, gdzie przeniesiono ich treść:
+ * Portfel → Pulpit, Podatek / Optymalizuj / IKE/IKZE → część zakładki Podatki, Transakcje → Historia, Więcej → ⚙.
+ * Sekcje dawnego „Portfela” są teraz w trzech widokach – po pozycje i mapę wejdź w /Pozycje/, po wynik, dywidendy i strukturę w /Analizy/.
+ */
+export async function tab(page: Page, name: RegExp) {
+  if (name.test('Więcej') || name.test('Dane i ustawienia')) return page.locator('header').getByRole('button', { name: 'Dane i ustawienia' }).click()
+  const bar = page.locator('.tabbar')
+  for (const [old, part] of Object.entries(TAX_PARTS)) if (name.test(old) || name.test(part)) {
+    await bar.getByRole('button', { name: 'Podatki' }).click()
+    // bez danych przełącznika części nie ma – widok pokazuje tylko „Najpierw dodaj dane”
+    const sw = page.locator('[data-tax-parts]').getByRole('button', { name: part, exact: true })
+    if (await sw.count()) await sw.click()
+    return
+  }
+  const legacy = name.test('Portfel') ? /Pulpit/ : name.test('Transakcje') ? /Historia/ : name
+  return bar.getByRole('button', { name: legacy }).click()
+}
 
 /** Wybór plików w karcie „Import plików” i uruchomienie importu. */
 export async function importFiles(page: Page, files: { name: string; text: string }[]) {

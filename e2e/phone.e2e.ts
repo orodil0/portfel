@@ -55,7 +55,7 @@ test('390 px: ręczny stan rachunku – pola jedno pod drugim, mieszczą się w 
 
 test('język i daty (#07): nagłówek to nazwa widoku, daty DD.MM.RRRR, źródło po polsku', async ({ page }) => {
   await start(page, DATA)
-  for (const [t, h] of [[/Podatek/, 'Podatek'], [/Transakcje/, 'Transakcje'], [/Więcej/, 'Więcej']] as const) {
+  for (const [t, h] of [[/Pozycje/, 'Pozycje'], [/Podatek/, 'Podatki'], [/Transakcje/, 'Historia'], [/Więcej/, 'Dane i ustawienia']] as const) {
     await tab(page, t)
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(h)
   }

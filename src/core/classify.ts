@@ -65,6 +65,6 @@ export function classify(symbol: string, broker: string, currency: string, overr
   else if (symbol.endsWith('.FR') || symbol.endsWith('.NL')) c = { assetClass: 'Akcje', region: 'Europa', exposure: 'EUR', market: 'Europa – akcje' }
   else if (symbol.endsWith('.UK')) c = { assetClass: 'Akcje', region: 'Wielka Brytania', exposure: 'GBP', market: 'Wielka Brytania – akcje' }
   else c = { assetClass: 'Inne', region: '?', exposure: currency, market: 'Nieznany' }
-  c.sector = c.sector ?? SECTOR[r] ?? 'Nieznana (ustaw w Więcej)'
+  c.sector = c.sector ?? SECTOR[r] ?? 'Nieznana (ustaw w Dane i ustawienia)'
   return { ...c, ...KNOWN[symbol], ...overrides[symbol] }
 }

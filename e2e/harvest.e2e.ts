@@ -36,6 +36,7 @@ test('14: dochód 4189 zł i strata do realizacji 498,80 zł – kafelek, „Opt
   await expect(sim.locator('[data-sim-delta] b')).toHaveText('−95,00 zł')
   // po przeładowaniu kafelek pokazuje to samo
   await page.reload()
+  await tab(page, /Pulpit/)
   await expect(page.locator('[data-tax-save]')).toHaveText('możesz obniżyć o 95,00 zł')
 })
 

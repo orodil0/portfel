@@ -67,7 +67,7 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
       const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : cashType ? { amount: amountOf(t.amount) } : {}) }
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
-      if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Więcej › Rachunki, żeby dodać operację.')
+      if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Dane i ustawienia › Rachunki, żeby dodać operację.')
       if (!t.id && !opt.skipCash && !opt.top) {
         const st = accountState(await freshModel(), t.account), sf = purchaseShortfall(row as unknown as Tx, st.cash, st.cashUnknown)
         if (sf) { setShort(sf); setErr(null); return }
@@ -249,7 +249,7 @@ export function Transactions({ m }: { m: Model }) {
         <input type="search" aria-label="Szukaj operacji" placeholder="Szukaj: rodzaj, symbol, kwota, data…" value={typed} onChange={e => setTyped(e.target.value)} />
         <select aria-label="Rachunek" value={acc} onChange={e => set({ account: e.target.value })}><option value="">Wszystkie rachunki</option>
           {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
-        <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w zakładce Więcej' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
+        <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w Dane i ustawienia (⚙)' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
       </div>
       <TxFilters f={filters} set={set} tx={m.tx} classes={classes} count={chips.length} />
       {chips.length > 0 && <div className="seg" id="tx-chipy">{chips.map(([label, patch]) => <button key={label} aria-label={`Usuń filtr ${label}`} onClick={() => set(patch)}>{label} ✕</button>)}

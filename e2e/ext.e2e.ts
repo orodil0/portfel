@@ -28,7 +28,7 @@ test('bez modułu: żadnego slotu, komunikatu, bazy modułu ani dodatkowych zapy
   const requests: string[] = []
   page.on('request', r => requests.push(r.url()))
   await start(page, DATA)
-  await expect(page.locator('.kpis').first()).toBeVisible()
+  await expect(page.locator('.tiles').first()).toBeVisible()
   await tab(page, /Więcej/)
   await expect(page.getByRole('heading', { name: 'Kopia zapasowa i inne urządzenia' })).toBeVisible()
   await tab(page, /Portfel/)
@@ -41,7 +41,7 @@ test('bez modułu: żadnego slotu, komunikatu, bazy modułu ani dodatkowych zapy
 test('przełącznik z adresem spoza domeny aplikacji jest pomijany: nic nie jest pobierane ani uruchamiane', async ({ page, net }) => {
   await withStub(page, '', 'https://modul.example/module.js')
   await start(page, DATA)
-  await expect(page.locator('.kpis').first()).toBeVisible()
+  await expect(page.locator('.tiles').first()).toBeVisible()
   await expect(page.locator('[data-ext-slot], [data-ext-notice]')).toHaveCount(0)
   expect(net.external.filter(u => u.includes('modul.example'))).toEqual([])
   expect(await events(page)).toEqual([])

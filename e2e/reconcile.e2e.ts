@@ -19,6 +19,7 @@ const seedT02 = (page: Page) => start(page, { accounts: [A], snapshots: [SNAP], 
 async function hero(page: Page, value: string) {
   await page.reload()
   await expect(page.locator('.app')).toBeVisible()
+  await tab(page, /Pulpit/) // przeładowanie zostaje w bieżącym widoku
   await expect(page.locator('.hero .big')).toHaveText(value)
 }
 const card = (page: Page) => page.locator('.held').first()

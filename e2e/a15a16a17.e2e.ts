@@ -34,7 +34,7 @@ test('A16: pozycja z kosztem 0 i wartością 500 zł – zamiast procentu „—
   await start(page, { accounts: [Z], prices: [price('GRATIS', 50)], tx: [buy(1, Z, 'GRATIS', 10, 0)] })
   await expect(page.locator('.hero .big')).toBeVisible()
   await expect(page.locator('.app')).not.toContainText(/Infinity|NaN/) // pulpit
-  await tab(page, /Portfel/)
+  await tab(page, /Pozycje/)
   await expect(page.locator('[data-no-cost]').first()).toBeVisible()
   await expect(page.locator('.app')).not.toContainText(/Infinity|NaN/)
   const cell = page.locator('[data-col="zysk-pc"]', { has: page.locator('[data-no-cost]') })
@@ -45,7 +45,7 @@ test('A16: pozycja z kosztem 0 i wartością 500 zł – zamiast procentu „—
 test('A16: wpłata 100 zł i wartość 1500 zł po roku – stopa roczna jest liczona (dawniej pusta)', async ({ page }) => {
   await start(page, { accounts: [Z], prices: [price('AAA', 150)], tx: [
     { id: 1, ...tx(Z.key, '2025-12-01', 'DEPOSIT', { amount: 100 }) }, { id: 2, ...tx(Z.key, '2025-12-01', 'BUY', { symbol: 'AAA', quantity: 10, price: 10 }) }] })
-  await tab(page, /Portfel/)
+  await tab(page, /Analizy/)
   const kpi = page.locator('#wynik .kpi', { hasText: 'Stopa roczna' })
   await expect(kpi.locator('b')).toHaveText(/^\+1[0-9]{3},[0-9]{2}%$/)
   await expect(kpi.locator('[data-xirr-note]')).toHaveText('XIRR: uwzględnia, kiedy wpłacałeś')

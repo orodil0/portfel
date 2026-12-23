@@ -29,7 +29,7 @@ export function UpdateBar({ next }: { next: string | null }) {
   return (<div className="updatebar" role="status"><span><b>Jest nowa wersja aplikacji.</b><span className="more"> Dane zostają na urządzeniu.</span></span><ReloadButton primary /></div>)
 }
 
-/** Kafelek „Wersja aplikacji” (zakładka Więcej): tu pojawia się też informacja o nowej wersji (obok belki na górze). */
+/** Kafelek „Wersja aplikacji” (widok „Dane i ustawienia”): tu pojawia się też informacja o nowej wersji (obok belki na górze). */
 export function VersionCard({ next }: { next: string | null }) {
   return (<div className={'card' + (next ? ' update' : '')} role={next ? 'status' : undefined}><h3>Wersja aplikacji</h3>
     {next && <p><b>Jest nowa wersja aplikacji.</b> <span className="small muted">Twoje dane zostają na urządzeniu – wymieniany jest tylko interfejs.</span></p>}

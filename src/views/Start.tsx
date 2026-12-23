@@ -34,7 +34,7 @@ export function Welcome() {
             </ul>
             Każdy z tych serwerów widzi też Twój adres IP. Bez internetu aplikacja działa na ostatnio pobranych danych.</li>
           <li>Wyniki to <b>szacunek</b>, nie doradztwo podatkowe ani inwestycyjne. Zawsze sprawdź PIT-8C od brokera.</li>
-          <li>Zrób kopię zapasową (Więcej → Eksport), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
+          <li>Zrób kopię zapasową (Dane i ustawienia › Eksportuj dane), bo wyczyszczenie danych przeglądarki usuwa portfel.</li>
         </ul>
         <button className="primary" onClick={() => setMeta('accepted', true)}>Rozumiem, zaczynamy</button>
       </div>
@@ -313,7 +313,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
           {u.conflict && (() => { const c = u.conflict, separate = (pick[u.key] ?? u.suggest ?? u.key) === u.key; return (<div className="small" data-conflict={u.key}>
             <p className="small warn">Ten plik był wcześniej dopisywany do „{c.label}” (operacji: {c.ops}){c.archived ? `, który jest w archiwum od ${date(c.archived)}` : ''}. Rachunek „{c.ownLabel}” ma operacji: {c.own}. {c.overlap.length > 0
               ? `Wierszy pliku zapisanych już na „${c.label}”: ${c.overlap.length}${c.overlap.some(o => o.onBoth) ? ` (z tego ${c.overlap.filter(o => o.onBoth).length} także na „${c.ownLabel}” – możliwe wcześniejsze podwojenie do sprawdzenia)` : ''}.` : `Żaden wiersz pliku nie jest jeszcze zapisany na „${c.label}”.`}
-              {c.archived ? ' Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>
+              {c.archived ? ' Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Dane i ustawienia › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>
             {c.overlap.length > 0 && (separate
               ? <><p className="small">Wiersze już zapisane na „{c.label}” <b>nie zostaną dopisane</b> na „{c.ownLabel}”. Zaznacz tylko te, które są odrębnymi operacjami – zostaną zapisane drugi raz. Pominięcie zostanie zapamiętane, więc ponowny import ich nie dopisze.</p>
                 {c.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>
@@ -331,7 +331,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
               : <><p className="small">Te wiersze <b>nie zostaną zapisane</b> drugi raz. Zaznacz tylko te, które są odrębnymi operacjami. Jeśli wpisy na „{c.label}” są zbędne, usuń je tam (Transakcje) albo anuluj i cofnij je przed importem.</p>
                 {c.overlap.map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} – to odrębna operacja</label>)}</>}
           </div>) })}
-          {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
+          {u.lost && <p className="small warn">Ten rachunek z pliku był wcześniej dopisywany do „{u.lost.label}”, {u.lost.archived ? `który jest w archiwum od ${date(u.lost.archived)}` : 'którego już nie ma'}{u.lost.ops > 0 && ` (ma ${u.lost.ops} operacji)`}. Jeśli to ten sam plik, jego operacje już tam są – utworzenie nowego rachunku policzy je drugi raz. {u.lost.archived ? 'Aby dopisać resztę do tego samego rachunku, anuluj, przywróć go w Dane i ustawienia › Rachunki › Archiwum i zaimportuj plik ponownie.' : ''}</p>}
           {u.noNumber && to?.stateAsOf && <label className="small"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} disabled={busy} /> Po imporcie uzupełnij resztę rachunku z raportu z {date(to.stateAsOf)} (bilans otwarcia: papiery spoza pliku, np. obligacje, i wolne środki). Bez tego wartość rachunku spadnie do samych pozycji z pliku, dopóki nie klikniesz „Utwórz bilans” na pulpicie.</label>}
           {!u.noNumber && preview[u.key] && (() => { const p = preview[u.key]!, chosen = pick[u.key] ?? u.suggest ?? u.key; return (
             <div className="scroll" data-preview={u.key}><table className="t small"><caption className="l small">Wartość portfela po imporcie – porównanie przed zapisem (dziś: {zl(p.now)})</caption>

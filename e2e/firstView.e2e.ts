@@ -77,6 +77,7 @@ test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Ra
     tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 5000 }), tx('Test|1', '2025-01-15', 'BUY', { symbol: 'AAA.PL', quantity: 10, price: 100 }), tx('Test|1', '2025-01-16', 'BUY', { symbol: 'BBB.PL', quantity: 10, price: 100 })],
     prices: [{ symbol: 'AAA.PL', price: 150, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }, { symbol: 'BBB.PL', price: 90, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
   })
+  await tab(page, /Pozycje/)
   const table = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('table')
   const head = table.getByRole('button', { name: 'Zysk %' })
   await expect(head).toBeVisible()
@@ -106,6 +107,7 @@ test('aktualne pozycje: „Dywidendy do kosztu zakupu” – dywidendy netto od 
       tx('Test|1', '2025-06-02', 'DIVIDEND', { symbol: 'BBB.PL', amount: 100 })],
     prices: ['AAA.PL', 'BBB.PL', 'CCC.PL'].map(symbol => ({ symbol, price: 120, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' })),
   })
+  await tab(page, /Pozycje/)
   const table = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('table')
   const head = table.getByRole('button', { name: 'Dywidendy do kosztu zakupu' })
   await expect(head).toBeVisible()
@@ -133,6 +135,7 @@ for (const wrapper of ['IKE', 'IKZE', 'OKI', 'Zwykły']) test(`zwrot kosztu w dy
       tx('Test|1', '2024-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 500 }), tx('Test|1', '2025-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 450 })],
     prices: [{ symbol: 'AAA.PL', price: 120, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
   })
+  await tab(page, /Pozycje/)
   const cell = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('tbody td[data-col="zwrot-dywidendy"]').first()
   await expect(cell).toContainText('95,0%')
   await expect(cell).toContainText('950,00 zł')
@@ -145,6 +148,7 @@ test('dywidendy do kosztu zakupu po częściowej sprzedaży: adnotacja zamiast �
       tx('Test|1', '2024-06-01', 'DIVIDEND', { symbol: 'AAA.PL', amount: 150 })],
     prices: [{ symbol: 'AAA.PL', price: 100, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' }],
   })
+  await tab(page, /Pozycje/)
   const cell = () => page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) }).locator('tbody td[data-col="zwrot-dywidendy"]').first()
   await expect(cell()).toContainText('1,5%')
   await expect(cell()).not.toContainText('sprzedaży')

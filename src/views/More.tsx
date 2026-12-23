@@ -166,7 +166,7 @@ export function SettingsCheckBanner() {
   const flag = useLive(() => getMeta('settingsUnconfirmed', false))
   if (!flag) return null
   return (
-    <div className="card warn small">⚠ Przywrócona kopia nie zawierała ustawień. Wyniki zależne od stawki podatku, JDG, kwalifikacji OKI, klasyfikacji i kursów zapasowych wymagają sprawdzenia (zakładki IKE/IKZE i Więcej).{' '}
+    <div className="card warn small">⚠ Przywrócona kopia nie zawierała ustawień. Wyniki zależne od stawki podatku, JDG, kwalifikacji OKI, klasyfikacji i kursów zapasowych wymagają sprawdzenia (Podatki › IKE/IKZE/OKI oraz Dane i ustawienia).{' '}
       <button onClick={() => db.meta.delete('settingsUnconfirmed')}>Sprawdziłem, ustawienia są poprawne</button></div>
   )
 }
