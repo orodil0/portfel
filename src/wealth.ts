@@ -2,6 +2,7 @@
 import { db, type PortfelDB } from './db'
 import { wealthProblems, withBalance, withoutBalance, type Balance, type Saving, type WealthItem } from './core/wealth'
 import type { Loan } from './core/loans'
+import type { Property } from './core/property'
 
 const newId = () => globalThis.crypto?.randomUUID?.() ?? `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
@@ -68,5 +69,27 @@ export async function changeLoan(id: string, change: (l: Loan) => Loan, target: 
     const cur = await target.wealth.get(id)
     if (!cur || cur.kind !== 'loan') throw new Error('Wpis nie istnieje.')
     await target.wealth.put(checked({ ...change(cur), id, kind: 'loan' as const }))
+  })
+}
+
+export type PropertyDraft = Omit<Property, 'id' | 'kind' | 'valuations' | 'rent'>
+/** Nowa nieruchomość. Wyceny ręczne i najem dopisuje się potem. */
+export async function addProperty(d: PropertyDraft, target: PortfelDB = db): Promise<Property> {
+  const p = checked<Property>({ ...d, name: d.name.trim(), id: newId(), kind: 'property', valuations: [], rent: [] })
+  await target.wealth.add(p)
+  return p
+}
+export async function changeProperty(id: string, change: (p: Property) => Property, target: PortfelDB = db) {
+  await target.transaction('rw', target.wealth, async () => {
+    const cur = await target.wealth.get(id)
+    if (!cur || cur.kind !== 'property') throw new Error('Wpis nie istnieje.')
+    await target.wealth.put(checked({ ...change(cur), id, kind: 'property' as const }))
+  })
+}
+/** Usuwa nieruchomość i zdejmuje ją jako zabezpieczenie z kredytów (kredyty zostają). */
+export async function deleteProperty(id: string, target: PortfelDB = db) {
+  await target.transaction('rw', target.wealth, async () => {
+    for (const w of await target.wealth.toArray()) if (w.kind === 'loan' && w.collateral === id) { const { collateral: _c, ...rest } = w; await target.wealth.put(rest) }
+    await target.wealth.delete(id)
   })
 }

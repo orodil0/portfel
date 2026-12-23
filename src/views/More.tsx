@@ -100,7 +100,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
 
 const TABLE_LABEL: Record<TableName, string> = {
   tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
-  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny', wealth: 'oszczędności i zobowiązania',
+  losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny', wealth: 'oszczędności, nieruchomości i zobowiązania',
 }
 export interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
 

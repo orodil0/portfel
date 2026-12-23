@@ -6,6 +6,7 @@
 
 import { balanceProblems, dayDiff, fin, isDay, isObj, round2, type Balance } from './wealthCommon'
 import { loanProblems, type Loan } from './loans'
+import { propertyProblems, type Property } from './property'
 
 export { isDay, type Balance }
 export const SAVING_TYPES = ['konto oszczędnościowe', 'lokata', 'konto osobiste', 'gotówka'] as const
@@ -25,8 +26,8 @@ export interface Saving {
   /** Dzień końca lokaty (RRRR-MM-DD). */
   until?: string
 }
-/** Pole `kind` rozróżnia rodzaj wpisu; kolejny etap dopisze nieruchomości. */
-export type WealthItem = Saving | Loan
+/** Pole `kind` rozróżnia rodzaj wpisu. */
+export type WealthItem = Saving | Loan | Property
 
 /** Podatek od odsetek pobierany przez bank. */
 export const INTEREST_TAX = 0.19
@@ -39,6 +40,7 @@ export function wealthProblems(w: unknown): string[] {
   const out: string[] = []
   if (typeof w.id !== 'string' || !w.id) out.push('brak identyfikatora')
   if (w.kind === 'loan') return [...out, ...loanProblems(w)]
+  if (w.kind === 'property') return [...out, ...propertyProblems(w)]
   if (w.kind !== 'saving') return [...out, `nieznany rodzaj wpisu „${String(w.kind)}” (nowsza wersja aplikacji?)`]
   if (!SAVING_TYPES.includes(w.type as SavingType)) out.push('nieznany rodzaj oszczędności')
   if (typeof w.name !== 'string' || !w.name.trim()) out.push('brak nazwy')

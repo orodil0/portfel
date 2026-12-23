@@ -4,6 +4,7 @@ import { localDay } from '../core/day'
 import { date, inCcy, n2, zl } from '../fmt'
 import { INSTALLMENTS, LOAN_TYPES, loansSummary, type Loan, type LoanRow, type LoanType } from '../core/loans'
 import type { WealthItem } from '../core/wealth'
+import type { Property } from '../core/property'
 import { addLoan, changeLoan, deleteWealth } from '../wealth'
 import type { Rates } from '../ui/wealthRates'
 
@@ -13,13 +14,13 @@ const num = (v: string): number | undefined => { const t = v.trim().replace(/\s/
 const money = (v: number, currency: string) => currency === 'PLN' ? zl(v) : inCcy(v, currency)
 const pct = (v: number) => `${String(v).replace('.', ',')}%`
 
-interface Fields { name: string; type: LoanType; currency: string; principal: string; start: string; months: string; rate: string; installments: Loan['installments'] }
+interface Fields { name: string; type: LoanType; currency: string; principal: string; start: string; months: string; rate: string; installments: Loan['installments']; collateral: string }
 
 /** Nowe zobowiązanie albo zmiana opisu istniejącego. */
-function LoanForm({ edit, onDone }: { edit?: Loan; onDone: () => void }) {
+function LoanForm({ edit, properties, onDone }: { edit?: Loan; properties: Property[]; onDone: () => void }) {
   const [f, setF] = useState<Fields>(() => edit
-    ? { name: edit.name, type: edit.type, currency: edit.currency, principal: String(edit.principal), start: edit.start, months: edit.months === undefined ? '' : String(edit.months), rate: '', installments: edit.installments }
-    : { name: '', type: 'hipoteczny', currency: 'PLN', principal: '', start: '', months: '', rate: '', installments: 'równe' })
+    ? { name: edit.name, type: edit.type, currency: edit.currency, principal: String(edit.principal), start: edit.start, months: edit.months === undefined ? '' : String(edit.months), rate: '', installments: edit.installments, collateral: edit.collateral ?? '' }
+    : { name: '', type: 'hipoteczny', currency: 'PLN', principal: '', start: '', months: '', rate: '', installments: 'równe', collateral: '' })
   const [err, setErr] = useState<string | null>(null)
   const set = (p: Partial<Fields>) => setF({ ...f, ...p })
   const save = async () => {
@@ -29,7 +30,7 @@ function LoanForm({ edit, onDone }: { edit?: Loan; onDone: () => void }) {
       if (principal === undefined || !(principal > 0)) throw new Error('Podaj kwotę większą od zera.')
       if (!f.start || f.start > today()) throw new Error('Podaj dzień uruchomienia (albo dzień salda), nie późniejszy niż dzisiaj.')
       if (months !== undefined && !(Number.isInteger(months) && months >= 1 && months <= 600)) throw new Error('Okres podaj w pełnych miesiącach, od 1 do 600.')
-      const common = { name: f.name, type: f.type, principal, start: f.start, months, installments: f.installments }
+      const common = { name: f.name, type: f.type, principal, start: f.start, months, installments: f.installments, collateral: f.collateral || undefined }
       if (edit) await changeLoan(edit.id, l => ({ ...l, ...common }))
       else {
         if (months !== undefined && rate === undefined) throw new Error('Podaj oprocentowanie – bez niego nie da się policzyć harmonogramu.')
@@ -54,6 +55,7 @@ function LoanForm({ edit, onDone }: { edit?: Loan; onDone: () => void }) {
         <label>Liczba rat od tego dnia<input inputMode="numeric" value={f.months} onChange={e => set({ months: e.target.value })} placeholder="np. 300" /></label>
         {!edit && <label>Oprocentowanie roczne, %<input inputMode="decimal" value={f.rate} onChange={e => set({ rate: e.target.value })} placeholder="np. 7,2" /></label>}
         <label>Raty<select value={f.installments} onChange={e => set({ installments: e.target.value as Loan['installments'] })}>{INSTALLMENTS.map(t => <option key={t}>{t}</option>)}</select></label>
+        {properties.length > 0 && <label>Zabezpieczenie<select value={f.collateral} onChange={e => set({ collateral: e.target.value })}><option value="">brak</option>{properties.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       </div>
       <p className="small muted">Bez historii kredytu wpisz obecne saldo, dzień tego salda i liczbę pozostałych rat. Puste pole rat oznacza zobowiązanie bez harmonogramu (limit, karta) – saldo aktualizujesz wtedy ręcznie.</p>
       {err && <p className="small" role="alert">⚠ {err}</p>}
@@ -62,7 +64,7 @@ function LoanForm({ edit, onDone }: { edit?: Loan; onDone: () => void }) {
 }
 
 /** Jedna lista zdarzeń kredytu (stopy, nadpłaty albo salda z banku) z formularzem dopisania. */
-function Events<T extends { amount?: number; rate?: number }>({ title, rows, label, onAdd, onRemove, amountLabel, extra, hint, from, future, minRows = 0 }: {
+export function Events<T extends { amount?: number; rate?: number }>({ title, rows, label, onAdd, onRemove, amountLabel, extra, hint, from, future, minRows = 0 }: {
   title: string; rows: (T & { day: string })[]; label: (r: T) => string; onAdd: (day: string, value: number, option: string) => Promise<void>; onRemove: (day: string) => Promise<void>
   amountLabel: string; /** Najwcześniejszy dozwolony dzień. */ from?: string; /** Czy wolno wpisać dzień przyszły (zapowiedziana zmiana stopy). */ future?: boolean; extra?: { label: string; options: [string, string][] }; hint?: string; minRows?: number
 }) {
@@ -122,7 +124,7 @@ function LoanDetails({ r, day }: { r: LoanRow; day: string }) {
     </div>)
 }
 
-function LoanLine({ r, day }: { r: LoanRow; day: string }) {
+function LoanLine({ r, day, properties }: { r: LoanRow; day: string; properties: Property[] }) {
   const l = r.item, s = r.state
   const [open, setOpen] = useState<'details' | 'edit' | null>(null)
   const rate = [...l.rates].sort((a, b) => a.from.localeCompare(b.from)).filter(x => x.from <= day).pop() ?? l.rates[0]
@@ -133,6 +135,7 @@ function LoanLine({ r, day }: { r: LoanRow; day: string }) {
         <div className="small muted">
           {s.next ? <>najbliższa rata {date(s.next.date)}: <span className="num">{money(s.next.payment, l.currency)}</span></> : l.months !== undefined ? 'spłacony' : 'saldo z wpisów ręcznych'}
           {s.manual && <> · saldo liczone od wpisu z banku z {date(s.manual.date)}</>}
+          {l.collateral && properties.some(p => p.id === l.collateral) && <> · zabezpieczenie: {properties.find(p => p.id === l.collateral)!.name}</>}
         </div>
       </div>
       <div className="right">
@@ -145,7 +148,7 @@ function LoanLine({ r, day }: { r: LoanRow; day: string }) {
         <button className="danger" onClick={() => confirm(`Usunąć zobowiązanie „${l.name}” razem z historią?`) && deleteWealth(l.id)}>Usuń</button>
       </div>
       {open === 'details' && <div style={{ flexBasis: '100%' }}><LoanDetails r={r} day={day} /></div>}
-      {open === 'edit' && <div style={{ flexBasis: '100%' }}><LoanForm edit={l} onDone={() => setOpen(null)} /></div>}
+      {open === 'edit' && <div style={{ flexBasis: '100%' }}><LoanForm edit={l} properties={properties} onDone={() => setOpen(null)} /></div>}
     </div>)
 }
 
@@ -153,6 +156,7 @@ export function LoansCard({ items, rates }: { items: WealthItem[]; rates: Rates 
   const [adding, setAdding] = useState(false)
   const day = today()
   const sum = loansSummary(items, day, c => rates?.[c] ?? null)
+  const properties = items.filter((w): w is Property => w.kind === 'property')
   return (
     <div className="card" id="zobowiazania"><h3>Zobowiązania</h3>
       <p className="small muted">Kredyty i pożyczki. Aplikacja liczy saldo, ratę i odsetki z harmonogramu; saldo wpisane z banku zawsze wygrywa. Zobowiązania nie wpływają na wynik inwestycji ani podatek.</p>
@@ -162,8 +166,8 @@ export function LoansCard({ items, rates }: { items: WealthItem[]; rates: Rates 
         {sum.interestYear > 0 && <div className="kpi" data-kpi="odsetki-kredytu"><span>Odsetki zapłacone w {day.slice(0, 4)} r.</span><b className="num">{zl(sum.interestYear)}</b></div>}
       </div>}
       {rates && sum.unconverted.length > 0 && <p className="small warn">Bez kursu waluty, poza sumami w złotych: {sum.unconverted.map(r => `${r.item.name} (${inCcy(r.state.balance, r.item.currency)})`).join(', ')}.</p>}
-      <div className="list">{sum.rows.map(r => <LoanLine key={r.item.id} r={r} day={day} />)}</div>
+      <div className="list">{sum.rows.map(r => <LoanLine key={r.item.id} r={r} day={day} properties={properties} />)}</div>
       {!sum.rows.length && !adding && <p className="small muted">Brak wpisów.</p>}
-      {adding ? <LoanForm onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>+ Dodaj zobowiązanie</button>}
+      {adding ? <LoanForm properties={properties} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>+ Dodaj zobowiązanie</button>}
     </div>)
 }
