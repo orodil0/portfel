@@ -5,6 +5,7 @@ import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type Manu
 import { db, localCounts, wipe, getMeta, setMeta } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
+import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
 import { checkBackup, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
@@ -17,7 +18,6 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
-import { ExtSlot } from '../ext'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
