@@ -22,7 +22,7 @@ import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { AccountsMap } from './AccountsMap'
-import { zl, inCcy } from '../fmt'
+import { zl, inCcy, pct as pc, pp, sign as cls } from '../fmt'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
@@ -40,9 +40,6 @@ const EST_LIMIT = 0.05
 const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['YTD', -1], ['1R', 365], ['3L', 1096], ['5L', 1826], ['Max', 0]] as const
 type PeriodId = (typeof PERIODS)[number][0]
 
-const pc = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(2).replace('.', ',') + '%')
-const pp = (v: number) => Math.abs(v).toFixed(2).replace('.', ',') + ' pp'
-const cls = (v: number | null | undefined) => (v === null || v === undefined ? '' : v < -0.005 ? 'neg' : v > 0.005 ? 'pos' : '')
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const spark = (pts: Point[], w = 60, h = 22) => {
   if (pts.length < 2) return ''
@@ -297,7 +294,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     tiles: (<div key="tiles" className="tiles">
         <section className="kpi"><span>Zysk od początku{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
           <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">{perf.xirr !== null ? <>{pc(perf.xirr * 100)} rocznie</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
-        <section className="kpi"><span>Na tle {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : weighted ? pc(diff) : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{weighted && !estimated ? `${real!.excess >= 0 ? '+' : '−'}${zl(Math.abs(real!.excess))} ${infl ? (real!.excess >= 0 ? 'ponad inflację' : 'poniżej inflacji') : (real!.excess >= 0 ? 'więcej niż w indeksie' : 'mniej niż w indeksie')}` : estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
+        <section className="kpi"><span>Na tle {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : weighted ? pc(diff) : pp(diff)}</b><span>{weighted && !estimated ? `${real!.excess >= 0 ? '+' : '−'}${zl(Math.abs(real!.excess))} ${infl ? (real!.excess >= 0 ? 'ponad inflację' : 'poniżej inflacji') : (real!.excess >= 0 ? 'więcej niż w indeksie' : 'mniej niż w indeksie')}` : estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
         {summary ? <>
           <section className="kpi"><span>Podatek {year}</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
         </> : <>
@@ -352,7 +349,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}
             {r.added && <div className="small muted">z dokupieniami w okresie (wynik ważony kwotą zakupów)</div>}
-            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
+            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel, true)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
       </div></div>),

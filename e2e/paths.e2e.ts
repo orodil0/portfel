@@ -146,7 +146,7 @@ test('podatek: sprzedaż wskazanej pozycji XTB – koszt według tej pozycji i p
   await expect(rows.nth(0)).toContainText('500,00 zł') // dochód
   await expect(rows.nth(1)).toContainText('1000,00 zł') // FIFO: koszt najstarszej
   await expect(rows.nth(1)).toContainText('2500,00 zł')
-  await expect(rows.nth(2)).toContainText('-380,00 zł') // 19% × (500 − 2500)
+  await expect(rows.nth(2)).toContainText('−380,00 zł') // 19% × (500 − 2500)
   await expect(page.locator('.kpis')).toContainText('500,00 zł')
 })
 

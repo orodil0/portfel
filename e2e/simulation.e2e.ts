@@ -11,7 +11,7 @@ test('symulacja: cena ujemna i błędna ilość dają błąd przy polu i brak kw
   await tab(page, /Optymalizuj/)
   const sim = page.locator('.card', { has: page.getByRole('heading', { name: 'Co jeśli sprzedam?' }) })
   const q = sim.getByLabel('Ilość'), p = sim.getByLabel(/^Cena/)
-  await expect(sim.locator('.kpis')).toContainText('-50,00 zł')
+  await expect(sim.locator('.kpis')).toContainText('−50,00 zł')
   await p.fill('-10')
   await expect(sim.getByRole('alert')).toContainText('Cena nie może być ujemna')
   await expect(sim.locator('.kpis')).toHaveCount(0)
@@ -23,14 +23,14 @@ test('symulacja: cena ujemna i błędna ilość dają błąd przy polu i brak kw
   await q.fill('1'); await p.fill('0')
   await expect(sim.getByRole('alert')).toHaveCount(0)
   await expect(sim).toContainText('Cena 0 oznacza sprzedaż za zero')
-  await expect(sim.locator('.kpis')).toContainText('-200,00 zł')
+  await expect(sim.locator('.kpis')).toContainText('−200,00 zł')
   await p.fill('150')
-  await expect(sim.locator('.kpis')).toContainText('-50,00 zł')
+  await expect(sim.locator('.kpis')).toContainText('−50,00 zł')
   await expect(sim.getByRole('alert')).toHaveCount(0)
   // symulacja nic nie zapisuje, a po przeładowaniu ekran liczy to samo
   expect(await state(page)).toEqual(before)
   await page.reload(); await tab(page, /Optymalizuj/)
-  await expect(sim.locator('.kpis')).toContainText('-50,00 zł')
+  await expect(sim.locator('.kpis')).toContainText('−50,00 zł')
   expect(await state(page)).toEqual(before)
 })
 
@@ -44,7 +44,7 @@ test('symulacja: błędny zapis (1e999, 1e) z klawiatury i wklejony ma komunikat
   await tab(page, /Optymalizuj/)
   const sim = page.locator('.card', { has: page.getByRole('heading', { name: 'Co jeśli sprzedam?' }) })
   const q = sim.getByLabel('Ilość'), p = sim.getByLabel(/^Cena/)
-  await expect(sim.locator('.kpis')).toContainText('-50,00 zł')
+  await expect(sim.locator('.kpis')).toContainText('−50,00 zł')
   for (const [field, id] of [[p, 'sym-p-err'], [q, 'sym-q-err']] as const) {
     const other = field === p ? q : p
     await other.fill(field === p ? '1' : '150')
@@ -60,7 +60,7 @@ test('symulacja: błędny zapis (1e999, 1e) z klawiatury i wklejony ma komunikat
     }
     await field.fill(field === p ? '150' : '1')
     await expect(sim.getByRole('alert')).toHaveCount(0)
-    await expect(sim.locator('.kpis')).toContainText('-50,00 zł')
+    await expect(sim.locator('.kpis')).toContainText('−50,00 zł')
   }
   expect(await state(page)).toEqual(before)
 })
