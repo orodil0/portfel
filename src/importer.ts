@@ -664,9 +664,10 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
         const ov = (await overlapWith(key, b)).filter(o => !o.onBoth)
         if (ov.length) found.push({ key: b, label: have.get(b)?.label ?? b, ov })
       }
-      // wcześniejsza decyzja jest zapisana pod identyfikatorem wiersza na rachunku, na który plik wtedy trafiał
+      // wcześniejsza decyzja obowiązuje tylko dla rachunku, na który plik trafia teraz (identyfikator wiersza na nim);
+      // po zmianie celu pytamy jeszcze raz, bo pominięcie spod innego identyfikatora nie zadziałałoby i kwota liczyłaby się dwa razy
       const at = dest === key || !found.length ? undefined : csvIds(rows, k => (k === key ? dest : k))
-      const settled = (o: { row: number; id: string }) => decidedBefore.has(o.id) || (!!at && decidedBefore.has(at[o.row - 2].extId))
+      const settled = (o: { row: number; id: string }) => decidedBefore.has(at ? at[o.row - 2].extId : o.id)
       const open = found.map(f => ({ key: f.key, label: f.label, overlap: f.ov.filter(o => !settled(o)).map(({ row, id, text }) => ({ row, id, text })) })).filter(f => f.overlap.length)
       if (open.length && pick === undefined) { e.left = open; unknown.push(e); continue }
       if (pick !== undefined && found.length) {
