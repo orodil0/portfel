@@ -68,5 +68,5 @@ test('#93: pozycja otwarta bez notowań – wykres „Max” nadal od 1.02.2025,
   await expect(note).toContainText('Od 02.06.2026 w portfelu są papiery bez notowań historycznych (ABC)')
   await expect(note).toContainText('nigdy zero')
   // gotówka 1900 + papier po koszcie 100 + rachunek B 1100: brak ceny nie obniża wartości
-  await expect(trend(page)).toContainText('3100,00 zł · Zmiana wartości +2100,00 zł')
+  await expect(trend(page)).toContainText('Szacunek po koszcie 3100,00 zł (w tym 100,00 zł bez ceny) · Zmiana wartości +2100,00 zł')
 })

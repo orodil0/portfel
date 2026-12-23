@@ -24,6 +24,7 @@ import { squarify } from './treemap'
 import { AccountsMap } from './AccountsMap'
 import { zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } from '../fmt'
 import { MEASURES, dateRange, valueLabel } from './labels'
+import { dataGaps, gapText } from '../core/dataGaps'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
@@ -283,6 +284,15 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rects = squarify(tiles.map(t => t.value), 100, 100, restList.length ? tiles.length - 1 : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
+  // 10: jedna lista braków danych – karta główna i wykresy biorą z niej teksty
+  const fxGap = /kurs/i.test(failed) ? failed : valNote ? valCcy : null
+  const gaps = dataGaps({ missingPrices: perf.missingPrices, unpricedCost: perf.unpricedCost, missingNoCost: perf.missingPrices - perf.incomplete,
+    untrackedAccounts: perf.untrackedAccounts.length, untracked: perf.untracked, fx: fxGap, hasTx, quotesMissing: !!data && hasResult && !failed && mine.length <= 1, unquoted: atCost.length,
+    hasReports: repAcc.length > 0, pendingFlows: perf.capitalGaps.length, loading: !data && !err })
+  /** Braki pokazywane w osobnym wierszu karty głównej: bez „kosztu” (wiersz „objęte wynikiem”) i bez tych, które niesie wiersz wyniku. */
+  const heroGaps = gaps.filter(g => g.kind !== 'cost' && g.kind !== 'history' && g.kind !== 'loading' && !(g.kind === 'quotes' && mine.length <= 1))
+  /** Szacunek po koszcie: znana wartość + koszt pozycji bez ceny (ta sama podstawa co koniec wykresu wartości). */
+  const atCostValue = perf.unpricedCost > 0 ? perf.endValue + perf.unpricedCost : null
   /** Rachunki, z których składa się kwota wartości (pozycje albo gotówka w widoku). */
   const viewAccs = [...new Set([...holdings.map(h => h.account), ...perf.cash.map(c => c.account), ...perf.untrackedAccounts])]
   // data ostatniej aktualizacji wycen: najnowsza i najstarsza cena użyta w wycenie
@@ -320,7 +330,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {weighted && <p className="small" data-real-sum>Wartość {zl(real!.value)} · {infl ? 'wpłaty urealnione o inflację' : `te same wpłaty w ${meta.label}`} {zl(real!.indexed)}{reportedNames.length > 0 && ' · bez rachunków znanych tylko z raportów'}</p>}
         {weighted && real!.line.length > 1 ? <LineChart lines={[{ name: estimated ? `Portfel wobec ${infl ? 'inflacji' : meta.label} (szacunek)` : `Portfel wobec ${infl ? 'inflacji' : meta.label}`, color: real!.excess < 0 ? 'var(--neg)' : 'var(--pos)', points: real!.line }, { name: infl ? 'Inflacja (wpłaty urealnione)' : `${meta.label} (te same wpłaty)`, color: 'var(--s2)', points: real!.line.map(p => ({ date: p.date, value: 0 })), dash: true }]} />
           : mine.length > 1 ? <LineChart lines={[{ name: estimated ? 'Portfel (szacunek)' : 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
-          : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
+          : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? `${gapText(gaps, 'quotes') ?? 'Za mało danych w tym okresie'}.` : gapText(gaps, 'loading') ?? 'Wczytuję…'}</p>}
         {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
         {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
         <p className="small muted">{weighted ? 'Porównanie uwzględnia, kiedy i ile wpłaciłeś.' : 'Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają.'}{estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
@@ -334,11 +344,11 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             <select value={valCcy} onChange={e => setValCcy(e.target.value)} style={{ width: 'auto' }}>{VAL_CCY.map(c => <option key={c}>{c}</option>)}</select></label></div>
         {periodPicker}
         {valLine.length > 1 ? <>
-          <div className="small num" data-value-split>{exact(v1!)} · Zmiana wartości {signed(v1! - v0!)}{split.length > 0 && <> = {split.map(([name, v], i) => <Fragment key={name}>{i > 0 && ' + '}{name} {signed(v)}</Fragment>)}</>}{valCcy !== 'PLN' && ` (w ${valCcy}; zmiana kursu złotego jest częścią wyniku)`}</div>
+          <div className="small num" data-value-split>{atCostValue !== null && valCcy === 'PLN' ? <span data-chart-estimate>{MEASURES.costEstimate} {exact(v1!)} (w tym {zl(perf.unpricedCost)} bez ceny)</span> : <span data-chart-end>{exact(v1!)}</span>} · Zmiana wartości {signed(v1! - v0!)}{split.length > 0 && <> = {split.map(([name, v], i) => <Fragment key={name}>{i > 0 && ' + '}{name} {signed(v)}</Fragment>)}</>}{valCcy !== 'PLN' && ` (w ${valCcy}; zmiana kursu złotego jest częścią wyniku)`}</div>
           {repPts && zero(looseCh) !== 0 && <div className="small muted">{MEASURES.loose}: wpłaty na te rachunki są nieznane, więc ta kwota nie jest ani wynikiem, ani wpłatą.</div>}
           <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
-            lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: repPts ? 'Wpłacone netto + wycena rachunków z raportów' : 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
-          : <p className="small muted">{valNote || (!hasTx && !repAcc.length ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : failed ? `Nie udało się policzyć wartości w tym okresie: ${failed}.` : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
+            lines={[{ name: atCostValue !== null ? MEASURES.costEstimate : MEASURES.value, color: 'var(--s1)', points: valLine }, { name: repPts ? 'Wpłacone netto + wycena rachunków z raportów' : 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
+          : <p className="small muted">{valNote || (!hasTx && !repAcc.length ? `${gapText(gaps, 'history')}.` : failed ? `Nie udało się policzyć wartości w tym okresie: ${failed}.` : data ? `${gapText(gaps, 'quotes') ?? 'Za mało danych w tym okresie'}.` : gapText(gaps, 'loading') ?? 'Wczytuję…')}</p>}
         <p className="small muted">Odstęp między liniami to zysk od początku.</p>
         <details className="small muted"><summary>Jak obliczamy?</summary><p>Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wszystkie wpłaty minus wypłaty od początku historii, więc na końcu wykresu to zawsze ta sama kwota, niezależnie od okresu. Odstęp między liniami to zysk od początku; o ile ten odstęp zmienił się w okresie – to wynik okresu (podany nad wykresem).{valCcy !== 'PLN' && ` Wartość przeliczona na ${valCcy} po średnim kursie NBP z każdego dnia, wpłaty i wypłaty po kursie z dnia operacji – zmiana kursu złotego jest więc częścią wyniku, nie przepływem.`}{atCost.length > 0 && ` Bez notowań historycznych (${atCost.slice(0, 8).join(', ')}${atCost.length > 8 ? '…' : ''}): wartość między zakupem a dzisiejszą ceną rozłożona liniowo – to szacunek, nie rzeczywisty przebieg.`}
           {repPts && ` Rachunki znane tylko z raportów brokera (${reportedNames.join(', ')}) wchodzą według ostatniej wyceny z raportu (bez wygładzania między raportami). Ich wpłaty są nieznane, więc zmiany ich wyceny nie zaliczam ani do wyniku, ani do wpłat – linia odniesienia zawiera ich bieżącą wycenę, a różnica między liniami to wynik pozostałych rachunków.`}
@@ -376,10 +386,12 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         {ccy && ccyRate && <div className="small num" title="Wartość w walucie rachunku, przeliczona z wyceny w złotych po bieżącym średnim kursie NBP">= {inCcy(perf.endValue / ccyRate, ccy)} · kurs {ccyRate.toFixed(4).replace('.', ',')} zł</div>}
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${symLabel(oldest.symbol)})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {symLabel(oldest.symbol)}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
         <div className="small">w tym wolne środki {zl(cashTotal)}</div>
-        {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
-        <div className="small" data-period-result>{!hasResult ? 'Wynik niedostępny: brak historii wpłat' : data ? (mine.length > 1
+        {atCostValue !== null && <div className="small num" data-cost-estimate>{MEASURES.costEstimate} {zl(atCostValue)} (w tym {zl(perf.unpricedCost)} bez ceny)</div>}
+        {heroGaps.length > 0 && <div className="small" data-gap={heroGaps[0].kind}>⚠ {heroGaps[0].text}{heroGaps[0].kind === 'price' && ' – ich wartości nie ma w sumie'}{heroGaps[0].href && <> · <a href={heroGaps[0].href}>{heroGaps[0].action} ›</a></>}
+          {heroGaps.length > 1 && <details data-gap-more style={{ display: 'inline-block', marginLeft: 6 }}><summary>+{heroGaps.length - 1} {heroGaps.length === 2 ? 'inny' : 'inne'} ›</summary>{heroGaps.slice(1).map(g => <div key={g.kind}>{g.text}{g.href && <> · <a href={g.href}>{g.action} ›</a></>}</div>)}</details>}</div>}
+        <div className="small" data-period-result>{!hasTx && !repAcc.length ? gapText(gaps, 'history') : !hasResult ? 'Wynik niedostępny: brak historii wpłat' : data ? (mine.length > 1
           ? <>{MEASURES.periodResult} {customFrom ? '' : `${period} `}({dateRange(from, mine.at(-1)!.date)}): <b className={'num up-' + cls(gain)} data-period-gain>{zlSigned(gain)}</b> · stopa TWR <b className={'num up-' + cls(my)} data-period-rate title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : 'Stopa ważona czasem – nie zależy od wpłat i wypłat'}>{estimated ? '≈ ' : ''}{pc(my)}</b>{estimated && ' (szacunek)'}{reportedNames.length > 0 && ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}`}</>
-          : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
+          : `Wynik niedostępny: ${failed ? (fxGap ? gapText(gaps, 'fx') : failed) : gapText(gaps, 'quotes') ?? 'za mało danych w tym okresie'}`) : err ? `Notowania niedostępne: ${err}` : gapText(gaps, 'loading') ?? 'Wczytuję notowania…'}</div>
         <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}</div>
       </div>
       <SignCheckNote m={m} keep={keep} />

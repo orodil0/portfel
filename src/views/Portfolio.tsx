@@ -1,3 +1,4 @@
+import { withoutPrices } from '../core/dataGaps'
 import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
 import { AssetIdsCard } from '../ui/AssetIds'
@@ -166,7 +167,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       <div className="toolbar" role="toolbar" aria-label="Widok portfela">
         <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
           <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-        <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
+        <span className="num toolbar-value" title={p.missingPrices > 0 ? 'Znana wartość wybranego portfela – bez pozycji, które nie mają ceny' : 'Wartość wybranego portfela'}>{zl(p.endValue)}{p.missingPrices > 0 && <span className="muted" data-partial> · {withoutPrices(p.missingPrices)}</span>}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
         <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
       </div>,
       topbar)}
