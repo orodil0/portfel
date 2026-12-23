@@ -1,14 +1,14 @@
 /** Majątek netto M3: nieruchomości w przeglądarce – wycena z pliku cen NBP, wycena ręczna, najem, kredyt z zabezpieczeniem. Dane fikcyjne. */
 import type { Page } from '@playwright/test'
-import { test, expect, start, read, tab } from './helpers'
+import { test, expect, start, read, tab, localIso } from './helpers'
 
-const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+const iso = localIso
 const quarterOf = (day: string) => `${day.slice(0, 4)}Q${Math.floor((+day.slice(5, 7) - 1) / 3) + 1}`
 /** Kwartały od 12 wstecz do poprzedniego; ceny 10 000 zł/m² do kwartału zakupu włącznie, potem 12 000 zł/m². */
 function index(boughtQ: string) {
   const quarters: string[] = []
-  const now = new Date()
-  let y = now.getUTCFullYear(), q = Math.floor(now.getUTCMonth() / 3) + 1
+  const now = iso(0)
+  let y = +now.slice(0, 4), q = Math.floor((+now.slice(5, 7) - 1) / 3) + 1
   for (let i = 0; i < 12; i++) { if (--q < 1) { q = 4; y-- } quarters.unshift(`${y}Q${q}`) }
   const series = quarters.map(x => (x <= boughtQ ? 10_000 : 12_000))
   return { source: 'dane testowe', updated: iso(0), quarters, cities: { Kraków: series, Warszawa: series.map(x => x * 1.2) } }

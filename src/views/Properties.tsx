@@ -1,5 +1,6 @@
 /** Majątek poza rachunkami – etap M3: nieruchomości inwestycyjne z wyceną według średnich cen NBP i najmem. */
 import { useState } from 'react'
+import { localDay } from '../core/day'
 import { date, pct, zl } from '../fmt'
 import { NBP_CITIES, OTHER_CITY, propertiesSummary, quarterPl, type PriceIndex, type Property, type PropertyRow } from '../core/property'
 import { loansSummary } from '../core/loans'
@@ -9,7 +10,7 @@ import type { Rates } from '../ui/wealthRates'
 import { usePriceIndex } from '../ui/propertyIndex'
 import { Events } from './Loans'
 
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => localDay()
 const num = (v: string): number | undefined => { const t = v.trim().replace(/\s/g, '').replace(',', '.'); if (!t) return undefined; const n = Number(t); return Number.isFinite(n) ? n : NaN }
 const without = <T,>(xs: T[], key: keyof T, v: string) => xs.filter(x => x[key] !== v)
 
