@@ -14,28 +14,41 @@ import { checkTransfers, type TransferCheck } from './transfers'
 export interface CashFlow { date: string; amount: number } // z perspektywy inwestora: wpłata < 0, wypłata i wartość końcowa > 0
 
 const YEAR_MS = 365.25 * 864e5
-/** Wewnętrzna stopa zwrotu dla nieregularnych przepływów. null, gdy nie da się policzyć. */
-export function xirr(flows: CashFlow[]): number | null {
+/** A16: dlaczego stopy rocznej nie da się policzyć. */
+export type XirrReason = 'za mało przepływów' | 'okres krótszy niż dzień' | 'poza zakresem'
+export type XirrResult = { rate: number; reason?: undefined } | { rate: null; reason: XirrReason }
+/** Górna granica szukania stopy: 10 000 = 1 000 000% rocznie. */
+export const XIRR_MAX = 10_000
+/**
+ * Wewnętrzna stopa zwrotu dla nieregularnych przepływów – wynik albo powód jego braku (A16).
+ * Górna granica szukania jest podwajana od 10 (1000% rocznie) do XIRR_MAX; stopa powyżej to „poza zakresem”.
+ */
+export function xirrResult(flows: CashFlow[]): XirrResult {
   const f = flows.filter(x => Math.abs(x.amount) > 1e-9).sort((a, b) => a.date.localeCompare(b.date))
-  if (f.length < 2 || !f.some(x => x.amount < 0) || !f.some(x => x.amount > 0)) return null
+  if (f.length < 2 || !f.some(x => x.amount < 0) || !f.some(x => x.amount > 0)) return { rate: null, reason: 'za mało przepływów' }
   const t0 = Date.parse(f[0].date)
   const ts = f.map(x => (Date.parse(x.date) - t0) / YEAR_MS)
-  if (ts[ts.length - 1] < 1 / 365) return null
+  if (ts[ts.length - 1] < 1 / 365) return { rate: null, reason: 'okres krótszy niż dzień' }
   const npv = (r: number) => f.reduce((s, x, i) => s + x.amount / Math.pow(1 + r, ts[i]), 0)
   let lo = -0.9999, hi = 10
-  if (npv(lo) * npv(hi) > 0) return null
+  while (npv(lo) * npv(hi) > 0 && hi < XIRR_MAX) hi = Math.min(XIRR_MAX, hi * 2)
+  if (npv(lo) * npv(hi) > 0) return { rate: null, reason: 'poza zakresem' }
   for (let i = 0; i < 200; i++) {
     const mid = (lo + hi) / 2
     if (npv(lo) * npv(mid) <= 0) hi = mid; else lo = mid
-    if (hi - lo < 1e-9) break
+    if (hi - lo < 1e-9 * Math.max(1, Math.abs(hi))) break
   }
-  return (lo + hi) / 2
+  return { rate: (lo + hi) / 2 }
 }
+/** Wewnętrzna stopa zwrotu; null, gdy nie da się policzyć (powód: `xirrResult`). */
+export function xirr(flows: CashFlow[]): number | null { return xirrResult(flows).rate }
 
 export interface Performance {
   deposits: number; withdrawals: number; transfersIn: number; openingInKind: number; netInvested: number
   holdingsValue: number; cashValue: number; endValue: number; missingPrices: number
   result: number; resultPct: number | null; xirr: number | null
+  /** A16: powód braku stopy rocznej, gdy wynika z samych przepływów (nie z braków w danych – te mają własne komunikaty). */
+  xirrReason?: XirrReason
   /** Liczba pozycji z historii bez wyceny: kwota `result` jest wtedy zaniżona o nieznaną wartość, a % i XIRR nie są liczone (#58). */
   incomplete: number
   /** #160: sprzedaże w widoku bez zakupu w historii (koszt nieznany) i przychód z tych sztuk – wynik jest zawyżony najwyżej o tę kwotę, % i XIRR nie są liczone. */
@@ -146,10 +159,11 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   const parts = { realized, unrealized, dividends: sum('DIVIDEND'), interest: sum('INTEREST'), fees: sum('FEE'), taxes: sum('WHT', 'INTEREST_TAX'), other: 0 }
   // „inne” to reszta ze ZNANYCH składników: koszt pozycji bez ceny nie jest różnicą kursową (#161)
   parts.other = result + unpricedCost - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
+  const rate: XirrResult | { rate: null; reason?: undefined } = incomplete || uncosted ? { rate: null } : xirrResult(flows)
   return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
-    result, resultPct: paidIn > 0 && !incomplete && !uncosted ? (result / paidIn) * 100 : null, paidIn, xirr: incomplete || uncosted ? null : xirr(flows), incomplete, uncosted, uncostedRevenue, unpricedCost, parts, cash, pendingCapital,
+    result, resultPct: paidIn > 0 && !incomplete && !uncosted ? (result / paidIn) * 100 : null, paidIn, xirr: rate.rate, ...(rate.reason && !incomplete && !uncosted ? { xirrReason: rate.reason } : {}), incomplete, uncosted, uncostedRevenue, unpricedCost, parts, cash, pendingCapital,
     untracked, untrackedAccounts: [...new Set(rep.filter(r => !cap.has(r.account)).map(r => r.account))], capitalAccounts: [...cap.keys()], capitalGaps, xirrExcluded: [...undated],
     transfers: checkTransfers(engine.cash.filter(e => e.type === 'TRANSFER'), keep) }
 }

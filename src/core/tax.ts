@@ -163,7 +163,7 @@ export class TaxEngine {
       if (!p) this.warnings.push(`Brak ceny dla ${symbol} – ustaw ją w Ustawieniach.`)
       out.push({ account, broker: this.broker(account), label: this.label(account), wrapper: this.wrapper(account), symbol, name: this.names.get(symbol),
         quantity: qty, cost, value, price: p?.price ?? null, priceCurrency: p?.currency ?? null, priceAsOf: p?.asOf ?? null,
-        firstLot: q[0].date, gain: value === null ? null : value - cost, gainPct: value === null ? null : ((value - cost) / cost) * 100 })
+        firstLot: q[0].date, gain: value === null ? null : value - cost, gainPct: value === null || !(cost > 0) ? null : ((value - cost) / cost) * 100 }) // A16: koszt 0 (przydział, wydzielenie) – procentu nie ma
     }
     return out.sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
   }
