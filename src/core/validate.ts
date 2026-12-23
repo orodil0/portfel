@@ -79,8 +79,6 @@ export function txProblems(x: Record<string, unknown>, strict = true): string[] 
   return out
 }
 
-/** Pola, które wolno zmienić korektą wpisu z importu (meta 'txEdits'). */
-export const EDIT_FIELDS = ['date', 'quantity', 'price', 'fee', 'amount', 'note'] as const
 const editOk: Record<string, (v: unknown) => boolean> = {
   date: v => typeof v === 'string' && Number.isFinite(Date.parse(v)),
   quantity: fin, price: fin, fee: fin, amount: fin,

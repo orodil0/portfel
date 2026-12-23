@@ -20,10 +20,3 @@ export function parseYahooChart(j: any, symbol: string): Series {
     .filter((p: any) => p.value != null)
   return { id: `Y:${symbol}`, label: symbol, currency: r.meta?.currency, unit: 'price', points, source: 'Yahoo Finance (nieoficjalne)', fetchedAt: today() }
 }
-
-/** Benchmarki w aplikacji. WIG20 jako indeks nie ma historii w Yahoo, więc używamy ETF Beta WIG20TR (z dywidendami). */
-export const BENCHMARKS = [
-  { id: 'sp500', label: 'S&P 500', symbol: '^GSPC', currency: 'USD' },
-  { id: 'wig20', label: 'WIG20 (ETF Beta WIG20TR)', symbol: 'ETFBW20TR.WA', currency: 'PLN' },
-  { id: 'msci', label: 'MSCI World (IWDA)', symbol: 'IWDA.AS', currency: 'EUR' },
-] as const

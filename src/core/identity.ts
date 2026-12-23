@@ -59,8 +59,6 @@ export function resolvePrices(prices: Price[], conflicts: Map<string, SymbolConf
   }
   return out
 }
-/** Cena pozycji: własna cena rachunku przed wspólną. */
-export const priceFor = (prices: Map<string, Price> | undefined, account: string, symbol: string) => prices?.get(costKey(account, symbol)) ?? prices?.get(symbol)
 
 
 /** #106: cena we wspólnej tabeli, która MOŻE być kwotą aktywa (lokaty, nieruchomości) zapisaną przez starszą wersję formularza. */

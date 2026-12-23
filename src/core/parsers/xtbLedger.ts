@@ -29,7 +29,6 @@ export interface XtbLedger {
 }
 
 const str = (x: unknown) => (x === null || x === undefined ? '' : String(x).trim())
-const isDate = (x: unknown): x is Date => x instanceof Date && !isNaN(x.getTime())
 
 /** Układ pliku: które arkusze i kolumny zawierają potrzebne dane (z automatu albo wskazany przez użytkownika). */
 export interface XtbLayout { cash: SheetLayout; open: SheetLayout | null; number: string; currency: string }
