@@ -33,6 +33,7 @@ import { GOTO_POSITION } from '../ui/ResultMap'
 import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
 import { ReportStates } from './More'
+import { localDay } from '../core/day'
 
 /* ------------------------------------------------------------------ portfel */
 /** Paski struktury: szerokość = udział w podstawie (nie w największej kategorii), kwota i udział zawsze widoczne; dotknięcie pokazuje skład. */
@@ -485,7 +486,7 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
 }
 
 /** Dzisiejszy kurs waluty użyty do wyceny; null, gdy brak kursów tej waluty. */
-function rateNow(m: Model, ccy: string): number | null { try { return m.fx.rate(ccy, new Date().toISOString().slice(0, 10), false) } catch { return null } }
+function rateNow(m: Model, ccy: string): number | null { try { return m.fx.rate(ccy, localDay(), false) } catch { return null } }
 
 /** Wypłaty z rachunku razem z przelewami własnymi na zewnątrz widoku (liczba dodatnia). */
 const paidOut = (p: Performance) => Math.max(0, -p.withdrawals - Math.min(0, p.transfersIn))

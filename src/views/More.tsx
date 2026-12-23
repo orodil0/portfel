@@ -210,7 +210,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
     // #27 B: ten sam stan rachunku co na pulpicie (także pozycje i saldo z raportu, bilans otwarcia w papierach)
     const left = accountState(m, a.key)
     if (!left.empty) setAsking({ a, left })
-    else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
+    else await db.accounts.update(a.key, { archived: localDay() })
   }
   return (
     <div className="card" id="rachunki"><h3>Rachunki</h3>
@@ -233,7 +233,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
         </ul>
         <p className="muted">Po archiwizacji ta wartość dalej liczy się w sumie portfela, ale rachunek nie przyjmuje nowych operacji. Zwykle lepiej najpierw dopisać sprzedaż lub wypłatę.</p>
         <button onClick={() => setAsking(null)}>Anuluj</button>{' '}
-        <button className="danger" onClick={async () => { await db.accounts.update(asking.a.key, { archived: new Date().toISOString().slice(0, 10) }); setAsking(null) }}>Archiwizuj mimo to</button>
+        <button className="danger" onClick={async () => { await db.accounts.update(asking.a.key, { archived: localDay() }); setAsking(null) }}>Archiwizuj mimo to</button>
       </div>}
       {!adding ? <button onClick={() => setAdding(true)}>+ Dodaj rachunek</button> : <div className="form">
         <div className="two">

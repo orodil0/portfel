@@ -6,6 +6,7 @@ import { capitalConflicts, capitalOf, confirmCapital, coverage, entryLabel, type
 import { limitFor, WRAPPED, type ManualPaid } from '../core/wrappers'
 import type { Wrapper } from '../core/types'
 import { performance } from '../core/performance'
+import { localDay } from '../core/day'
 
 const num = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
 const save = async (account: string, entries: CapitalEntry[]) => {
@@ -26,7 +27,7 @@ const order = (e: CapitalEntry[]) => [...e].sort((a, b) => a.when.localeCompare(
  * nigdy wycenę ani saldo gotówki. Po zaimportowaniu historii operacji rachunku wpisy przestają być używane.
  */
 export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: string) => boolean; manual: ManualPaid; jdg: boolean }) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDay()
   const reports = m.reports.filter(r => keep(r.account))
   const withTx = new Set(m.tx.map(t => t.account))
   const stale = Object.keys(m.capital).filter(a => keep(a) && withTx.has(a) && m.capital[a]?.length)

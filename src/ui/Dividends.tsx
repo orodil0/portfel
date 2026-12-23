@@ -4,6 +4,7 @@ import { useSort } from './sort'
 import type { Model } from '../model'
 import { dividendSummary, dividendYears } from '../core/dividends'
 import { n2, zl } from '../fmt'
+import { localDay } from '../core/day'
 
 const SLICES = 6
 const pct = (v: number) => v.toFixed(1).replace('.', ',') + '%'
@@ -21,8 +22,8 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
   const [range, setRange] = useState<string>('all')
   const [from, setFrom] = useState(''), [to, setTo] = useState('')
   const [hover, setHover] = useState<number | null>(null)
-  const today = new Date().toISOString().slice(0, 10)
-  const y12 = new Date(Date.now() - 365 * 864e5).toISOString().slice(0, 10)
+  const today = localDay()
+  const y12 = localDay(new Date(Date.now() - 365 * 864e5))
   const [f, t] = range === 'all' ? ['', ''] : range === '12m' ? [y12, today] : range === 'custom' ? [from, to] : [`${range}-01-01`, `${range}-12-31`]
   const s = dividendSummary(m.engine.cash, m.engine.names, a => m.engine.label(a), keep, f || undefined, t || undefined)
   const srt = useSort(s.assets, { walor: a => a.name, rachunek: a => a.accounts.join(', '), wyplat: a => a.payments, ostatnia: a => a.last, brutto: a => a.gross, podatek: a => a.wht, netto: a => a.net })

@@ -2,6 +2,7 @@
 import { TX_PL, WRAPPERS, type Tx } from '../core/types'
 import { NO_FILTERS, SOURCE_PL, type Filters } from '../core/txSearch'
 import { date } from '../fmt'
+import { localDay } from '../core/day'
 
 type Set = (patch: Partial<Filters>) => void
 const PERIODS: [string, (y: number, today: string) => [string, string]][] = [
@@ -11,7 +12,7 @@ const PERIODS: [string, (y: number, today: string) => [string, string]][] = [
 const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pl'))
 
 export function TxFilters({ f, set, tx, classes, count }: { f: Filters; set: Set; tx: Tx[]; classes: string[]; count: number }) {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDay()
   const select = (label: string, value: string, options: [string, string][], key: keyof Filters) => (
     <label>{label}<select value={value} onChange={e => set({ [key]: e.target.value })}><option value="">wszystkie</option>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>)
   return (
