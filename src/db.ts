@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie'
 import { BACKUP_VERSION, KEEP_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
+import { exportExtStorage, importExtStorage, wipeExtStorage, type ExtData } from './ext/storage'
 import type { Account, ImportIssue, Loss, Valuation, Price, Snapshot, Tx, XtbCash, XtbClosed, XtbLot } from './core/types'
 import type { WealthItem } from './core/wealth'
 
@@ -44,12 +45,15 @@ export async function getMeta<T>(key: string, def: T): Promise<T> {
 export const setMeta = (key: string, value: unknown) => db.meta.put({ key, value })
 
 /** Kopia zapasowa / przeniesienie na inne urządzenie (v2: dane + ustawienia wpływające na wyniki). */
-export async function exportAll() {
+/** `ext` – dane modułu dodatkowego (osobna baza), odczytane przez wywołującego; sekcja trafia do kopii tylko wtedy, gdy coś w niej jest. */
+export async function exportAll(ext?: ExtData) {
+  ext ??= await exportExtStorage()
   const settings: Record<string, unknown> = {}
   for (const m of await db.meta.bulkGet(SETTINGS_KEYS)) if (m && m.value !== undefined) settings[m.key] = m.value
   return { app: 'portfel', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), settings,
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
-    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray(), wealth: await db.wealth.toArray() }
+    snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray(), wealth: await db.wealth.toArray(),
+    ...(Object.keys(ext).length ? { ext } : {}) }
 }
 
 /** Źródło cen pobieranych automatycznie z pliku notowań – odtwarzalne z sieci, więc poza odciskiem danych. */
@@ -61,7 +65,8 @@ export const FEED_PRICE_SOURCE = 'notowania'
  * Dane źródłowe importu wchodzą z TREŚCIĄ wierszy, nie tylko z kluczami: zmiana kwoty pod tym samym kluczem (nowszy plik, częściowe
  * przywrócenie) też czyni kopię nieaktualną (#135, weryfikacja f73a015).
  */
-export async function dataPrint(): Promise<DataPrint & { ids: number[]; wealth: number }> {
+export async function dataPrint(ext?: ExtData): Promise<DataPrint & { ids: number[]; wealth: number }> {
+  ext ??= await exportExtStorage()
   const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw, wealth] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
     db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toArray(), db.wealth.toArray()])
   const ids = tx.map(t => t.id!)
@@ -71,6 +76,8 @@ export async function dataPrint(): Promise<DataPrint & { ids: number[]; wealth: 
   if (kept.length || issues.length || valuations.length || raw.length) parts.push({ prices: kept, issues, valuations, raw })
   // majątek (oszczędności) tak samo: osobna część skrótu tylko wtedy, gdy są wpisy
   if (wealth.length) parts.push({ wealth })
+  // dane modułu dodatkowego (osobna baza): zmiana w nich też czyni kopię nieaktualną; bez modułu skrót się nie zmienia
+  if (Object.keys(ext).length) parts.push({ ext })
   return { digest: digestOf(parts), ids, wealth: wealth.length, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
     counts: { tx: tx.length, accounts: accounts.length, snapshots: snapshots.length, losses: losses.length } }
 }
@@ -83,9 +90,11 @@ export async function markBackup(at = new Date().toISOString()) {
 }
 /** #135: eksport i odcisk z tej samej chwili (jedna transakcja odczytu) – znacznik kopii opisuje dokładnie wyeksportowane dane. */
 export async function exportWithMark(): Promise<{ data: Awaited<ReturnType<typeof exportAll>>; text: string; mark: BackupMark }> {
+  // dane modułu leżą w innej bazie – czytamy je przed transakcją i ten sam odczyt trafia do pliku i do odcisku
+  const ext = await exportExtStorage()
   return db.transaction('r', db.tables, async () => {
-    const data = await exportAll()
-    const { ids: _ids, wealth: _wealth, ...print } = await dataPrint()
+    const data = await exportAll(ext)
+    const { ids: _ids, wealth: _wealth, ...print } = await dataPrint(ext)
     return { data, text: JSON.stringify(data), mark: { at: data.exportedAt, ...print } }
   })
 }
@@ -178,14 +187,18 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
 export async function importAll(d: unknown, opt: RestoreOptions = {}) {
   const chk = checkBackup(d)
   await writeBackup(db, chk, d as Record<string, any>, opt)
+  // dane modułu dodatkowego: sekcja z pliku zastępuje lokalne; plik bez sekcji (kopia sprzed modułu) zostawia je na urządzeniu
+  const ext = (d as { ext?: ExtData }).ext
+  if (ext) await importExtStorage(ext)
+  const keptExt = !ext && Object.keys(await exportExtStorage()).length > 0
   // A05: po przywróceniu dane na urządzeniu są takie jak w pliku – kopia istnieje, z datą jej wykonania
   // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
   // sekcja niezależna, której plik nie zawiera, została z urządzenia: jeśli ma wiersze, stan urządzenia nie jest już treścią pliku
   const keptLocal = (await Promise.all(chk.missing.filter(t => KEEP_IF_ABSENT.includes(t)).map(t => ((db as any)[t] as Table<any, any>).count()))).some(n => n > 0)
-  if (chk.settings && !keptLocal && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
+  if (chk.settings && !keptLocal && !keptExt && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
   // #135: przywrócenie niepełne (brak sekcji albo ustawień w pliku) – dane na urządzeniu nie odpowiadają już żadnemu jednemu plikowi.
   // Wcześniejsze potwierdzenie kopii przestaje obowiązywać do czasu zapisania pełnej kopii bieżącego stanu, także po przeładowaniu.
   else await db.meta.bulkDelete(['lastBackup', 'backupPending'])
   return chk
 }
-export async function wipe() { await db.delete(); location.reload() }
+export async function wipe() { await wipeExtStorage(); await db.delete(); location.reload() }

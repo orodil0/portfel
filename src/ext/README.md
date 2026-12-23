@@ -43,6 +43,13 @@ Do wydania pierwszego modułu wersja 1.0 nie ma odbiorców – pola można jeszc
 - `e2e/ext.e2e.ts` – zbudowana aplikacja bez modułu (zero śladów i zapytań) oraz z atrapą `test/ext/stub-module`
   (montowanie, zakres pulpitu, własna baza, błąd w module, niezgodna wersja).
 
+## Dane modułu w kopii zapasowej
+
+Kopia zapasowa aplikacji zawiera dane modułu w sekcji `ext` (moduł → klucz → wartość), o ile jakieś są. Aplikacja ich nie interpretuje.
+Zmiana danych modułu czyni kopię nieaktualną tak samo jak zmiana danych aplikacji. Przywrócenie kopii z sekcją zastępuje dane modułu;
+kopia bez sekcji (sprzed modułu) zostawia je na urządzeniu. „Usuń wszystkie dane” kasuje także bazę modułu.
+`src/db.ts` korzysta w tym celu wprost z `storage.ts` – to jedyny wyjątek od zasady wejścia przez `index.ts`.
+
 ## Uruchomienie modułu lokalnie (przełącznik deweloperski)
 
 Plik modułu musi leżeć w tej samej domenie co aplikacja (polityka CSP aplikacji dopuszcza skrypty tylko z własnej domeny):
@@ -54,5 +61,4 @@ Plik modułu musi leżeć w tej samej domenie co aplikacja (polityka CSP aplikac
 ## Poza tym etapem
 
 - licencja i pobieranie modułu po zakupie (plik modułu musi być wtedy serwowany z domeny aplikacji, np. z pamięci service workera – CSP bez zmian),
-- sekcja danych modułu w kopii zapasowej i usuwanie ich razem z „Usuń wszystkie dane” (`exportExtStorage`, `importExtStorage`, `wipeExtStorage` są gotowe, niepodpięte),
 - kolejne pola `HostApi` (wersje 1.x).
