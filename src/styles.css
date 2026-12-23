@@ -139,3 +139,21 @@ a { color: var(--link); text-decoration: underline } a.btn { text-decoration: no
   .t th button.sort { min-height: 44px; min-width: 0 }
   .seg[aria-label^="Okres"] { flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity } .seg[aria-label^="Okres"] > * { flex: 0 0 auto; scroll-snap-align: start }
 }
+
+/* #16: cała treść na telefonie */
+.exp { display: none }
+@media (max-width: 599px) {
+  table.collapse, table.collapse tbody, table.stack, table.stack tbody { display: block; width: 100% }
+  table.collapse thead, table.stack thead { display: none }
+  table.collapse tr, table.stack tr { display: block; border-bottom: 1px solid var(--line); padding: 4px 0 }
+  table.collapse td, table.stack td { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; border: 0; text-align: right }
+  table.collapse td[data-label]::before, table.stack td[data-label]::before { content: attr(data-label); color: var(--muted); text-align: left }
+  table.collapse tr:not(.open) td[data-label] { display: none }
+  table.collapse .desk { display: none }
+  table.collapse td:first-child { display: block }
+  table.collapse .exp { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; border: 0; background: none; padding: 4px 0; text-align: left }
+  table.collapse .sum { text-align: right } .exp progress { display: block; width: 100%; height: 6px }
+  table.stack td input, table.stack td select { flex: 1 1 60%; min-width: 0 }
+  /* pozostałe szerokie tabele: przewijanie w karcie, pierwsza kolumna zostaje */
+  .scroll table.t:not(.collapse):not(.stack) th:first-child, .scroll table.t:not(.collapse):not(.stack) td:first-child { position: sticky; left: 0; background: var(--card); z-index: 1; box-shadow: 1px 0 0 var(--line) }
+}
