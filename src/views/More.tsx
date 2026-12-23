@@ -18,7 +18,6 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, accountFormRequest, downloadBackup } from './shared'
 import { ImportBox } from './Start'
-import { deleteLoss } from './Transactions'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
@@ -59,9 +58,7 @@ function ClassCard({ m }: { m: Model }) {
 
 export function More({ m, newVersion }: { m: Model | null; newVersion: string | null }) {
   const accounts = useLive(() => db.accounts.toArray()) ?? []
-  const losses = useLive(() => db.losses.toArray()) ?? []
   const prices = useLive(() => db.prices.toArray()) ?? []
-  const [ly, setLy] = useState(YEAR - 1), [la, setLa] = useState(0), [lu, setLu] = useState(0)
   const [restore, setRestore] = useState<Restore | null>(null)
   const [restored, setRestored] = useState<string[] | null>(null)
   return (
@@ -69,14 +66,6 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       <VersionCard next={newVersion} />
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
-      <div className="card"><h3>Straty z lat ubiegłych</h3>
-        {losses.map(l => <div key={l.year} className="row"><span>{l.year}: {zl(l.amount)} (odliczono {zl(l.usedBefore)})</span><button onClick={() => deleteLoss(l.year)}>Usuń</button></div>)}
-        <div className="three"><label>Rok<input type="number" value={ly} onChange={e => setLy(+e.target.value)} /></label>
-          <label>Strata<input type="number" value={la} onChange={e => setLa(+e.target.value)} /></label>
-          <label>Już odliczone<input type="number" value={lu} onChange={e => setLu(+e.target.value)} /></label></div>
-        <button onClick={() => db.losses.put({ year: ly, amount: la, usedBefore: lu })}>Zapisz stratę</button>
-        <p className="small muted">Stratę odliczasz przez 5 kolejnych lat, maks. 50% w jednym roku (albo jednorazowo do 5 mln zł – wpisz wtedy, ile już odliczono).</p>
-      </div>
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}

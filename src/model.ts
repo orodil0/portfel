@@ -152,7 +152,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
     const txIn = tx.filter(t => !skip.has(t.account)), snapsIn = snapshots.filter(s => !skip.has(s.account))
     try {
       const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource)
-      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource)
+      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource, false, true) // A02: symulacja – straty z historii bez potwierdzenia
       const fifo = engine.sales.some(s => s.picked) ? new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource, true) : undefined
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))

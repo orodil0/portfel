@@ -48,7 +48,7 @@ function print(m: Model, today: string) {
   return JSON.stringify({
     order: m.tx.map(t => t.id), trades: m.engine.trades().map(t => t.id),
     holdings: m.engine.holdings(today), all: m.holdings.map(h => [h.account, h.symbol, h.quantity, h.cost]),
-    tax: years.map(y => [m.engine.byBroker(y), m.engine.dividends(y), m.engine.fees(y), m.engine.lossAvailable(y)]),
+    tax: years.map(y => [m.engine.byBroker(y), m.engine.dividends(y), m.engine.fees(y), m.engine.pit38(y).lossDeduction]),
     hypo: years.map(y => m.hypo.byBroker(y)),
     perf: performance(m.engine, m.tx, m.holdings, m.fx, () => true, today, m.reports, m.capital, m.capitalConfirmed),
     recon: reconcile(m),

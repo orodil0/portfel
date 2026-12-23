@@ -77,7 +77,24 @@ export interface XtbLot { symbol: string; name: string; positionId: string; quan
 export interface XtbImport { number: string; currency: string; asOf: string; closed: XtbClosed[]; cash: XtbCash[]; lots: XtbLot[]; snapshot: Snapshot }
 
 export interface Price { symbol: string; price: number; currency: string; asOf: string; source: string }
-export interface Loss { year: number; amount: number; usedBefore: number }
+/**
+ * Strata z lat ubiegłych (A02). Wiersz tabeli `losses`, klucz `year`.
+ * - `origin: 'zeznanie'` – kwota wpisana przez użytkownika (np. z PIT-38 obejmującego innych brokerów); zastępuje stratę z historii za ten rok.
+ * - `origin: 'aplikacja'` – ustawienia straty wyliczonej z historii: `amount` to kwota z chwili potwierdzenia, sama strata jest liczona na bieżąco.
+ * - brak `origin` – starszy zapis { year, amount, usedBefore }: traktowany jak 'zeznanie' z `usedUnknown = usedBefore`.
+ */
+export interface Loss { year: number; amount: number
+  /** Starszy zapis: ile już odliczono (lata nieznane). */
+  usedBefore?: number
+  origin?: 'aplikacja' | 'zeznanie'
+  /** Kwota straty z historii zatwierdzona przyciskiem „Uwzględnij”; inna bieżąca kwota wymaga ponownego potwierdzenia. */
+  confirmedAmount?: number
+  /** Wybrane odliczenie jednorazowe: rok (Y+1…Y+5) i kwota, najwyżej 5 000 000 zł. */
+  oneOff?: { year: number; amount: number }
+  /** Kwoty faktycznie odliczone w złożonych zeznaniach (rok zeznania → zł) – mają pierwszeństwo przed wyliczeniem. */
+  filed?: Record<number, number>
+  /** Część odliczona w nieznanych latach (z migracji pola `usedBefore`). */
+  usedUnknown?: number }
 
 /** Problem wykryty przez parser: wiersz pominięty albo zaimportowany warunkowo. */
 export interface ImportProblem {
