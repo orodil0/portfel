@@ -1,6 +1,5 @@
 import { isAssetId, symLabel } from '../core/assetId'
 import { useEffect, useRef, useState } from 'react'
-import { newAccountKey } from '../core/accounts'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
 import { db, localCounts, wipe, getMeta, setMeta } from '../db'
@@ -16,7 +15,7 @@ import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, SuspectPrices 
 import { reportState } from '../core/reports'
 import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
-import { YEAR, accountFormRequest, downloadBackup } from './shared'
+import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
 
 /* ------------------------------------------------------------------ więcej */
@@ -84,12 +83,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
         <button onClick={async () => downloadBackup('portfel')}>Eksportuj dane</button>{' '}
-        <label className="btn">Importuj kopię<input type="file" accept=".json" hidden onChange={async e => {
-          const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
-          let d: unknown
-          try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
-          try { setRestore({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
-        }} /></label>{' '}
+        <BackupPicker label="Importuj kopię" onPick={setRestore} />{' '}
         <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
       </div>
       {m && m.engine.warnings.length > 0 && <div className="card small">{[...new Set(m.engine.warnings)].slice(0, 15).map((w, i) => <div key={i}>⚠ {w}</div>)}</div>}
@@ -103,10 +97,21 @@ const TABLE_LABEL: Record<TableName, string> = {
   tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
   losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny',
 }
-interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
+export interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
+
+/** Wybór pliku kopii: sprawdzony plik trafia do podglądu przywracania. */
+export function BackupPicker({ label, onPick }: { label: string; onPick: (r: Restore) => void }) {
+  return (
+    <label className="btn">{label}<input type="file" accept=".json" hidden onChange={async e => {
+      const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
+      let d: unknown
+      try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
+      try { onPick({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
+    }} /></label>)
+}
 
 /** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
-function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: string[]) => void }) {
+export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: string[]) => void }) {
   const { check: c, local } = r
   const current = useLive(async () => Object.fromEntries((await db.meta.bulkGet(SETTINGS_KEYS)).filter(Boolean).map(m => [m!.key, m!.value])))
   const [v1, setV1] = useState<'keep' | 'defaults'>('keep')
@@ -175,10 +180,7 @@ function AccountName({ a }: { a: Account }) {
 }
 
 function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null }) {
-  // #74: wejście z pierwszego widoku („Dodaj rachunek ręcznie”) otwiera formularz od razu i przewija do niego
-  const [adding, setAdding] = useState(() => { const v = accountFormRequest.open; accountFormRequest.open = false; return v })
-  const card = useRef<HTMLDivElement>(null)
-  useEffect(() => { if (adding) card.current?.scrollIntoView({ block: 'start' }) }, [])
+  const [adding, setAdding] = useState(false)
   const [f, setF] = useState({ broker: '', label: '', number: '', currency: 'PLN', wrapper: 'Zwykły' as Account['wrapper'] })
   const [err, setErr] = useState<string | null>(null)
   const [asking, setAsking] = useState<{ a: Account; left: AccountState } | null>(null)
@@ -186,8 +188,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
   const active = accounts.filter(a => !a.archived), archived = accounts.filter(a => a.archived)
   const add = async () => {
     try {
-      const k = newAccountKey(f.broker, f.number, new Set(accounts.map(a => a.key)))
-      await db.accounts.add({ ...k, label: f.label.trim() || `${k.broker} ${f.currency}`, wrapper: f.wrapper, wrapperSet: true, currency: f.currency, manual: true })
+      await addManualAccount(f)
       setAdding(false); setErr(null); setF({ ...f, broker: '', label: '', number: '' })
     } catch (e: any) { setErr(e.message) }
   }
@@ -205,7 +206,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
     else await db.accounts.update(a.key, { archived: new Date().toISOString().slice(0, 10) })
   }
   return (
-    <div className="card" id="rachunki" ref={card}><h3>Rachunki</h3>
+    <div className="card" id="rachunki"><h3>Rachunki</h3>
       {active.map(a => (
         <div key={a.key} className="row">
           <AccountName a={a} />
@@ -251,7 +252,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
 }
 
 /** Ręczny stan rachunku na dzień (plan B2): papiery wg jednostek, aktywa wg kwoty, wolne środki. */
-function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
+export function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
   const cur = useLive(async () => (await db.snapshots.get(a.key)) ?? null, [a.key])
   const [asOf, setAsOfRaw] = useState(new Date().toISOString().slice(0, 10))
   const [rows, setRowsRaw] = useState<ManualRow[] | null>(null)

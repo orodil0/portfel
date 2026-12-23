@@ -421,10 +421,3 @@ export function ImportBox() {
     </div>
   )
 }
-
-/** Pierwszy widok bez danych: import plików albo od razu ręczne założenie rachunku (#74). */
-export function Onboarding({ onManual }: { onManual: () => void }) {
-  return (<><p>Zacznij od zaimportowania plików od brokerów.</p><ImportBox />
-    <div className="card" id="start-recznie"><p><b>Nie masz pliku od brokera?</b> Załóż rachunek ręcznie i wpisz jego stan (papiery, aktywa, gotówkę) na wybrany dzień.</p>
-      <button onClick={onManual}>+ Dodaj rachunek ręcznie</button></div></>)
-}
