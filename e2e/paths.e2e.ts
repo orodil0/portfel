@@ -46,14 +46,14 @@ test('02: lista operacji – licznik, szukanie po symbolu, filtr rachunku, najno
   await tab(page, /Transakcje/)
   const rows = page.locator('.card.list .row.tap')
   await expect(rows).toHaveCount(4)
-  await expect(page.locator('main')).toContainText('4 transakcji')
+  await expect(page.locator('main')).toContainText('Znaleziono 4 z 4 transakcji')
   await expect(rows.first()).toContainText('BBB.PL') // 15.02.2025 – najnowsza
   await expect(rows.last()).toContainText('Alfa') // 10.01.2025 – najstarsza
-  await page.getByPlaceholder('Szukaj symbolu').fill('aaa')
+  await page.getByRole('searchbox', { name: 'Szukaj operacji' }).fill('aaa')
   await expect(rows).toHaveCount(1)
   await expect(rows.first()).toContainText('AAA.PL')
-  await expect(page.locator('main')).toContainText('1 transakcji')
-  await page.getByPlaceholder('Szukaj symbolu').fill('')
+  await expect(page.locator('main')).toContainText('Znaleziono 1 z 4 transakcji')
+  await page.getByRole('searchbox', { name: 'Szukaj operacji' }).fill('')
   await page.locator('.card.row select').selectOption({ label: 'Beta' })
   await expect(rows).toHaveCount(2)
   for (const t of await rows.allInnerTexts()) expect(t).toContain('Beta')

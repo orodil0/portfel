@@ -5,7 +5,7 @@ import { activeAccounts } from '../core/accounts'
 import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from '../core/validate'
 import { SignCheckCard } from '../ui/SignCheck'
 import { YearEdgeCard } from '../ui/YearEdge'
-import { db } from '../db'
+import { db, getMeta } from '../db'
 import { useLive, type Model } from '../model'
 import { TX_PL, TX_TYPES, type ImportIssue, type Tx, type TxType } from '../core/types'
 import { n2, qty, date } from '../fmt'
@@ -15,9 +15,12 @@ import { accountState } from '../core/accountState'
 import { waitUntil, maxTxId } from '../core/waitUntil'
 import { purchaseShortfall, type Shortfall } from '../core/purchaseCash'
 import { download } from './shared'
+import { buildIndex, search, NO_FILTERS, SOURCE_PL, type Filters } from '../core/txSearch'
+import { classify, type Cls } from '../core/classify'
+import { TxFilters, activeChips, clearFilters } from '../ui/TxFilters'
 
 /* ------------------------------------------------------------------ transakcje */
-const PAGE = 300
+const PAGE = 100
 export const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 /** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
@@ -162,25 +165,35 @@ const SAVED_MS = 8000, HIGHLIGHT_MS = 2000
 export function Transactions({ m }: { m: Model }) {
   const [edit, setEdit] = useState<Tx | null>(null)
   const [fixing, setFixing] = useState<ImportIssue | null>(null)
-  const [f, setF] = useState('')
-  const [acc, setAcc] = useState('')
-  const list = useMemo(() => [...m.tx].sort((a, b) => b.date.localeCompare(a.date))
-    .filter(t => (!acc || t.account === acc) && (!f || (t.symbol ?? '').toLowerCase().includes(f.toLowerCase()))), [m.tx, f, acc])
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  const set = (patch: Partial<Filters>) => { setFilters(f => ({ ...f, ...patch })); setPage(1) }
+  const acc = filters.account
+  // #02: pisanie filtruje po 150 ms; indeks buduje się raz na zmianę danych
+  const [typed, setTyped] = useState('')
+  useEffect(() => { if (typed === filters.q) return; const t = setTimeout(() => set({ q: typed }), 150); return () => clearTimeout(t) }, [typed])
+  const overrides = useLive(() => getMeta<Record<string, Partial<Cls>>>('classOverrides', {})) ?? {}
+  const index = useMemo(() => buildIndex(m.tx, t => {
+    const a = m.accounts.get(t.account)
+    const cls = !t.symbol ? 'Gotówka' : classify(t.symbol, a?.broker ?? '', t.currency, overrides).assetClass || 'Nieznana'
+    return { accountLabel: m.engine.label(t.account), wrapper: a?.wrapper ?? 'Zwykły', cls }
+  }), [m, JSON.stringify(overrides)])
+  const list = useMemo(() => search(index, filters), [index, filters])
+  const classes = useMemo(() => [...new Set(index.map(x => x.cls))].sort((a, b) => a.localeCompare(b, 'pl')), [index])
+  const [page, setPage] = useState(1)
+  const pages = Math.max(1, Math.ceil(list.length / PAGE))
+  const current = Math.min(page, pages)
+  const onPage = list.slice((current - 1) * PAGE, current * PAGE)
   // zalecenie 01: nowa operacja trafia na rachunek z filtra listy; przy wielu rachunkach bez filtra formularz prosi o wybór
   const first = defaultAccount({ filter: acc, accounts: m.accounts.values() })
   const anyActive = activeAccounts(m.accounts.values()).length > 0
   const [saved, setSaved] = useState<{ id: number; text: string; account: string } | null>(null)
   const [pin, setPin] = useState<number | null>(null), [flash, setFlash] = useState(false)
   const scrollBack = useRef<number | null>(null)
-  // #74 pkt 4: lista pokazuje porcjami po PAGE wpisów; starsze operacje są osiągalne przyciskiem pod listą
-  const [shown, setShown] = useState(PAGE)
-  useEffect(() => setShown(PAGE), [acc, f])
   const open = (t: Tx) => { scrollBack.current = window.scrollY; setEdit(t) }
   const show = () => {
     if (!saved) return
     // wpis musi być na liście: filtr rachunku i wyszukiwarka nie mogą go ukrywać
-    if (acc && acc !== saved.account) setAcc(saved.account)
-    setF(''); setPin(saved.id); scrollBack.current = null
+    setTyped(''); setFilters({ ...NO_FILTERS, account: acc ? saved.account : '' }); setPin(saved.id); scrollBack.current = null
   }
   // powrót z formularza (Zapisz albo Anuluj) w to samo miejsce listy
   useEffect(() => { if (!edit && scrollBack.current !== null) { window.scrollTo(0, scrollBack.current); scrollBack.current = null } }, [edit])
@@ -194,12 +207,19 @@ export function Transactions({ m }: { m: Model }) {
   }, [pin])
   // przewinięcie do wskazanego wpisu RAZ – gdy tylko pojawi się na liście; późniejsze przeliczenia modelu nie zabierają już ekranu
   const scrolled = useRef<number | null>(null)
+  // wskazany wpis: przechodzimy na jego stronę
+  useEffect(() => {
+    if (pin === null || scrolled.current === pin) return
+    const i = list.findIndex(t => t.id === pin)
+    if (i >= 0) setPage(Math.floor(i / PAGE) + 1)
+  }, [pin, list])
   useEffect(() => {
     if (pin === null) { scrolled.current = null; return }
     if (scrolled.current === pin) return
     const el = document.getElementById(`tx-${pin}`)
     if (el) { el.scrollIntoView({ block: 'center' }); el.focus({ preventScroll: true }); scrolled.current = pin }
-  }, [pin, acc, f, m.tx])
+  }, [pin, current, list])
+  const chips = activeChips(filters, a => m.engine.label(a))
   if (edit) return <TxForm m={m} init={edit} onDone={() => { setEdit(null); setFixing(null) }}
     onSaved={(id, row) => {
       setPin(null)
@@ -216,19 +236,23 @@ export function Transactions({ m }: { m: Model }) {
     <>
       <SignCheckCard m={m} keep={() => true} />
       <Issues m={m} onFix={fix} />
-      <YearEdgeCard m={m} onShow={t => { if (acc && acc !== t.account) setAcc(t.account); setF(''); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
+      <YearEdgeCard m={m} onShow={t => { setTyped(''); setFilters({ ...NO_FILTERS, account: acc ? t.account : '' }); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
       {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
         <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
       <div className="card row">
-        <input placeholder="Szukaj symbolu" value={f} onChange={e => setF(e.target.value)} />
-        <select value={acc} onChange={e => setAcc(e.target.value)}><option value="">Wszystkie rachunki</option>
+        <input type="search" aria-label="Szukaj operacji" placeholder="Szukaj: rodzaj, symbol, kwota, data…" value={typed} onChange={e => setTyped(e.target.value)} />
+        <select aria-label="Rachunek" value={acc} onChange={e => set({ account: e.target.value })}><option value="">Wszystkie rachunki</option>
           {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
         <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w zakładce Więcej' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
       </div>
-      <p className="small muted" id="tx-licznik">{list.length} transakcji{list.length > shown ? `, pokazano najnowsze ${shown}` : ''}. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
+      <TxFilters f={filters} set={set} tx={m.tx} classes={classes} count={chips.length} />
+      {chips.length > 0 && <div className="seg" id="tx-chipy">{chips.map(([label, patch]) => <button key={label} aria-label={`Usuń filtr ${label}`} onClick={() => set(patch)}>{label} ✕</button>)}
+        <button onClick={() => { setTyped(''); setFilters(clearFilters()); setPage(1) }}>Wyczyść wszystko</button></div>}
+      <p className="small muted" id="tx-licznik">Znaleziono {list.length} z {m.tx.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
       {acc && m.accounts.get(acc)?.archived && <p className="small warn">Rachunek „{m.accounts.get(acc)!.label}” jest w archiwum – nowy wpis {first ? `trafi na ${m.accounts.get(first)?.label}` : 'wymaga wyboru innego rachunku w formularzu'}.</p>}
       <div className="card list">
-        {(pin !== null && !list.slice(0, shown).some(t => t.id === pin) ? [...list.filter(t => t.id === pin), ...list.slice(0, shown)] : list.slice(0, shown)).map(t => (
+        {!list.length && m.tx.length > 0 && <p>Brak transakcji dla wybranych warunków. <button className="small" onClick={() => { setTyped(''); setFilters(clearFilters()); setPage(1) }}>Wyczyść filtry</button></p>}
+        {onPage.map(t => (
           <div key={t.id} id={`tx-${t.id}`} tabIndex={t.id === pin ? -1 : t.source !== 'xtb' ? 0 : undefined} role={t.source !== 'xtb' ? 'button' : undefined}
             aria-label={t.source !== 'xtb' ? `Edytuj: ${[TX_PL[t.type], t.symbol].filter(Boolean).join(' ')} z ${date(t.date)}, ${m.engine.label(t.account)}` : undefined}
             onKeyDown={e => { if (e.target === e.currentTarget && t.source !== 'xtb' && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(t) } }}
@@ -238,8 +262,8 @@ export function Transactions({ m }: { m: Model }) {
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
           </div>
         ))}
-        {list.length > shown && <div className="row"><button id="tx-starsze" onClick={() => setShown(n => n + PAGE)}>Pokaż starsze ({Math.min(PAGE, list.length - shown)} z {list.length - shown} pozostałych)</button>
-          <button onClick={() => setShown(list.length)}>Pokaż wszystkie ({list.length})</button></div>}
+        {pages > 1 && <div className="row" id="tx-strony"><button disabled={current === 1} onClick={() => setPage(current - 1)}>Poprzednia</button>
+          <span className="small">Strona {current} z {pages}</span><button disabled={current === pages} onClick={() => setPage(current + 1)}>Następna</button></div>}
       </div>
     </>
   )
