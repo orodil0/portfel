@@ -43,7 +43,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
       if (!pr) { h.value = null; h.price = null; h.gain = null; h.gainPct = null; return h }
       h.price = pr.price; h.priceCurrency = pr.currency; h.priceAsOf = pr.asOf
       h.value = h.quantity * pr.price * (pr.currency === 'PLN' ? 1 : fx.rate(pr.currency, today, false))
-      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost > 0 ? (h.gain / h.cost) * 100 : null }
       return h
     }
     // #9: notowanie nowsze niż raport daje wycenę bieżącą (stan z raportu pokazuje osobno `reportState`).
@@ -52,13 +52,13 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     if (cur && cur.asOf.slice(0, 10) > s.asOf.slice(0, 10)) {
       h.price = cur.price; h.priceCurrency = cur.currency; h.priceAsOf = cur.asOf
       h.value = h.quantity * cur.price * (cur.currency === 'PLN' ? 1 : fx.rate(cur.currency, today, false))
-      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+      if (h.gain !== null) { h.gain = h.value - h.cost; h.gainPct = h.cost > 0 ? (h.gain / h.cost) * 100 : null }
       return h
     }
     // cena w walucie wyceny z raportu (np. 10 EUR), a przy mieszanych walutach – jednoznacznie w zł
     if (mixed.has(h.symbol)) { h.price = h.quantity ? h.value! / h.quantity : null; h.priceCurrency = 'PLN' }
     else h.price = h.quantity ? ccyValue.get(h.symbol)! / h.quantity : null
-    if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost ? (h.gain / h.cost) * 100 : null }
+    if (h.gain !== null) { h.gain = h.value! - h.cost; h.gainPct = h.cost > 0 ? (h.gain / h.cost) * 100 : null }
     return h
   })
 }

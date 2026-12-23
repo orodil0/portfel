@@ -6,7 +6,7 @@ import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { type Wrapper } from '../core/types'
 import { zl, sign, date } from '../fmt'
-import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind } from '../core/wrappers'
+import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, okiRate, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind } from '../core/wrappers'
 import { YEAR } from './shared'
 
 /* ------------------------------------------------------------------ opakowania */
@@ -26,7 +26,8 @@ export function Wrappers({ m }: { m: Model }) {
   const [edit, setEdit] = useState<Record<string, string>>({})
   const marks = useLive(() => getMeta<FlowMarks>('wrapperFlows', {})) // A14
   const retire = useLive(() => getMeta<number>('retireYears', RETIRE_YEARS)) // A06
-  if (jdg === undefined || pitRate === undefined || manual === undefined || marks === undefined || retire === undefined) return null
+  const refRate = useLive(() => getMeta<number>('okiRefRate', OKI.refRate)) // A17
+  if (jdg === undefined || pitRate === undefined || manual === undefined || marks === undefined || retire === undefined || refRate === undefined) return null
   const setMark = (key: string, v: string) => { const next = { ...marks }; if (v) next[key] = v as FlowMark; else delete next[key]; return setMeta('wrapperFlows', next) }
   const flows = (['IKE', 'IKZE'] as const).flatMap(w => wrapperFlows(m.engine, w, y, marks).map(f => ({ ...f, wrapper: w })))
   const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
@@ -48,7 +49,7 @@ export function Wrappers({ m }: { m: Model }) {
           <div className="kpi hl"><span>Razem, netto</span><b className={sign(sv.net)}>{zl(sv.net)}</b></div>
           <div className="kpi"><span>Podatek niezapłacony od sprzedaży, dywidend i odsetek</span><b>{zl(sv.realized)}</b></div>
           <div className="kpi"><span title="Najwyżej tyle, przy wystarczającym dochodzie do odliczenia; tylko od wpłat do rocznego limitu">Zwrot podatku z wpłat na IKZE (maks.)</span><b>{zl(sv.ikzeRefund)}</b></div>
-          <div className="kpi"><span>Belka, której nie zapłacisz od obecnych zysków IKE/OKI</span><b>{zl(sv.unrealized)}</b></div>
+          <div className="kpi" data-unrealized><span title="19% od zysku netto pozycji z wyceną, osobno dla IKE i dla OKI; strata na jednym nie obniża podatku na drugim">Symulacja: podatek, gdyby sprzedać wszystko dziś na zwykłym rachunku (IKE i OKI)</span><b>{zl(sv.unrealized)}</b>{sv.unpriced > 0 && <span className="small muted" data-unpriced> bez wyceny: {sv.unpriced}</span>}</div>
           <div className="kpi"><span>Minus {IKZE_EXIT * 100}% przy wypłacie z IKZE</span><b className="neg">{zl(-sv.ikzeExit)}</b></div>
         </div>
         {sv.years.length > 0 && <SavingsYears years={sv.years} />}
@@ -78,12 +79,12 @@ export function Wrappers({ m }: { m: Model }) {
           <p className="muted" style={{ margin: '4px 0 0' }}>Przelew bez decyzji liczę do wykorzystania limitu (ostrożnie), ale nie do odliczenia z IKZE. Przelew między dwoma rachunkami tego samego opakowania nie jest wpłatą i tu go nie ma. Przelew z Twoją decyzją zostaje na liście także wtedy, gdy później pojawi się podobny wypływ.</p></div>}
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
         {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
-          Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}
+          Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {ratePct(okiRate(y, refRate))} wartości rocznie{y > OKI.from ? ` (19% stopy referencyjnej NBP ${ratePct(refRate)} z ustawień, nie mniej niż 0,1%)` : ''}.</p>}
         <p className="small muted">Wpłaty = operacje „Wpłata” na rachunkach oznaczonych jako dane opakowanie (bez bilansu otwarcia). Przelew przychodzący na IKE lub IKZE wymaga decyzji: wpłata albo przeniesienie z innej instytucji. Gdy historia nie jest zaimportowana albo jest niepełna, wpisz łączną kwotę wpłat w roku – zastąpi tę z historii (także w zwrocie podatku z IKZE). Wypłata nie przywraca limitu, chyba że oznaczysz ją jako zwrot nadpłaty.</p>
       </div>
-      <Calculator m={m} pitRate={pitRate} jdg={!!jdg} retire={retire} />
+      <Calculator m={m} pitRate={pitRate} jdg={!!jdg} retire={retire} refRate={refRate} okiValue={okiValue} />
       <Allocator m={m} jdg={jdg} pitRate={pitRate} retire={retire} marks={marks} />
-      <OkiCard m={m} />
+      <OkiCard m={m} refRate={refRate} />
       <div className="card"><h3>Twoje ustawienia</h3>
         <div className="row"><span>Prowadzę działalność (wyższy limit IKZE)</span><input type="checkbox" checked={jdg} onChange={e => setMeta('jdg', e.target.checked)} /></div>
         <div className="row"><span>Moja stawka podatku (zwrot z IKZE)</span>
@@ -93,6 +94,9 @@ export function Wrappers({ m }: { m: Model }) {
           <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
         <div className="row"><span>Lata do emerytury (kalkulator i kolejność wpłat)</span>
           <input type="number" inputMode="numeric" min={1} max={60} step={1} aria-label="Lata do emerytury" value={retire} onChange={e => { const v = Math.round(+e.target.value); if (e.target.value !== '' && v >= 1 && v <= 60) setMeta('retireYears', v) }} /></div>
+        <div className="row"><span>Stopa referencyjna NBP w % (podatek OKI od 2028 r.)</span>
+          <input type="number" inputMode="decimal" min={0} max={30} step={0.25} aria-label="Stopa referencyjna NBP w procentach" value={+(refRate * 100).toFixed(4)} onChange={e => { const v = +e.target.value; if (e.target.value !== '' && v >= 0 && v <= 30) setMeta('okiRefRate', Math.round(v * 1e4) / 1e6) }} /></div>
+        <p className="small muted" data-oki-rate>Podatek OKI od wartości ponad limit: {ratePct(OKI.firstRate)} w {OKI.from} r., od 2028 r. 19% stopy referencyjnej NBP z 31 października poprzedniego roku, nie mniej niż {ratePct(OKI.minRate)}. Przy stopie {ratePct(refRate)} to {ratePct(okiRate(OKI.from + 1, refRate))} rocznie. Domyślna stopa {ratePct(OKI.refRate)} sprawdzona {date(OKI.refVerified)} – zmień ją, gdy NBP zmieni stopy.</p>
         <p className="small muted">Na ryczałcie wpłatę na IKZE odliczasz od przychodu, więc zwrot to stawka ryczałtu. Na skali liczy się Twój najwyższy próg.</p>
       </div>
       <div className="card small muted">Limity i stawki zweryfikowane {VERIFIED}. Źródła: {SOURCES.map(([t, u], i) => <span key={u}>{i > 0 && ', '}<a href={u} target="_blank" rel="noreferrer">{t}</a></span>)}.</div>
@@ -103,7 +107,10 @@ export function Wrappers({ m }: { m: Model }) {
 const OKI_KINDS: [OkiKind, string][] = [['inwestycyjne', 'Kwalifikowane'], ['bezpieczne', 'Część bezpieczna'], ['niekwalifikowane', 'Niekwalifikowane']]
 function useOkiOverrides() { return useLive(() => getMeta<Record<string, OkiKind>>('okiOverrides', {})) ?? {} }
 
-function Calculator({ m, pitRate, jdg, retire }: { m: Model; pitRate: number; jdg: boolean; retire: number }) {
+/** Stawka lub stopa w procentach bez zbędnych zer, np. 0,7125%. */
+const ratePct = (x: number) => String(+(x * 100).toFixed(4)).replace('.', ',') + '%'
+
+function Calculator({ m, pitRate, jdg, retire, refRate, okiValue }: { m: Model; pitRate: number; jdg: boolean; retire: number; refRate: number; okiValue: number }) {
   const ov = useOkiOverrides()
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
@@ -111,10 +118,12 @@ function Calculator({ m, pitRate, jdg, retire }: { m: Model; pitRate: number; jd
   // A06: horyzont wspólny z kolejnością wpłat – ustawienie „lata do emerytury”
   const years = retire, setYears = (v: number) => { const x = Math.round(v); if (x >= 1 && x <= 60) void setMeta('retireYears', x) }
   const [ret, setRet] = useState(6), [div, setDiv] = useState(0), [qual, setQual] = useState(false)
+  // A17: obecna wartość OKI zajmuje limit 100 tys. zł; domyślnie suma bieżących pozycji OKI, do zmiany w polu
+  const [okiOwn, setOkiOwn] = useState<number | null>(null), okiNow = okiOwn ?? Math.round(okiValue * 100) / 100
   const h = src >= 0 ? taxed[src] : null
   useEffect(() => { if (h) { setAmount(Math.round(h.value!)); setQual(okiKind(h, ov[h.symbol]) !== 'niekwalifikowane') } }, [src])
   const exitTaxNow = h ? 0.19 * Math.max(0, h.gain ?? 0) * (amount / (h.value || 1)) : 0
-  const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow })
+  const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow, okiNow, refRate, startYear: Math.max(YEAR, OKI.from) })
   const z = rows.find(r => r.wrapper === 'Zwykły')!.net
   const num = (v: number, set: (x: number) => void, step = 1) => <input type="number" inputMode="decimal" step={step} value={v} onChange={e => set(e.target.value === '' ? 0 : +e.target.value)} />
   const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, YEAR, jdg) ?? Infinity))
@@ -126,13 +135,20 @@ function Calculator({ m, pitRate, jdg, retire }: { m: Model; pitRate: number; jd
       <div className="three"><label>Kwota dziś (zł){num(amount, setAmount, 100)}</label><label>Dopłata co rok (zł){num(yearly, setYearly, 100)}</label><label>Lata{num(years, setYears)}</label></div>
       <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
         <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
+      <label>Obecna wartość OKI (zł)<input type="number" inputMode="decimal" min={0} step={100} aria-label="Obecna wartość OKI (zł)" value={okiNow} onChange={e => setOkiOwn(e.target.value === '' ? 0 : Math.max(0, +e.target.value))} /></label>
       {h && <p className="small">Przeniesienie wymaga sprzedaży: podatek teraz ok. {zl(exitTaxNow)}, bo papierów nie przeniesiesz w naturze.</p>}
       <div className="scroll"><table className="t"><thead><tr><th>Typ rachunku</th><th>Netto po {years} latach</th><th>Różnica do zwykłego</th></tr></thead>
         <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}<div className="muted small">{r.note}</div></td><td><b>{zl(r.net)}</b></td>
           <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table></div>
       {over.length > 0 && <p className="small warn">Kwota przekracza roczny limit {over.join(' i ')} – w praktyce rozłożysz ją na kilka lat.</p>}
       <p className="small muted">Model uproszczony: stały zwrot, bez prowizji i inflacji, wypłata na końcu okresu (IKE po 60., IKZE po 65. roku życia).
-        Zwrot z IKZE wg stawki z ustawień. Stawka podatku OKI jest potwierdzona tylko dla 2027 r. – dla kolejnych lat to założenie. Wynik zależy od Twoich założeń – to nie prognoza.</p>
+        Zwrot z IKZE wg stawki z ustawień. Wynik zależy od Twoich założeń – to nie prognoza.</p>
+      <ul className="small muted" data-oki-assumptions>
+        <li>OKI: podatek {ratePct(OKI.firstRate)} w {OKI.from} r., od 2028 r. {ratePct(okiRate(OKI.from + 1, refRate))} (19% stopy referencyjnej NBP {ratePct(refRate)} z ustawień) – stopa stała przez cały horyzont.</li>
+        <li>OKI: limity {zl(OKI.exemptAvg)} i {zl(OKI.safeAvg)} stałe – waloryzacja od 2030 r. pominięta.</li>
+        <li>OKI: obecna wartość {zl(okiNow)} zajmuje limit jako pierwsza i nie zmienia się; symulowanej kwocie przypisuję tylko podatek od przyrostu ponad limit.</li>
+        <li>Wzrost {String(ret).replace('.', ',')}% i dywidenda {String(div).replace('.', ',')}% rocznie – takie same dla wszystkich rodzajów rachunków.</li>
+      </ul>
     </div>
   )
 }
@@ -156,12 +172,12 @@ function Allocator({ m, jdg, pitRate, retire, marks }: { m: Model; jdg: boolean;
   )
 }
 
-function OkiCard({ m }: { m: Model }) {
+function OkiCard({ m, refRate }: { m: Model; refRate: number }) {
   const ov = useOkiOverrides()
   const rows = m.holdings.filter(h => h.value !== null).map(h => ({ h, kind: okiKind(h, ov[h.symbol]) }))
   const sum = (k: OkiKind, onOki = false) => rows.filter(r => r.kind === k && (!onOki || r.h.wrapper === 'OKI')).reduce((s, r) => s + r.h.value!, 0)
   const onOki = { inwestycyjne: sum('inwestycyjne', true), bezpieczne: sum('bezpieczne', true), niekwalifikowane: sum('niekwalifikowane', true) }
-  const t = okiTax(onOki)
+  const taxYear = Math.max(YEAR, OKI.from), t = okiTax(onOki, okiRate(taxYear, refRate))
   const syms = [...new Map(rows.map(r => [r.h.symbol, r])).values()]
   return (
     <div className="card"><h3>OKI: co się kwalifikuje</h3>
@@ -169,7 +185,7 @@ function OkiCard({ m }: { m: Model }) {
         <div className="kpi"><span>Kwalifikowane (wszystkie rachunki)</span><b>{zl(sum('inwestycyjne'))}</b></div>
         <div className="kpi"><span>Część bezpieczna</span><b>{zl(sum('bezpieczne'))}</b></div>
         <div className="kpi"><span>Niekwalifikowane</span><b>{zl(sum('niekwalifikowane'))}</b></div>
-        <div className="kpi hl"><span title="Symulacja: bieżąca wartość zamiast średniej rocznej, stawka z 2027 r.">Podatek OKI rocznie – symulacja (obecne OKI)</span><b>{zl(t.tax)}</b></div>
+        <div className="kpi hl"><span title={`Symulacja: bieżąca wartość zamiast średniej rocznej, stawka ${ratePct(okiRate(taxYear, refRate))} z ${taxYear} r.`}>Podatek OKI rocznie – symulacja (obecne OKI, stawka z {taxYear} r.)</span><b>{zl(t.tax)}</b></div>
       </div>
       <details className="small"><summary>Ustaw kwalifikację instrumentów ({syms.length})</summary>
         {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{symLabel(h.symbol)} <span className="muted">{h.region} · {h.exposure}</span></span>

@@ -34,7 +34,15 @@ export const LIMITS: Record<number, { IKE: number; IKZE: number; IKZE_JDG: numbe
 }
 
 /** OKI od 1.01.2027: zwolnienie do średniej wartości 100 tys. zł (w tym 25 tys. część bezpieczna), ponad – podatek od wartości. */
-export const OKI = { from: 2027, exemptAvg: 100_000, safeAvg: 25_000, assetTax: { 2027: 0.0085 } as Record<number, number> }
+export const OKI = { from: 2027, exemptAvg: 100_000, safeAvg: 25_000,
+  /** A17: stawka podatku od wartości ponad limit – 2027 r. stała; od 2028 r. 19% stopy referencyjnej NBP z 31.10 roku poprzedniego, nie mniej niż 0,1%. */
+  firstRate: 0.0085, refShare: 0.19, minRate: 0.001,
+  /** Stopa referencyjna NBP przyjmowana w symulacjach (użytkownik może ją zmienić – ustawienie `okiRefRate`) i dzień jej sprawdzenia. */
+  refRate: 0.0375, refVerified: '2026-12-23' }
+/** A17: stawka podatku OKI od wartości ponad limit w danym roku. `refRate` – stopa referencyjna NBP z 31.10 roku poprzedniego (ułamek, np. 0,0525). */
+export function okiRate(year: number, refRate: number = OKI.refRate): number {
+  return year <= OKI.from ? OKI.firstRate : Math.max(OKI.minRate, OKI.refShare * Math.max(0, refRate))
+}
 
 /** Stawki do wyliczenia zwrotu z IKZE (odliczenie od dochodu lub przychodu na ryczałcie). */
 export const PIT_RATES: [string, number][] = [
@@ -132,7 +140,12 @@ export interface SavingRow { year: number; sales: number; income: number; ikzeRe
   ikzePaid: number; ikzeDeductible: number
   /** A14: w aplikacji nie ma limitu IKZE dla tego roku – zwrot nie jest liczony. */
   noLimit?: boolean }
-export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: number; unrealized: number; ikzeExit: number; ikzeValue: number; net: number }
+export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: number
+  /** A15: symulacja – podatek, gdyby sprzedać wszystko dziś na zwykłym rachunku: 19% od zysku netto IKE i osobno OKI (strata jednego nie obniża drugiego), nie mniej niż 0. */
+  unrealized: number
+  /** A15: pozycje IKE/OKI bez wyceny – pominięte w `unrealized`. */
+  unpriced: number
+  ikzeExit: number; ikzeValue: number; net: number }
 
 /**
  * 5b. Ile dały opakowania. `hypo` = ten sam silnik, ale wszystkie rachunki jako zwykłe.
@@ -141,7 +154,8 @@ export interface Savings { years: SavingRow[]; realized: number; ikzeRefund: num
  * - IKZE: zwrot podatku z odliczenia wpłat po stawce `pitRate` – najwyżej od limitu roku (`jdg` = limit dla działalności);
  *   rok bez limitu w aplikacji nie daje zwrotu (A14); przelew przychodzący bez decyzji nie jest odliczany;
  *   to górna granica przy wystarczającym dochodzie, a status `jdg` z ustawień stosujemy do wszystkich lat,
- * - niezrealizowane: 19% od dodatnich zysków IKE/OKI; IKZE: 10% od wartości przy wypłacie (koszt).
+ * - niezrealizowane (A15): 19% od zysku NETTO pozycji z wyceną, liczonego osobno dla IKE i dla OKI, nie mniej niż 0
+ *   (na zwykłym rachunku strata jednej pozycji obniżyłaby podatek od zysku drugiej); IKZE: 10% od wartości przy wypłacie (koszt).
  */
 export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdings: { wrapper: string; value: number | null; gain: number | null }[], manual: ManualPaid = {}, jdg = false, marks: FlowMarks = {}): Savings {
   const ys = new Set<number>()
@@ -164,10 +178,12 @@ export function savings(real: TaxEngine, hypo: TaxEngine, pitRate: number, holdi
   })
   const realized = years.reduce((s, y) => s + y.sales + y.income, 0)
   const ikzeRefund = years.reduce((s, y) => s + y.ikzeRefund, 0)
-  const unrealized = RATE * holdings.filter(h => (h.wrapper === 'IKE' || h.wrapper === 'OKI') && (h.gain ?? 0) > 0).reduce((s, h) => s + h.gain!, 0)
+  const sheltered = holdings.filter(h => h.wrapper === 'IKE' || h.wrapper === 'OKI')
+  const unrealized = RATE * (['IKE', 'OKI'] as const).reduce((s, w) => s + Math.max(0, sheltered.filter(h => h.wrapper === w && h.gain !== null).reduce((x, h) => x + h.gain!, 0)), 0)
+  const unpriced = sheltered.filter(h => h.gain === null).length
   const ikzeValue = holdings.filter(h => h.wrapper === 'IKZE').reduce((s, h) => s + (h.value ?? 0), 0)
   const ikzeExit = IKZE_EXIT * ikzeValue
-  return { years, realized, ikzeRefund, unrealized, ikzeExit, ikzeValue, net: realized + ikzeRefund + unrealized - ikzeExit }
+  return { years, realized, ikzeRefund, unrealized, unpriced, ikzeExit, ikzeValue, net: realized + ikzeRefund + unrealized - ikzeExit }
 }
 
 /** Te same rachunki, ale wszystkie jako zwykłe – do policzenia podatku „gdyby nie opakowanie”. */
@@ -191,7 +207,7 @@ export function okiKind(cls: { assetClass: string; region: string; exposure: str
  * Roczny podatek OKI od średniej wartości. Założenie ostrożne: aktywa niekwalifikowane płacą od całej wartości
  * (przepisy opisywane niejednoznacznie), kwalifikowane – od nadwyżki ponad limity.
  */
-export function okiTax(avg: { inwestycyjne: number; bezpieczne: number; niekwalifikowane: number }, rate = OKI.assetTax[OKI.from]) {
+export function okiTax(avg: { inwestycyjne: number; bezpieczne: number; niekwalifikowane: number }, rate = OKI.firstRate) {
   // art. 26: zwolnienie części bezpiecznej do 25 tys. zł, części inwestycyjnej do reszty łącznego limitu 100 tys. zł.
   // Nadwyżka części bezpiecznej NIE korzysta z wolnego limitu części inwestycyjnej (#59).
   const safeIn = Math.min(Math.max(0, avg.bezpieczne), OKI.safeAvg)
@@ -210,6 +226,12 @@ export interface SimInput {
   pitRate: number         // stawka do zwrotu z IKZE
   okiQualified: boolean   // czy aktywo kwalifikuje się do zwolnienia w OKI
   exitTaxNow: number      // podatek przy sprzedaży pozycji ze zwykłego rachunku, żeby ją przenieść (zł)
+  /** A17: obecna wartość OKI (zł) – zajmuje limit 100 tys. zł przed symulowaną kwotą; przyjęta jako stała przez cały horyzont. */
+  okiNow?: number
+  /** A17: stopa referencyjna NBP (ułamek) do stawki OKI od 2028 r. – stała przez cały horyzont. */
+  refRate?: number
+  /** A17: rok kalendarzowy pierwszego roku symulacji (stawka OKI zależy od roku); domyślnie pierwszy rok OKI. */
+  startYear?: number
 }
 export interface SimRow { wrapper: Wrapper; net: number; tax: number; note: string }
 
@@ -226,11 +248,11 @@ function taxable(start: number, yearly: number, i: SimInput) {
 }
 
 /** Opakowanie bez podatku w trakcie; `drag` = podatek od wartości w danym roku (OKI). */
-function sheltered(start: number, yearly: number, i: SimInput, drag: (avg: number) => number = () => 0) {
+function sheltered(start: number, yearly: number, i: SimInput, drag: (avg: number, y: number) => number = () => 0) {
   let v = start, tax = 0
   for (let y = 0; y < i.years; y++) {
     if (y > 0) v += yearly
-    const nv = v * (1 + i.ret + i.div), t = drag((v + nv) / 2)
+    const nv = v * (1 + i.ret + i.div), t = drag((v + nv) / 2, y)
     v = nv - t; tax += t
   }
   return { v, tax }
@@ -243,16 +265,19 @@ export function simulate(i: SimInput): SimRow[] {
   const ike = sheltered(start, i.yearly, i)
   const ikze = sheltered(start, i.yearly, i)
   const refund = taxable(i.pitRate * start, i.pitRate * i.yearly, i)
-  const rate = OKI.assetTax[OKI.from]
-  const oki = sheltered(start, i.yearly, i, avg => rate * (i.okiQualified ? Math.max(0, avg - OKI.exemptAvg) : avg))
-  const pctTxt = (x: number) => String(+(x * 100).toFixed(2)).replace('.', ',') + '%'
+  const pctTxt = (x: number) => String(+(x * 100).toFixed(4)).replace('.', ',') + '%'
+  // A17: stawka zależy od roku; obecna wartość OKI zajmuje limit jako pierwsza, a symulowanej kwocie przypisujemy tylko przyrost podstawy
+  const first = Math.max(OKI.from, i.startYear ?? OKI.from), now = Math.max(0, i.okiNow ?? 0), over = (v: number) => Math.max(0, v - OKI.exemptAvg)
+  const rateOf = (y: number) => okiRate(first + y, i.refRate)
+  const oki = sheltered(start, i.yearly, i, (avg, y) => rateOf(y) * (i.okiQualified ? over(now + avg) - over(now) : avg))
+  const span = Math.max(1, i.years), rates = span > 1 && rateOf(0) !== rateOf(1) ? `${pctTxt(rateOf(0))} w ${first} r., potem ${pctTxt(rateOf(1))}` : pctTxt(rateOf(0))
   return [
     { wrapper: 'Zwykły', net: z.net, tax: z.tax, note: 'Belka od dywidend co roku i od zysku przy sprzedaży' },
     { wrapper: 'IKE', net: ike.v, tax: i.exitTaxNow, note: 'bez podatku przy wypłacie po 60. roku życia' },
     { wrapper: 'IKZE', net: ikze.v * (1 - IKZE_EXIT) + refund.net, tax: i.exitTaxNow + IKZE_EXIT * ikze.v + refund.tax - i.pitRate * (start + i.yearly * Math.max(0, i.years - 1)),
       note: `zwrot ${pctTxt(i.pitRate)} od wpłat inwestowany na zwykłym rachunku; 10% przy wypłacie po 65. roku życia` },
     { wrapper: 'OKI', net: oki.v, tax: i.exitTaxNow + oki.tax,
-      note: i.okiQualified ? `bez Belki; ${pctTxt(rate)} od średniej wartości ponad ${OKI.exemptAvg / 1000} tys. zł` : `aktywo niekwalifikowane: ${pctTxt(rate)} wartości co roku (założenie ostrożne)` },
+      note: i.okiQualified ? `bez Belki; ${rates} od średniej wartości ponad ${OKI.exemptAvg / 1000} tys. zł${now > 0 ? ' (razem z obecnym OKI)' : ''}` : `aktywo niekwalifikowane: ${rates} wartości co roku (założenie ostrożne)` },
   ]
 }
 

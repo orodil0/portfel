@@ -22,7 +22,7 @@ import { costKey } from '../core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from '../core/view'
 import { closedPositions, currencyExposure } from '../core/exposure'
 import { CLS_VERIFIED } from '../core/classify'
-import type { Performance } from '../core/performance'
+import type { Performance, XirrReason } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
 import { GOTO_POSITION } from '../ui/ResultMap'
@@ -226,7 +226,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
               <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td><td className="r" data-col="udzial">{share(a.value)}</td>
               <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td>
-              <td className={'r ' + sign(a.gain)} data-col="zysk-pc">{a.gain === null ? <span className="muted">—</span> : <>{pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
+              <td className={'r ' + sign(a.gain)} data-col="zysk-pc">{a.gain === null ? <span className="muted">—</span> : <>{a.gainPct === null && !(a.cost > 0) ? <span className="muted" data-no-cost title="koszt 0 zł (przydział lub wydzielenie)">— <span className="small">koszt 0 zł</span></span> : pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
               {(() => { const b = back.get(a.key)!; return <td className="r" data-col="zwrot-dywidendy">{b.pct === null || Math.abs(b.net) < 0.005 ? <span className="muted">—</span>
                 : <>{pc1(b.pct)}<div className="muted small">{b.mixed ? 'w tym wypłaty z dnia sprzedaży lub wcześniejsze · ' : b.pct >= 100 ? 'dywidendy ≥ koszt · ' : ''}{zl(b.net)}</div></>}</td> })()}</tr>) })}
           {cash.length > 0 && <tr id="wolne-srodki"><td><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</td>
@@ -484,7 +484,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
           : p.uncosted ? <div className="kpi hl" data-uncosted-kpi><span>Wynik</span><b>—</b><span className="muted"><a href="#sprzedaz-bez-zakupu">sprzedaż bez zakupu: {p.uncosted} ›</a></span></div>
           : <div className="kpi hl"><span>{p.result < 0 ? 'Wynik' : 'Zysk'}{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
-        <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted">XIRR: uwzględnia, kiedy wpłacałeś</span></div>
+        <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted" data-xirr-note>{p.xirr === null && p.xirrReason ? XIRR_WHY[p.xirrReason] : 'XIRR: uwzględnia, kiedy wpłacałeś'}</span></div>
       </div>
       <UncostedSales m={m} keep={keep} effect={`wynik, procent i stopa roczna nie są pokazywane – wartość minus wpłaty netto (${zl(p.result)}) zawiera cały przychód z tych sztuk jako zysk.`} />
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
@@ -495,7 +495,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
           <td className="l">{m.engine.label(a)} · {m.engine.wrapper(a)}</td><td className="r">{zl(q.paidIn)}</td><td className="r">{zl(paidOut(q))}</td><td className="r">{zl(q.netInvested)}</td>
           <td className="r">{zl(tr)}{(() => { const c = accountCurrency(m.accounts.get(a), m.tx), r = c && c !== 'PLN' ? rateNow(m, c) : null; return r ? <div className="muted">{inCcy(tr / r, c!)}</div> : null })()}{q.untracked > 0 && <div className="muted">+ {zl(q.untracked)} poza wynikiem</div>}</td>
           <td className={'r ' + (q.incomplete || q.uncosted ? '' : sign(q.result))}>{q.incomplete ? <span className="muted" title="Bez ceny nie znamy wartości pozycji, więc wyniku nie da się policzyć">brak ceny {q.incomplete} poz.</span> : q.uncosted ? <span className="muted" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc wyniku nie da się policzyć">sprzedaż bez zakupu: {q.uncosted}</span> : q.paidIn > 0 ? zl(q.result) : '—'}</td>
-          <td className={'r ' + sign(q.xirr)}>{q.xirr === null ? '—' : pct(q.xirr * 100)}</td></tr> })}
+          <td className={'r ' + sign(q.xirr)} title={q.xirr === null && q.xirrReason ? XIRR_WHY[q.xirrReason] : undefined}>{q.xirr === null ? (q.xirrReason ? <span className="muted">— <span className="small">{q.xirrReason}</span></span> : '—') : pct(q.xirr * 100)}</td></tr> })}
       </tbody></table><p className="small muted">Przelew własny liczy się na rachunku jako wpłata lub wypłata. Gdy w widoku są obie strony, w sumie się znoszą.</p></div>}
       <details className="small" open={!p.incomplete}><summary>Skąd ten wynik{p.incomplete > 0 ? ' (niepełny – bez pozycji bez ceny)' : p.uncosted > 0 && ' (niepełny – sprzedaż bez znanego kosztu)'}</summary>
         <SplitSection id="rozbicie-kapital" title="Kapitał" note="wpłaty i wypłaty to nie zysk"
@@ -524,6 +524,12 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
 }
 
 
+/** A16: powód braku stopy rocznej – pokazywany zamiast pustego pola. */
+export const XIRR_WHY: Record<XirrReason, string> = {
+  'za mało przepływów': 'nie da się policzyć: za mało przepływów (potrzebna wpłata i wartość)',
+  'okres krótszy niż dzień': 'nie da się policzyć: okres krótszy niż dzień',
+  'poza zakresem': 'nie da się policzyć: stopa poza zakresem (ponad 1 000 000% rocznie)',
+}
 function OpeningBanner({ m, rows }: { m: Model; rows: ReconRow[] }) {
   const [open, setOpen] = useState(false)
   const accounts = [...new Set(rows.map(r => r.account))]
