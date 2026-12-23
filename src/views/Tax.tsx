@@ -78,11 +78,11 @@ export function TaxView({ m }: { m: Model }) {
           <div key={k} className="row"><div><b>{sym}</b> <span className="muted small">{acc}</span>{uncSym.has(k) && <span className="small warn"> · koszt części sztuk nieznany</span>}</div><b className={uncSym.has(k) ? '' : sign(v)}>{uncSym.has(k) && '≤ '}{zl(v)}</b></div>) })}</div></div>
       {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
-          <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}, {zl(i.amount)}</li>)}</ul></div>}
+          <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}{i.note && ` (${i.note})`}, {zl(i.amount)}</li>)}</ul></div>}
         {dv.length > 0 && <div className="scroll"><table className="t small collapse"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
           <tbody>{dvSort.rows.map(d => <ExpandRow key={d.account + d.symbol} name={symLabel(d.symbol)} summary={<>netto {zl(d.gross - d.wht)}</>}><td data-label="Brutto">{n2(d.gross)}</td><td data-label="Pobrany">{n2(d.wht)}</td>
             <td data-label="Źródło">{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
-              <option value="">{d.source === null ? 'do potwierdzenia' : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
+              <option value="">{d.source === null ? (d.basis === 'brak danych' ? 'do potwierdzenia' : `do potwierdzenia (${d.basis})`) : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
             <td data-label="Dopłata">{d.due === null ? '?' : n2(d.due)}</td></ExpandRow>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
