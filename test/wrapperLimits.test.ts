@@ -118,3 +118,55 @@ describe('A06: kolejność wpłat IKE i IKZE zależy od stawki i horyzontu', () 
     expect(a[0].amount).toBeCloseTo(10000)
   })
 })
+
+/** #195 wariant B: zapisana decyzja o przelewie ma pierwszeństwo przed podpowiedzią pary; para w tej samej walucie wymaga dwóch rachunków. */
+describe('#195: decyzja o wpłacie nie znika po dopisaniu podobnego wypływu', () => {
+  const day = (n: number) => `2026-02-${String(1 + n).padStart(2, '0')}`
+  const marks = { 'id:1': 'wpłata' as const }
+  for (const [w, key, other] of [['IKE', 'B|2', 'B|4'], ['IKZE', 'B|3', 'B|5']] as const) for (const n of [1, 3, 4]) {
+    it(`${w}: wpływ 5000 oznaczony „wpłata” i wypływ 5000 z tego samego rachunku ${n} dni później – wpłacono 5000 zł, decyzja widoczna`, () => {
+      const tx: Tx[] = [{ ...base, account: key, date: day(0), type: 'TRANSFER', amount: 5000 }, { ...base, account: key, date: day(n), type: 'TRANSFER', amount: -5000 }]
+      const e = engine(tx)
+      expect(row(e, w, 2026, marks)).toMatchObject({ paid: 5000, pending: 0 })
+      expect(wrapperFlows(e, w, 2026, marks)).toEqual([{ key: 'id:1', date: day(0), account: key, label: key, pln: 5000, kind: 'przelew', mark: 'wpłata' }])
+      if (w === 'IKZE') expect(sv(e, tx, marks).ikzeRefund).toBeCloseTo(600)
+      // bez decyzji: ten sam rachunek to nie para – przelew czeka na potwierdzenie i liczy się do limitu
+      expect(row(e, w, 2026)).toMatchObject({ paid: 5000, pending: 1 })
+    })
+    it(`${w}: wypływ 5000 z INNEGO rachunku tego opakowania ${n} dni później – decyzja zostaje, a przy przelewie ${n <= 3 ? 'jest' : 'nie ma'} informacji o możliwej parze`, () => {
+      const all = new Map([...accounts, ['B|5', acc('B|5', 'IKZE')]])
+      const e = new TaxEngine([{ ...base, account: key, date: day(0), type: 'TRANSFER', amount: 5000 }, { ...base, account: other, date: day(n), type: 'TRANSFER', amount: -5000 }].map((t, i) => ({ id: i + 1, ...t })) as Tx[], all, fx, new Map(), [])
+      const f = wrapperFlows(e, w, 2026, marks)
+      expect(f).toMatchObject([{ key: 'id:1', mark: 'wpłata', pln: 5000 }])
+      expect(f[0].pair).toEqual(n <= 3 ? { date: day(n), label: other, pln: 5000 } : undefined)
+      expect(contributions(e, 2026, false, {}, marks).find(r => r.wrapper === w)).toMatchObject({ paid: 5000, pending: 0 })
+      // poprawienie błędnego oznaczenia: bez decyzji obie strony łączą się w przelew wewnętrzny (do 3 dni)
+      expect(wrapperFlows(e, w, 2026)).toHaveLength(n <= 3 ? 0 : 1)
+    })
+  }
+
+  it('dwa podobne wpływy na podkonto 1 (pierwszy oznaczony „wpłata”) i wypływ z podkonta 2: wpłata zostaje z decyzją, parę tworzy drugi wpływ', () => {
+    const e = engine([
+      { ...base, account: 'B|2', date: '2026-02-01', type: 'TRANSFER', amount: 5000 },
+      { ...base, account: 'B|2', date: '2026-02-02', type: 'TRANSFER', amount: 5000 },
+      { ...base, account: 'B|4', date: '2026-02-02', type: 'TRANSFER', amount: -5000 }])
+    expect(wrapperFlows(e, 'IKE', 2026, marks)).toEqual([{ key: 'id:1', date: '2026-02-01', account: 'B|2', label: 'B|2', pln: 5000, kind: 'przelew', mark: 'wpłata' }])
+    expect(row(e, 'IKE', 2026, marks)).toMatchObject({ paid: 5000, pending: 0 })
+  })
+
+  it('oznaczona wpłata na podkonto 1, potem prawdziwy transfer 1 → 2: wpłacono 5000 zł, transfer wewnętrzny bez pytania', () => {
+    const e = engine([
+      { ...base, account: 'B|2', date: '2026-02-01', type: 'TRANSFER', amount: 5000 },
+      { ...base, account: 'B|2', date: '2026-02-02', type: 'TRANSFER', amount: -5000 },
+      { ...base, account: 'B|4', date: '2026-02-02', type: 'TRANSFER', amount: 5000 }])
+    expect(wrapperFlows(e, 'IKE', 2026, marks)).toMatchObject([{ key: 'id:1', mark: 'wpłata' }])
+    expect(wrapperFlows(e, 'IKE', 2026, marks)[0].pair).toBeUndefined()
+    expect(row(e, 'IKE', 2026, marks)).toMatchObject({ paid: 5000, pending: 0 })
+  })
+
+  it('przeniesienie z innej instytucji też zostaje po podobnym wypływie: 0 zł do limitu, decyzja widoczna', () => {
+    const e = engine([{ ...base, account: 'B|2', date: '2026-02-01', type: 'TRANSFER', amount: 5000 }, { ...base, account: 'B|2', date: '2026-02-02', type: 'TRANSFER', amount: -5000 }])
+    expect(wrapperFlows(e, 'IKE', 2026, { 'id:1': 'przeniesienie' })).toMatchObject([{ key: 'id:1', mark: 'przeniesienie' }])
+    expect(row(e, 'IKE', 2026, { 'id:1': 'przeniesienie' })).toMatchObject({ paid: 0, pending: 0 })
+  })
+})

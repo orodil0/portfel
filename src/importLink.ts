@@ -14,12 +14,13 @@ import { db, getMeta, setMeta } from './db'
 import { applyOpening, buildModel, editTx, readModelData, type ModelData, type TxEdit } from './model'
 import { performance } from './core/performance'
 import { openingChanges, type OpeningChanges } from './core/opening'
+import { undoneAfter, type UndoneMap } from './core/undone'
 import type { Account, Snapshot, Tx } from './core/types'
 
 /** Zapisane powiązanie rachunku z pliku z rachunkiem docelowym. `opening` – bilans otwarcia rachunku docelowego powstał przy tym dopisaniu. */
 export interface ImportLink { from: string; to: string; at: string; batches: string[]; opening?: boolean }
 export const LINKS_KEY = 'importLinks'
-/** Rachunek z pliku → rachunek, z którego cofnięto dopisanie (meta, w kopii): kolejny import pyta o zbieżne wpisy, które tam zostały. */
+/** Rachunek z pliku → rachunki, z których cofnięto dopisanie (meta, w kopii, src/core/undone.ts): kolejny import pyta o zbieżne wpisy, które tam zostały. */
 export const UNDONE_KEY = 'importUndone'
 
 async function valueOf(data: ModelData, today: string): Promise<number> {
@@ -134,6 +135,24 @@ export interface UndoPreview {
   openingOps: number; openingStays: number; openingAdjusted: boolean; edits: number; kept: number
   /** Odcisk planu – odsyłany przy zatwierdzeniu. */
   print: string
+  /**
+   * #72: rachunek docelowy ma ręczny stan i operacje, ale nie ma bilansu otwarcia (dopisanie bez bilansu albo zapis przerwany
+   * w starszej wersji) – pozycje stanu spoza historii nie wchodzą do sumy, a cofnięcie bez zaznaczania tego nie zmienia.
+   * Wycenę przywraca „Utwórz bilans”: `items` – wpisy, które doda (różnice między stanem a historią na dzień stanu, po korektach),
+   * `after` – wartość portfela po jego utworzeniu. Sam podgląd niczego nie zapisuje.
+   */
+  balance?: { asOf: string; after: number; items: BalanceItem[] }
+}
+export interface BalanceItem { name: string; /** Liczba sztuk; brak dla wolnych środków. */ quantity?: number; value: number; currency: string }
+/** Wpisy, które dodałby „Utwórz bilans” na rachunku z ręcznym stanem i operacjami bez bilansu; null – nie dotyczy albo nic do dodania. */
+export function missingOpening(account: string, tx: Tx[], snap: Snapshot | undefined, edits: Edits = {}): { changes: OpeningChanges; items: BalanceItem[] } | null {
+  const mine = tx.filter(t => t.account === account)
+  if (!snap || !mine.length || mine.some(t => t.source === 'opening')) return null
+  const changes = openingChanges(snap, editTx(tx, { settings: { txEdits: edits } }), true)
+  if (!changes.add.length) return null
+  const name = (symbol?: string) => snap.positions.find(p => p.symbol === symbol)?.name ?? symbol ?? ''
+  return { changes, items: changes.add.map(t => (t.type === 'BUY' ? { name: name(t.symbol), quantity: t.quantity, value: t.quantity * t.price, currency: t.currency }
+    : { name: 'wolne środki', value: t.amount, currency: t.currency })) }
 }
 const view = (link: ImportLink, p: UndoPlan, pick: number[], edits: Edits) => {
   const item = (t: Tx): UndoItem => ({ id: t.id!, text: opText(t), file: t.file })
@@ -153,7 +172,9 @@ export async function previewUndo(from: string, to: string, pick: number[] = [])
   const gone = new Set([...p.remove, ...p.openingRemoved].map(t => t.id!))
   const tx = data.tx.filter(t => !gone.has(t.id!))
   const settings = { ...data.settings, txEdits: Object.fromEntries(Object.entries(edits).filter(([id]) => !p.edits.includes(id))) }
-  return { now: await valueOf(data, today), after: await valueOf({ ...data, settings, tx: p.opening ? withOpening(tx, p.opening) : tx }, today), ...view(link, p, pick, edits) }
+  const snap = data.snapshots.find(x => x.account === to), miss = missingOpening(to, data.tx, snap, edits)
+  return { now: await valueOf(data, today), after: await valueOf({ ...data, settings, tx: p.opening ? withOpening(tx, p.opening) : tx }, today), ...view(link, p, pick, edits),
+    ...(miss ? { balance: { asOf: snap!.asOf, after: await valueOf({ ...data, tx: withOpening(data.tx, miss.changes) }, today), items: miss.items } } : {}) }
 }
 
 /** Dane zmieniły się od wyświetlenia podglądu: nic nie zapisano, potrzebny jest nowy podgląd i nowa decyzja. */
@@ -168,8 +189,8 @@ export class UndoPlanChanged extends Error {
  * Cofa samo powiązanie według ZATWIERDZONEGO planu: w transakcji plan jest liczony od nowa i porównywany z odciskiem z podglądu.
  * Przy różnicy (inna karta dodała, usunęła albo zmieniła operację, bilans, korektę) nic nie jest zapisywane – UndoPlanChanged.
  * Usuwa operacje z planu, ich korekty, bilans utworzony przy dopisaniu (gdy nic innego na rachunku nie zostaje) i zapamiętane
- * przypisanie. Ręczny stan, pozostałe operacje i rachunki zostają. Zapamiętuje dawny cel, żeby kolejny import tego pliku
- * wskazał zbieżne wpisy pozostawione na rachunku.
+ * przypisanie. Ręczny stan, pozostałe operacje i rachunki zostają. Dopisuje dawny cel do listy, żeby kolejny import tego pliku
+ * wskazał zbieżne wpisy pozostawione na każdym z rachunków, z których cofano dopisanie.
  */
 export async function undoImportLink(from: string, to: string, pick: number[], print: string): Promise<{ removed: number; opening: number; left: number }> {
   let out = { removed: 0, opening: 0, left: 0 }
@@ -188,7 +209,8 @@ export async function undoImportLink(from: string, to: string, pick: number[], p
     if (aliases[from] === to) { const { [from]: _gone, ...keep } = aliases; await setMeta('accountAliases', keep) }
     const ch = await getMeta<{ aliasKept?: string[]; skipped?: string[] }>('importChoices', {})
     if (ch.aliasKept?.includes(from)) await setMeta('importChoices', { aliasKept: ch.aliasKept.filter(k => k !== from), skipped: ch.skipped ?? [] })
-    await setMeta(UNDONE_KEY, { ...(await getMeta<Record<string, string>>(UNDONE_KEY, {})), [from]: to })
+    const undone = await getMeta<UndoneMap>(UNDONE_KEY, {})
+    await setMeta(UNDONE_KEY, { ...undone, [from]: undoneAfter(undone[from], to) }) // każdy dawny cel zostaje – kolejne cofnięcie nie nadpisuje poprzedniego
     const gone = new Set(p.remove.map(t => t.id!))
     out = { removed: p.remove.length, opening: p.openingRemoved.length, left: p.uncertain.filter(t => !gone.has(t.id!)).length }
   })

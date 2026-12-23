@@ -6,6 +6,7 @@
 import { validConfirmation, validEntry } from './capital'
 import { editProblems, splitCash, txProblems } from './validate'
 import { lossProblems } from './losses'
+import { validUndone } from './undone'
 
 export const BACKUP_VERSION = 2
 
@@ -48,8 +49,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   importChoices: v => isObj(v) && ['aliasKept', 'skipped'].every(k => Array.isArray((v as any)[k]) && (v as any)[k].every((x: unknown) => typeof x === 'string')),
   /** #71: powiązania rachunku z pliku z rachunkiem docelowym – do cofnięcia samego dopisania. */
   importLinks: v => Array.isArray(v) && v.every(x => isObj(x) && typeof (x as any).from === 'string' && typeof (x as any).to === 'string' && typeof (x as any).at === 'string' && Array.isArray((x as any).batches)),
-  /** #71: rachunek z pliku → rachunek, z którego cofnięto dopisanie; kolejny import wskazuje zbieżne wpisy, które tam zostały. */
-  importUndone: mapOf(x => typeof x === 'string'),
+  /** #71: rachunek z pliku → rachunki, z których cofnięto dopisanie (lista; starsza kopia: jeden rachunek jako napis); kolejny import wskazuje zbieżne wpisy, które tam zostały. */
+  importUndone: mapOf(validUndone),
   /** Data zakupu wpisana dla pozycji z raportu (rachunek§symbol → RRRR-MM-DD). */
   reportDates: mapOf(x => typeof x === 'string'),
   /** Korekty wpisów z importu XTB (extId → zmienione pola); przetrwają ponowny import. */
