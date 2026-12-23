@@ -9,6 +9,8 @@
  * - Wpis „zeznanie” (kwota z PIT-38, np. obejmująca innych brokerów) zastępuje kandydata z historii i jest potwierdzony z definicji.
  * - Łańcuch liczony rok po roku, najstarsza strata pierwsza (wcześniej wygasa). Kwoty faktycznie odliczone w złożonych
  *   zeznaniach (`filed`) mają pierwszeństwo przed wyliczeniem.
+ * - Strata już rozliczona w zeznaniach (w całości: `settled`, w części: kwota w `filed` albo `usedUnknown`) nie jest odliczana drugi raz:
+ *   rozliczona część nie obniża podatku w żadnym wyliczeniu (PIT-38, symulacja sprzedaży, optymalizacja – wszystkie korzystają z tego łańcucha).
  * Szacunek, nie doradztwo podatkowe.
  */
 import type { Loss } from './types'
@@ -37,6 +39,8 @@ export interface LossItem {
   oneOff?: { year: number; amount: number }
   filed?: Record<number, number>
   usedUnknown: number
+  /** Rozliczona w całości: bez roku – wcześniej, w nieznanych latach; z rokiem – resztę odliczono w zeznaniu za ten rok. */
+  settledAll?: { year?: number }
 }
 
 /**
@@ -48,9 +52,11 @@ export function lossItems(rows: Loss[], candidates: Map<number, number>, assumeC
   const out: LossItem[] = []
   for (const year of new Set([...saved.keys(), ...candidates.keys()])) {
     const row = saved.get(year), cand = candidates.get(year)
-    const extras = { oneOff: row?.oneOff, filed: row?.filed, usedUnknown: Math.max(0, row?.usedUnknown ?? 0) }
+    const extras = { oneOff: row?.oneOff, filed: row?.filed, usedUnknown: Math.max(0, row?.usedUnknown ?? 0), ...(row?.settled?.all ? { settledAll: { year: row.settled.year } } : {}) }
     if (row?.origin === 'zeznanie') { if (row.amount >= MIN_LOSS) out.push({ year, amount: r2(row.amount), origin: 'zeznanie', confirmed: true, ...extras }); continue }
     if (cand === undefined || cand < MIN_LOSS) continue
+    // strata oznaczona jako rozliczona w całości nie czeka na potwierdzenie: nic z niej nie zostaje, także po zmianie kwoty w historii
+    if (row?.settled?.all) { out.push({ year, amount: r2(cand), origin: 'aplikacja', confirmed: true, ...extras }); continue }
     const ok = row?.confirmedAmount !== undefined && Math.abs(row.confirmedAmount - cand) <= CONFIRM_TOLERANCE
     out.push({ year, amount: r2(cand), origin: 'aplikacja', confirmed: assumeConfirmed || ok,
       ...(row?.confirmedAmount !== undefined && !ok ? { changedFrom: row.confirmedAmount } : {}), ...extras })
@@ -73,12 +79,19 @@ export interface LossChain {
  * Łańcuch odliczeń do roku `upTo` włącznie. `income(t)` – dochód ze zbycia w roku t przed odliczeniem strat (może być ujemny).
  * W roku t dostępne są potwierdzone straty z lat t−5…t−1. Limit jednej straty w roku: przy wybranym odliczeniu jednorazowym
  * w tym roku min(kwota jednorazowa, 5 mln, pozostało), w innym roku min(50% straty, pozostało). Suma ≤ max(0, dochód).
- * Rok, dla którego wpisano kwoty z zeznania (`filed`), przyjmuje dokładnie te kwoty; strata bez wpisu w takim roku = 0.
+ * Strata z kwotą z zeznania za rok t (`filed`) albo rozliczona do końca w roku t przyjmuje dokładnie tę kwotę; pozostałe straty
+ * liczone są z dochodu, który po tych kwotach został.
  */
 export function lossChain(items: LossItem[], income: (t: number) => number, upTo: number): LossChain {
   const use = new Map<string, number>(), warn = new Map<number, string[]>(), total = new Map<number, number>()
   const k = (y: number, t: number) => `${y}:${t}`
-  const before = (i: LossItem, t: number) => { let s = i.usedUnknown; for (let y = i.year + 1; y < t; y++) s += use.get(k(i.year, y)) ?? 0; return s }
+  const before = (i: LossItem, t: number) => {
+    let s = i.usedUnknown
+    for (let y = i.year + 1; y < t; y++) s += use.get(k(i.year, y)) ?? 0
+    // rozliczona w całości: bez roku – od początku nic nie zostaje; z rokiem – nic nie zostaje po tym roku
+    if (i.settledAll && (i.settledAll.year === undefined || i.settledAll.year < t)) s = Math.max(s, i.amount)
+    return s
+  }
   const live = items.filter(i => i.confirmed)
   const first = Math.min(...live.map(i => i.year), upTo)
   for (let t = first + 1; t <= upTo; t++) {
@@ -86,25 +99,29 @@ export function lossChain(items: LossItem[], income: (t: number) => number, upTo
     if (!avail.length) continue
     const room0 = Math.max(0, income(t)), notes: string[] = []
     let sum = 0
-    if (avail.some(i => i.filed?.[t] !== undefined)) {
-      for (const i of avail) {
-        const v = Math.max(0, i.filed?.[t] ?? 0), left = Math.max(0, i.amount - before(i, t))
-        if (i.oneOff?.year === t) notes.push(`strata z ${i.year} r.: dla ${t} r. wpisano kwotę z zeznania – wybrane odliczenie jednorazowe nie jest stosowane`)
-        if (v > left + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza pozostałą część straty`)
-        else if (v > 0.5 * i.amount + 0.005 && v > 0) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza 50% straty (odliczenie jednorazowe?)`)
-        if (v) use.set(k(i.year, t), r2(v))
-        sum += v
-      }
-      if (sum > room0 + 0.005) notes.push(`odliczenia z zeznania za ${t} r. przekraczają dochód z historii w aplikacji`)
-    } else {
-      let room = room0
-      for (const i of avail) {
-        if (room <= 0) break
-        const left = Math.max(0, i.amount - before(i, t))
-        const limit = i.oneOff?.year === t ? Math.min(i.oneOff.amount, ONE_OFF_MAX, left) : Math.min(0.5 * i.amount, left)
-        const take = r2(Math.max(0, Math.min(limit, room)))
-        if (take) { use.set(k(i.year, t), take); room -= take; sum += take }
-      }
+    // 1) kwoty znane z zeznań: wpisane odliczenie za ten rok albo „resztę rozliczono w tym roku” – brane dokładnie
+    const fixed = new Set<LossItem>()
+    for (const i of avail) {
+      const left = Math.max(0, i.amount - before(i, t)), closing = i.settledAll?.year === t
+      if (i.filed?.[t] === undefined && !closing) continue
+      fixed.add(i)
+      const v = closing ? left : Math.max(0, i.filed![t])
+      if (i.oneOff?.year === t) notes.push(`strata z ${i.year} r.: dla ${t} r. wpisano kwotę z zeznania – wybrane odliczenie jednorazowe nie jest stosowane`)
+      if (v > left + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza pozostałą część straty`)
+      else if (v > 0.5 * i.amount + 0.005) notes.push(`strata z ${i.year} r.: kwota z zeznania za ${t} r. przekracza 50% straty (odliczenie jednorazowe?)`)
+      if (v) use.set(k(i.year, t), r2(v))
+      sum += v
+    }
+    if (sum > room0 + 0.005) notes.push(`odliczenia z zeznania za ${t} r. przekraczają dochód z historii w aplikacji`)
+    // 2) pozostałe straty: wyliczenie z dochodu, który został po kwotach z zeznań, najstarsza pierwsza
+    let room = room0 - sum
+    for (const i of avail) {
+      if (room <= 0) break
+      if (fixed.has(i)) continue
+      const left = Math.max(0, i.amount - before(i, t))
+      const limit = i.oneOff?.year === t ? Math.min(i.oneOff.amount, ONE_OFF_MAX, left) : Math.min(0.5 * i.amount, left)
+      const take = r2(Math.max(0, Math.min(limit, room)))
+      if (take) { use.set(k(i.year, t), take); room -= take; sum += take }
     }
     total.set(t, r2(sum))
     if (notes.length) warn.set(t, notes)
@@ -131,6 +148,11 @@ export function lossProblems(l: Record<string, any>): string[] {
       if (o.amount > ONE_OFF_MAX) out.push('odliczenie jednorazowe przekracza 5 000 000 zł')
       if (Number.isInteger(l.year) && (o.year < l.year + 1 || o.year > l.year + CARRY_YEARS)) out.push(`odliczenie jednorazowe poza latami ${l.year + 1}–${l.year + CARRY_YEARS}`)
     }
+  }
+  if (l.settled !== undefined) {
+    const st = l.settled
+    if (!st || typeof st !== 'object' || st.all !== true || (st.year !== undefined && !Number.isInteger(st.year))) out.push('strata rozliczona: błędny zapis')
+    else if (st.year !== undefined && Number.isInteger(l.year) && (st.year < l.year + 1 || st.year > l.year + CARRY_YEARS)) out.push(`strata rozliczona: rok poza latami ${l.year + 1}–${l.year + CARRY_YEARS}`)
   }
   if (l.filed !== undefined) {
     if (!l.filed || typeof l.filed !== 'object' || Array.isArray(l.filed)) out.push('odliczenia z zeznań: błędny zapis')

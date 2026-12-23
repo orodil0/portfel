@@ -202,3 +202,78 @@ describe('A02: kopia zapasowa przyjmuje stary i nowy format strat', () => {
     expect(bad).toThrow(/poza latami 2026–2030/)
   })
 })
+
+describe('strata już rozliczona w złożonym zeznaniu nie obniża podatku drugi raz', () => {
+  const filedLoss = (year: number, amount: number, extra: Partial<Loss> = {}): Loss => ({ year, amount, origin: 'zeznanie', ...extra })
+
+  it('zgłoszenie właściciela: strata 8000 zł z 2024 r. rozliczona już w zeznaniu za 2025 r. (w historii aplikacji 2025 r. bez dochodu) – bez oznaczenia aplikacja odlicza 4000 zł w 2026 r., po oznaczeniu „w całości” 0 zł i podatek 1900 zł', () => {
+    const tx = result(2026, 10000)
+    expect(engine(tx, [filedLoss(2024, 8000)]).pit38(2026)).toMatchObject({ lossDeduction: 4000, taxSales: 1140 })
+    const e = engine(tx, [filedLoss(2024, 8000, { settled: { all: true } })])
+    expect(e.pit38(2026)).toMatchObject({ lossDeduction: 0, base: 10000, taxSales: 1900, lossPending: [], lossWarnings: [] })
+    expect(e.pit38(2026).lossUsage).toEqual([{ lossYear: 2024, amount: 8000, origin: 'zeznanie', usedThisYear: 0, usedBefore: 8000, left: 0, expiresAfter: 2029 }])
+    expect(e.lossTable(2026)).toMatchObject([{ lossYear: 2024, left: 0, usedBefore: 8000, settledAll: {}, confirmed: true }])
+    expect(e.lossTable(2026)[0].oneOffEffect).toBeUndefined()
+  })
+
+  it('rozliczona w całości w zeznaniu za wskazany rok: resztę widać jako odliczenie tamtego roku, potem nic nie zostaje', () => {
+    const e = engine([...result(2025, 10000), ...result(2026, 10000)], [filedLoss(2024, 8000, { settled: { all: true, year: 2025 } })])
+    expect(e.pit38(2025)).toMatchObject({ lossDeduction: 8000, base: 2000 })
+    expect(e.pit38(2025).lossWarnings.join(' ')).toMatch(/przekracza 50% straty/) // całość w jednym roku = odliczenie jednorazowe
+    expect(e.pit38(2026)).toMatchObject({ lossDeduction: 0, taxSales: 1900 })
+    // strata odliczana wcześniej przez aplikację: w roku zamknięcia zostaje tylko reszta
+    const two = engine([...result(2024, 3000), ...result(2025, 10000), ...result(2026, 10000)], [filedLoss(2023, 8000, { settled: { all: true, year: 2025 } })])
+    expect([2024, 2025, 2026].map(y => two.pit38(y).lossDeduction)).toEqual([3000, 5000, 0])
+  })
+
+  it('rozliczona w części bez roku: do odliczenia zostaje tylko reszta (3000 zł z 8000 → w 2026 r. 4000 zł, zostaje 1000 zł; 6000 zł z 8000 → w 2026 r. 2000 zł)', () => {
+    const tx = result(2026, 10000)
+    const a = engine(tx, [filedLoss(2024, 8000, { usedUnknown: 3000 })]).pit38(2026)
+    expect([a.lossDeduction, a.lossUsage[0].usedBefore, a.lossUsage[0].left]).toEqual([4000, 3000, 1000])
+    const b = engine(tx, [filedLoss(2024, 8000, { usedUnknown: 6000 })]).pit38(2026)
+    expect([b.lossDeduction, b.lossUsage[0].left]).toEqual([2000, 0])
+  })
+
+  it('rozliczona w części w zeznaniu za 2025 r.: kwota z zeznania dla tej straty, a druga strata liczona z dochodu, który został (nie zeruje się)', () => {
+    const e = engine([...result(2025, 6000), ...result(2026, 10000)], [filedLoss(2023, 4000), filedLoss(2024, 8000, { filed: { 2025: 3000 } })])
+    const p = e.pit38(2025)
+    expect(p.lossDeduction).toBe(5000)
+    expect(p.lossUsage.map(u => [u.lossYear, u.usedThisYear])).toEqual([[2023, 2000], [2024, 3000]])
+    // 2026: strata 2023 – zostało 2000 (limit 2000), strata 2024 – zostało 5000 (limit 4000)
+    expect(e.pit38(2026).lossUsage.map(u => [u.lossYear, u.usedThisYear, u.left])).toEqual([[2023, 2000, 0], [2024, 4000, 1000]])
+  })
+
+  it('strata z historii oznaczona jako rozliczona nie czeka na „Uwzględnij” – także po zmianie kwoty przez import', () => {
+    const tx = [...result(2024, -8000), ...result(2026, 10000)]
+    const row: Loss = { year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000, settled: { all: true } }
+    expect(engine(tx, [row]).pit38(2026)).toMatchObject({ lossDeduction: 0, taxSales: 1900, lossPending: [] })
+    const changed = engine([...tx, ...result(2024, 500, 'Test|1', 'b')], [row])
+    expect(changed.lossCandidates().get(2024)).toBe(7500)
+    expect(changed.pit38(2026)).toMatchObject({ lossDeduction: 0, lossPending: [] })
+    // rozliczona częściowo: zmiana kwoty wymaga ponownego potwierdzenia jak zwykle
+    const part: Loss = { year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000, usedUnknown: 3000 }
+    expect(engine(tx, [part]).pit38(2026).lossDeduction).toBe(4000)
+    expect(engine([...tx, ...result(2024, 500, 'Test|1', 'b')], [part]).pit38(2026)).toMatchObject({ lossDeduction: 0, lossPending: [{ year: 2024, amount: 7500, changedFrom: 8000 }] })
+  })
+
+  it('symulacja sprzedaży i optymalizacja (harvest) nie korzystają z rozliczonej straty; symulacja „gdyby wszystko było zwykłe” też nie', () => {
+    const tx = result(2026, 10000), losing = { wrapper: 'Zwykły', gain: -4000 }
+    const open = engine(tx, [filedLoss(2024, 8000)]), closed = engine(tx, [filedLoss(2024, 8000, { settled: { all: true } })])
+    // dodatkowy dochód 10 000 zł: z otwartą stratą odliczenie 4000 zł, z rozliczoną 0
+    expect([open.pit38(2026, 10000).lossDeduction, closed.pit38(2026, 10000).lossDeduction]).toEqual([4000, 0])
+    expect(open.harvest(2026, [losing])).toMatchObject({ taxBefore: 1140, taxAfter: 380 }) // dochód 6000 zł − odliczenie 4000 zł
+    expect(closed.harvest(2026, [losing])).toMatchObject({ taxBefore: 1900, taxAfter: 1140, saving: 760 })
+    const hist = [...result(2024, -8000), ...tx]
+    expect(engine(hist, [], true).pit38(2026).lossDeduction).toBe(4000)
+    expect(engine(hist, [{ year: 2024, amount: 8000, origin: 'aplikacja', settled: { all: true } }], true).pit38(2026).lossDeduction).toBe(0)
+  })
+
+  it('walidacja zapisu: oznaczenie w całości z rokiem w latach Y+1…Y+5; błędny zapis i rok poza oknem odrzucone (formularz i kopia)', () => {
+    expect(lossProblems({ year: 2024, amount: 8000, settled: { all: true } })).toEqual([])
+    expect(lossProblems({ year: 2024, amount: 8000, settled: { all: true, year: 2025 } })).toEqual([])
+    expect(lossProblems({ year: 2024, amount: 8000, settled: { all: true, year: 2024 } }).join()).toMatch(/2025–2029/)
+    expect(lossProblems({ year: 2024, amount: 8000, settled: { all: true, year: 2030 } }).join()).toMatch(/2025–2029/)
+    expect(lossProblems({ year: 2024, amount: 8000, settled: true })).toHaveLength(1)
+    expect(lossProblems({ year: 2024, amount: 8000, settled: { all: false } })).toHaveLength(1)
+  })
+})

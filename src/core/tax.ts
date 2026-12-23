@@ -52,6 +52,7 @@ export interface LossPending { year: number; amount: number; taxEffect: number; 
 /** Wiersz karty „Straty z lat ubiegłych” dla wybranego roku rozliczenia. */
 export interface LossRow extends LossUse { confirmed: boolean; changedFrom?: number; /** Okno 5 lat minęło przed rokiem rozliczenia. */ expired: boolean
   oneOff?: { year: number; amount: number }; filed?: Record<number, number>
+  /** Część odliczona w nieznanych latach i oznaczenie „rozliczona w całości” (do pokazania i edycji w karcie). */ usedUnknown?: number; settledAll?: { year?: number }
   /** Strata niepotwierdzona: o ile spadnie podatek roku po uwzględnieniu. */ taxEffect?: number
   /** O ile spadnie podatek roku, gdy pozostała część zostanie odliczona jednorazowo w tym roku (tylko gdy daje to korzyść). */ oneOffEffect?: number
   /** Historia zaczyna się w roku straty – strata może być niepełna (data pierwszej operacji). */ partialFrom?: string
@@ -207,7 +208,8 @@ export class TaxEngine {
       const expired = i.year < year - CARRY_YEARS, usedBefore = chain.usedBefore(i.year, year), usedThisYear = chain.used(i.year, year)
       const left = Math.max(0, Math.round((i.amount - usedBefore - usedThisYear) * 100) / 100)
       const row: LossRow = { lossYear: i.year, amount: i.amount, origin: i.origin, usedThisYear, usedBefore, left, expiresAfter: i.year + CARRY_YEARS, confirmed: i.confirmed, expired,
-        ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}), ...(i.oneOff ? { oneOff: i.oneOff } : {}), ...(i.filed ? { filed: i.filed } : {}) }
+        ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}), ...(i.oneOff ? { oneOff: i.oneOff } : {}), ...(i.filed ? { filed: i.filed } : {}),
+        ...(i.usedUnknown ? { usedUnknown: i.usedUnknown } : {}), ...(i.settledAll ? { settledAll: i.settledAll } : {}) }
       if (i.origin === 'aplikacja') {
         if (first && +first.slice(0, 4) === i.year) row.partialFrom = first.slice(0, 10)
         const sales = this.sales.filter(s => s.year === i.year && TAXED.has(s.wrapper))
@@ -215,7 +217,7 @@ export class TaxEngine {
         if (sales.some(s => s.missing)) row.incomplete = true
       }
       if (!expired && !i.confirmed) row.taxEffect = Math.max(0, taxNow - this.pit38(year, 0, { confirm: i.year }).taxTotal)
-      if (!expired && i.confirmed && left > 0 && i.oneOff === undefined && i.filed?.[year] === undefined) {
+      if (!expired && i.confirmed && left > 0 && i.oneOff === undefined && i.filed?.[year] === undefined && !i.settledAll) {
         const gain = taxNow - this.pit38(year, 0, { oneOff: { lossYear: i.year, year, amount: Math.min(i.amount - usedBefore, 5_000_000) } }).taxTotal
         if (gain > 0) row.oneOffEffect = gain
       }
