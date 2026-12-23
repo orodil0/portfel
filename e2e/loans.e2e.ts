@@ -1,7 +1,7 @@
 /** Majątek netto M2: zobowiązania w przeglądarce – wpis kredytu, harmonogram, nadpłata, saldo z banku. Dane fikcyjne. */
-import { test, expect, start, read, tab } from './helpers'
+import { test, expect, start, read, tab, localIso } from './helpers'
 
-const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+const iso = localIso
 
 test('kredyt: wpis, najbliższa rata i harmonogram, nadpłata obniża saldo, saldo z banku wygrywa', async ({ page }) => {
   await start(page)

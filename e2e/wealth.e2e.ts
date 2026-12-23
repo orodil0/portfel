@@ -1,7 +1,7 @@
 /** Majątek netto M1: oszczędności w przeglądarce – wpis, saldo z datą, lokata, przypomnienie, kopia zapasowa. Dane fikcyjne. */
-import { test, expect, start, read, tab, saveMode, written, acc, tx } from './helpers'
+import { test, expect, start, read, tab, localIso, saveMode, written, acc, tx } from './helpers'
 
-const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+const iso = localIso
 const saving = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'saving', type: 'konto oszczędnościowe', name, currency: 'PLN', balances: [{ date: iso(3), amount: 25000 }], ...extra })
 
 test('dodanie oszczędności, nowe saldo i lokata: sumy dostępnych środków i lokat', async ({ page }) => {

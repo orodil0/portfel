@@ -5,11 +5,12 @@
 import { useEffect, useState } from 'react'
 import { FX, type FxCache } from '../core/fx'
 import { getMeta } from '../db'
+import { localDay } from '../core/day'
 
 export type Rates = Record<string, number | null>
 const session = new Map<string, number>()
 
-export async function loadRates(currencies: string[], today = new Date().toISOString().slice(0, 10)): Promise<Rates> {
+export async function loadRates(currencies: string[], today = localDay()): Promise<Rates> {
   const out: Rates = {}
   const need = [...new Set(currencies.map(c => c.toUpperCase()))].filter(c => c !== 'PLN')
   if (!need.length) return out
