@@ -7,10 +7,11 @@ import { n2, qty, date } from './fmt'
 import { useQuotes } from './ui/Quotes'
 import { UpdateBar, useNewVersion } from './ui/Update'
 import { UndoBar } from './ui/Undo'
-import { useTabHistory } from './ui/nav'
+import { SHOW_EVENT, useTabHistory } from './ui/nav'
+import { readStore, writeStore } from './ui/viewStore'
 import { ImportLog, Welcome } from './views/Start'
 import { Begin, NoOperations } from './views/Begin'
-import { Portfolio } from './views/Portfolio'
+import { Portfolio, type PortfolioView } from './views/Portfolio'
 import { TaxView } from './views/Tax'
 import { Optimize } from './views/Optimize'
 import { Wrappers } from './views/Wrappers'
@@ -19,8 +20,24 @@ import { More, SettingsCheckBanner } from './views/More'
 import { downloadBackup } from './views/shared'
 import { useExtHost } from './ext'
 
-type Tab = 'portfel' | 'podatek' | 'optymalizacja' | 'opakowania' | 'transakcje' | 'wiecej'
-const TABS: [Tab, string, string][] = [['portfel', 'Portfel', '◔'], ['podatek', 'Podatek', '%'], ['optymalizacja', 'Optymalizuj', '⇅'], ['opakowania', 'IKE/IKZE', '☂'], ['transakcje', 'Transakcje', '≡'], ['wiecej', 'Więcej', '⋯']]
+/** 06: pięć miejsc w pasku; „Dane i ustawienia” (import, kopia, rachunki) otwiera ⚙ w nagłówku. */
+type Tab = 'pulpit' | 'pozycje' | 'analizy' | 'podatki' | 'historia' | 'dane'
+const TABS: [Tab, string, string][] = [['pulpit', 'Pulpit', '◔'], ['pozycje', 'Pozycje', '▤'], ['analizy', 'Analizy', '↗'], ['podatki', 'Podatki', '%'], ['historia', 'Historia', '≡']]
+const TITLE: Record<Tab, string> = { ...Object.fromEntries(TABS.map(([k, label]) => [k, label])) as Record<Tab, string>, dane: 'Dane i ustawienia' }
+const ALL_TABS: Tab[] = [...TABS.map(t => t[0]), 'dane']
+const PORTFOLIO_VIEWS: readonly Tab[] = ['pulpit', 'pozycje', 'analizy'] satisfies PortfolioView[]
+/** Części zakładki „Podatki”: dawne zakładki Podatek, Optymalizuj i IKE/IKZE. */
+type TaxPart = 'pit' | 'sprzedaz' | 'ike'
+const TAX_PARTS: [TaxPart, string][] = [['pit', 'PIT-38'], ['sprzedaz', 'Co jeśli sprzedam'], ['ike', 'IKE/IKZE/OKI']]
+const TAX_PART_KEY = 'portfel:podatki'
+/** Cele odnośników, które leżą w innym widoku niż odnośnik: kliknięcie przełącza widok i przewija do celu. */
+const ANCHOR_VIEW: Record<string, [Tab, TaxPart?]> = {
+  'brakujace-ceny': ['pulpit'], 'brakujacy-koszt': ['pulpit'], 'ceny-do-sprawdzenia': ['pulpit'], 'niejednoznaczne-ceny': ['pulpit'], 'kursy-nieaktualne': ['pulpit'],
+  pozycje: ['pozycje'], 'wolne-srodki': ['pozycje'],
+  wynik: ['analizy'], 'przelewy-bez-pary': ['analizy'], 'wplaty-bez-historii': ['analizy'], 'sprzedaz-bez-zakupu': ['analizy'],
+  straty: ['podatki', 'pit'], oplaty: ['podatki', 'pit'], 'przelewy-ike': ['podatki', 'ike'],
+  rachunki: ['dane'],
+}
 let buildSeq = 0  // tylko najnowsze przeliczenie trafia na ekran
 
 
@@ -32,7 +49,7 @@ function UnpricedCard({ m }: { m: Model }) {
     <div className="card warn">
       <b>Bez przeliczenia na zł: {m.unpriced.map(u => u.label).join(', ')}</b>
       <p className="small">Brakuje kursu waluty, więc te rachunki nie wchodzą do wartości, wyniku ani podatku poniżej. Pozostałe rachunki są policzone normalnie.
-        Gdy kurs wróci (internet albo kurs zapasowy w zakładce Więcej), kwoty przeliczą się same – bez ponownego importu.</p>
+        Gdy kurs wróci (internet albo kurs zapasowy w „Dane i ustawienia”, ⚙), kwoty przeliczą się same – bez ponownego importu.</p>
       {m.unpriced.map(u => (
         <div key={u.account} className="small">
           <b>{u.label}</b> <span className="muted">– {u.reason}</span>
@@ -47,16 +64,35 @@ function UnpricedCard({ m }: { m: Model }) {
 /** A03: odstęp, w którym kolejne zmiany danych łączą się w jedno przeliczenie. */
 const REBUILD_DELAY_MS = 150
 /** #04: zakładki, które nie słuchają wyboru portfela, mówią to w nagłówku. */
-const SCOPE: Partial<Record<Tab, string>> = { podatek: 'Zakres: wszystkie rachunki zwykłe.', opakowania: 'Zakres: wszystkie rachunki IKE, IKZE i OKI.' }
+const SCOPE: Record<TaxPart, string | undefined> = { pit: 'Zakres: wszystkie rachunki zwykłe.', sprzedaz: undefined, ike: 'Zakres: wszystkie rachunki IKE, IKZE i OKI.' }
 
 export default function App() {
-  const [tab, setTab] = useTabHistory<Tab>('portfel', TABS.map(t => t[0]))
+  const [tab, setTab] = useTabHistory<Tab>('pulpit', ALL_TABS)
+  const [taxPart, setTaxPartState] = useState<TaxPart>(() => { const v = readStore('sessionStorage', TAX_PART_KEY) as TaxPart | null; return v && TAX_PARTS.some(p => p[0] === v) ? v : 'pit' })
+  const setTaxPart = (p: TaxPart) => { writeStore('sessionStorage', TAX_PART_KEY, p); setTaxPartState(p) }
+  // odnośnik do celu w innym widoku: przełączamy widok, a po ustawieniu jego pozycji strony przewijamy do celu
+  const [anchor, setAnchor] = useState<{ id: string } | null>(null)
+  useEffect(() => {
+    const show = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail, to = ANCHOR_VIEW[id]
+      if (!to) return
+      if (to[1]) setTaxPart(to[1])
+      setTab(to[0]); setAnchor({ id })
+    }
+    window.addEventListener(SHOW_EVENT, show)
+    return () => window.removeEventListener(SHOW_EVENT, show)
+  }, [])
+  useEffect(() => {
+    if (!anchor) return
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => document.getElementById(anchor.id)?.scrollIntoView()) })
+    return () => cancelAnimationFrame(frame)
+  }, [anchor])
   const [model, setModel] = useState<Model | null>(null)
   const [busy, setBusy] = useState(false)
   /** Miejsce na pasek widoku na samej górze strony (nad nagłówkiem i komunikatami). */
   const [topbar, setTopbar] = useState<HTMLElement | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  // nowa wersja interfejsu: belka na samej górze, kropka przy „Więcej”, szczegóły w kafelku „Wersja aplikacji”
+  // nowa wersja interfejsu: belka na samej górze, kropka przy ⚙ w nagłówku, szczegóły w kafelku „Wersja aplikacji”
   const newVersion = useNewVersion()
   // #57: gdy przeliczenie się nie uda, na ekranie zostaje ostatnie udane – z wyraźną godziną, żeby stare kwoty nie udawały bieżących
   const [built, setBuilt] = useState<string | null>(null)
@@ -87,7 +123,7 @@ export default function App() {
   useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
 
   // moduł dodatkowy (jeśli jest): dostaje każde przeliczenie; bez modułu to wywołanie nic nie robi
-  useExtHost(model, () => setTab('wiecej'))
+  useExtHost(model, () => setTab('dane'))
   const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
   // A04: gdy są już dane (po pierwszym imporcie albo wpisie), prosimy przeglądarkę o trwałe przechowywanie
   usePersist(!!model && !empty)
@@ -98,9 +134,13 @@ export default function App() {
     <div className={'app' + (newVersion ? ' has-update' : '')}>
       <UpdateBar next={newVersion} />
       <div ref={setTopbar} style={{ display: 'contents' }} />
-      <header><h1>{empty ? 'Portfel' : TABS.find(([k]) => k === tab)![1]}</h1>{busy && <span className="muted small">liczę…</span>}</header>
-      {!empty && SCOPE[tab] && <p className="small muted" data-scope>{SCOPE[tab]}</p>}
-      {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w zakładce Więcej.</p>}
+      <header><h1>{empty ? 'Portfel' : TITLE[tab]}</h1>{busy && <span className="muted small">liczę…</span>}
+        <button className={'gear' + (tab === 'dane' ? ' on' : '')} aria-label="Dane i ustawienia" aria-current={tab === 'dane' ? 'page' : undefined} onClick={() => setTab('dane')}
+          title={newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : 'Dane i ustawienia: import, kopia zapasowa, rachunki'}>
+          <span className="ico" aria-hidden="true">⚙{newVersion && <i className="badge" />}</span>{newVersion && <span className="sr">nowa wersja aplikacji</span>}</button></header>
+      {!empty && tab === 'podatki' && <div className="seg" role="group" aria-label="Część podatków" data-tax-parts>{TAX_PARTS.map(([k, label]) => <button key={k} className={taxPart === k ? 'on' : ''} aria-pressed={taxPart === k} onClick={() => setTaxPart(k)}>{label}</button>)}</div>}
+      {!empty && tab === 'podatki' && SCOPE[taxPart] && <p className="small muted" data-scope>{SCOPE[taxPart]}</p>}
+      {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w „Dane i ustawienia” (⚙).</p>}
         {stale && model && built && <p className="small"><b>Widzisz ostatnie udane wyliczenie z {date(built)}, godz. {new Date(built).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}.</b> Dane zmieniły się od tego czasu – kwoty poniżej mogą być nieaktualne.</p>}</div>}
       <main>
         <ImportLog />
@@ -109,25 +149,25 @@ export default function App() {
         <BackupOutcome />
         {model && <UnpricedCard m={model} />}
         {/* #03: stan startowy jest w jednym stałym miejscu, więc kreator i podgląd kopii nie znikają, gdy pojawi się pierwszy rachunek */}
-        {tab === 'portfel' && <Begin empty={!!empty} />}
-        {tab === 'wiecej' || (empty && tab === 'portfel') ? null : empty ? <div className="card"><p>Najpierw dodaj dane.</p><button className="primary" onClick={() => setTab('portfel')}>Zacznij</button></div>
-          : !model ? <p className="muted">Wczytuję…</p> : tab === 'portfel' && model.tx.length === 0 && model.snapshots.length === 0 && model.unpriced.length === 0 ? <NoOperations onAdd={() => setTab('transakcje')} onState={() => setTab('wiecej')} /> : (
+        {tab === 'pulpit' && <Begin empty={!!empty} />}
+        {tab === 'dane' || (empty && tab === 'pulpit') ? null : empty ? <div className="card"><p>Najpierw dodaj dane.</p><button className="primary" onClick={() => setTab('pulpit')}>Zacznij</button></div>
+          : !model ? <p className="muted">Wczytuję…</p> : tab === 'pulpit' && model.tx.length === 0 && model.snapshots.length === 0 && model.unpriced.length === 0 ? <NoOperations onAdd={() => setTab('historia')} onState={() => setTab('dane')} /> : (
           <>
-            {tab === 'portfel' && <Portfolio m={model} topbar={topbar} />}
-            {tab === 'podatek' && <TaxView m={model} />}
-            {tab === 'optymalizacja' && <Optimize m={model} />}
-            {tab === 'opakowania' && <Wrappers m={model} />}
-            {tab === 'transakcje' && <Transactions m={model} />}
+            {/* jedna instancja dla trzech widoków: wybrany portfel, okres i układ nie giną przy przejściu Pulpit ↔ Pozycje ↔ Analizy */}
+            {PORTFOLIO_VIEWS.includes(tab) && <Portfolio m={model} topbar={topbar} view={tab as PortfolioView} />}
+            {tab === 'podatki' && taxPart === 'pit' && <TaxView m={model} />}
+            {tab === 'podatki' && taxPart === 'sprzedaz' && <Optimize m={model} />}
+            {tab === 'podatki' && taxPart === 'ike' && <Wrappers m={model} />}
+            {tab === 'historia' && <Transactions m={model} />}
           </>
         )}
-        {/* jedno stałe miejsce w drzewie: zakładka nie jest montowana od nowa, gdy model skończy się liczyć (podgląd kopii i wpisane pola zostają) */}
-        {tab === 'wiecej' && <More m={model ?? null} newVersion={newVersion} />}
+        {/* jedno stałe miejsce w drzewie: widok nie jest montowany od nowa, gdy model skończy się liczyć (podgląd kopii i wpisane pola zostają) */}
+        {tab === 'dane' && <More m={model ?? null} newVersion={newVersion} />}
       </main>
       <UndoBar />
       <nav className="tabbar">
         {TABS.map(([k, label, icon]) => (
-          <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)} title={k === 'wiecej' && newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : undefined}>
-            <span className="ico">{icon}{k === 'wiecej' && newVersion && <i className="badge" aria-label="nowa wersja aplikacji" />}</span>{label}</button>
+          <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}><span className="ico" aria-hidden="true">{icon}</span>{label}</button>
         ))}
       </nav>
     </div>

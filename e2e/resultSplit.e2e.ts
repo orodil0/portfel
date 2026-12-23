@@ -1,5 +1,5 @@
 /** Audyt #162: „Skąd ten wynik” – Kapitał i Wynik inwestycji, plusy po lewej, minusy po prawej, sumy pod kolumnami. Dane fikcyjne. */
-import { test, expect, start, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx } from './helpers'
 
 const data = {
   accounts: [acc(1, 'Alfa')],
@@ -11,6 +11,7 @@ const data = {
 for (const [w, h] of [[320, 700], [390, 800], [768, 900], [1440, 900]]) test(`${w} px: rozbicie wyniku – kapitał 1000 − 200 = 800, wynik 30 − 55 = −25, wartość 775; bez przewijania w bok`, async ({ page }, info) => {
   await page.setViewportSize({ width: w, height: h })
   await start(page, data)
+  await tab(page, /Analizy/)
   const card = page.locator('#wynik')
   await expect(card.locator('details')).toHaveJSProperty('open', true)
   const cap = card.locator('#rozbicie-kapital'), res = card.locator('#rozbicie-wynik')
@@ -36,6 +37,7 @@ for (const [w, h] of [[320, 700], [390, 800], [768, 900], [1440, 900]]) test(`${
 test('zwiększony tekst i ciemny motyw: kwoty bez obcięcia, bez przewijania w bok', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 }); await page.emulateMedia({ colorScheme: 'dark' })
   await start(page, data)
+  await tab(page, /Analizy/)
   await page.addStyleTag({ content: 'html { font-size: 125% }' })
   const card = page.locator('#wynik')
   await expect(card.locator('#rozbicie-wynik .split-total')).toContainText('−25,00 zł')

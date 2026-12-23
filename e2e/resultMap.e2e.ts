@@ -1,5 +1,5 @@
 /** Mapa wyników: napisy mieszczą się w kafelkach, najechanie/dotknięcie pokazuje szczegóły, kliknięcie prowadzi do pozycji. Dane fikcyjne. */
-import { test, expect, start, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx } from './helpers'
 
 const SYMS = ['AAA', 'BBB', 'CCC', 'DDD', 'EEE', 'FFF', 'GGG', 'HHH', 'III', 'JJJ'].map(s => `${s}DLUGA.PL`)
 const DATA = {
@@ -12,6 +12,7 @@ const map = (page: import('@playwright/test').Page) => page.locator('.treemap.re
 for (const width of [320, 390, 1440]) test(`${width} px: żaden widoczny napis w kafelku nie jest ucięty od dołu`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 })
   await start(page, DATA)
+  await tab(page, /Pozycje/)
   await expect(map(page).locator('.tile')).toHaveCount(10)
   const cut = await map(page).locator('.tile').evaluateAll(tiles => tiles.flatMap(t => {
     const box = t.getBoundingClientRect()
@@ -22,6 +23,7 @@ for (const width of [320, 390, 1440]) test(`${width} px: żaden widoczny napis w
 
 test('mysz: najechanie pokazuje szczegóły w granicach mapy, kliknięcie przewija do pozycji i ją wyróżnia', async ({ page }) => {
   await start(page, DATA)
+  await tab(page, /Pozycje/)
   const tile = map(page).locator('.tile').last()
   await tile.scrollIntoViewIfNeeded()
   await tile.hover()
@@ -41,13 +43,18 @@ test.describe('dotyk', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
   test('pierwsze dotknięcie pokazuje szczegóły, przycisk prowadzi do pozycji; ukryta sekcja pokazuje podgląd', async ({ page }) => {
     await start(page, DATA)
-    await page.getByRole('button', { name: 'Układ pulpitu' }).click()
+    await tab(page, /Pozycje/)
+    await page.getByRole('button', { name: 'Układ widoku' }).click()
     await page.getByLabel(/Aktualne pozycje/).click()
     await expect(page.locator('#pozycje')).toHaveCount(0)
     await page.getByRole('button', { name: 'Gotowe' }).click()
     const tile = map(page).locator('.tile').first()
+    // mapa leży niżej niż przed podziałem widoków: karta szczegółów ma się zmieścić na ekranie nad paskiem zakładek
+    await map(page).evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await tile.tap()
     await expect(page.locator('.mapcard')).toContainText('Zysk niezrealizowany')
+    // karta pojawia się z animacją – dotknięcie dopiero po jej zakończeniu
+    await page.locator('.mapcard').evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
     await page.getByRole('button', { name: 'Pokaż pozycję ›' }).tap()
     await expect(page.locator('#ukryta-sekcja')).toContainText('jest ukryta')
     await expect(page.locator('tr[data-walor="AAADLUGA.PL"]')).toBeInViewport()

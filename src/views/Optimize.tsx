@@ -29,7 +29,7 @@ export function Optimize({ m }: { m: Model }) {
   return (
     <>
       <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {p.uncosted > 0 && '≤ '}{zl(p.income)}, podatek {p.uncosted > 0 && '≤ '}{zl(p.taxTotal)}.</p>
-        {p.uncosted > 0 && <p className="small warn">Kwoty są niepełne: {p.uncosted === 1 ? 'jedna sprzedaż nie ma' : `${p.uncosted} sprzedaże nie mają`} zakupu w historii, więc koszt jest nieznany, a dochód i oszczędność mogą być zawyżone. Szczegóły i sposób uzupełnienia: zakładka Podatek.</p>}
+        {p.uncosted > 0 && <p className="small warn">Kwoty są niepełne: {p.uncosted === 1 ? 'jedna sprzedaż nie ma' : `${p.uncosted} sprzedaże nie mają`} zakupu w historii, więc koszt jest nieznany, a dochód i oszczędność mogą być zawyżone. Szczegóły i sposób uzupełnienia: Podatki › PIT-38.</p>}
         <div className="kpis">
           <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
           <div className="kpi hl" data-harvest><span>Maks. oszczędność</span><b>{zl(hv.saving)}</b><span className="muted small">podatek {YEAR}: {zl(hv.taxBefore)} → {zl(hv.taxAfter)}</span></div>
@@ -62,7 +62,7 @@ export function Optimize({ m }: { m: Model }) {
           <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
         </div>}
         {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
-          ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Więcej)`
+          ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
           : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
         {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
         {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}

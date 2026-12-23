@@ -18,7 +18,7 @@ test('#160: sprzedaż bez zakupu – Portfel i Podatek oznaczają niepełne kwot
   expect((await read(page, 'tx')).filter(t => t.type === 'SELL').map(t => [t.account, t.symbol, t.quantity, t.price])).toEqual([[A.key, 'ABC', 2, 150]])
 
   // Portfel po przeładowaniu: gotówka 1300, ale wynik i stopa nie są pokazywane jako pełne
-  await reopen(page, /Portfel/)
+  await reopen(page, /Analizy/)
   const result = page.locator('#wynik')
   await expect(result.locator('[data-uncosted-kpi]')).toContainText('—')
   await expect(result.locator('[data-uncosted-kpi]')).toContainText('sprzedaż bez zakupu: 1')
@@ -55,7 +55,7 @@ test('#160: sprzedaż bez zakupu – Portfel i Podatek oznaczają niepełne kwot
   await expect(page.locator('.kpis').first().locator('.kpi', { hasText: 'Koszty' })).toHaveText(/Koszty\s*200,00 zł$/)
   await expect(page.locator('.kpis').first().locator('.kpi', { hasText: 'Dochód' })).toHaveText(/Dochód\s*100,00 zł$/)
   await expect(page.locator('.kpis').first().locator('.kpi', { hasText: 'Podatek' })).toHaveText(/Podatek\s*19,00 zł$/)
-  await tab(page, /Portfel/)
+  await tab(page, /Analizy/)
   await expect(page.locator('#wynik #sprzedaz-bez-zakupu')).toHaveCount(0)
   await expect(page.locator('#wynik .kpi.hl')).toContainText('100,00 zł')
 })
@@ -71,7 +71,7 @@ test('#160: jawny koszt zero (zakup z ceną 0) nie jest brakiem zakupu; brak cz�
   await expect(warn.locator('[data-uncosted="XYZ"]')).toContainText('150,00 zł')
   await expect(warn.locator('[data-uncosted="ABC"]')).toHaveCount(0)
   // filtr rachunku w Portfelu: rachunek z udokumentowanym kosztem zero ma pełny wynik, drugi – nie
-  await tab(page, /Portfel/)
+  await tab(page, /Analizy/)
   const pick = page.getByRole('combobox').first()
   await pick.selectOption({ label: 'Test 1' })
   await expect(page.locator('#wynik #sprzedaz-bez-zakupu')).toHaveCount(0)
@@ -82,7 +82,7 @@ test('#160: jawny koszt zero (zakup z ceną 0) nie jest brakiem zakupu; brak cz�
 
 test('#161: pozycja bez ceny – stopka „Razem” ma koszt 200 zł, udziały odnoszą się do części wycenionej, brak ceny nie trafia do „Różnic kursowych i innych”; po uzupełnieniu ceny udziały 80% i 20%, wynik 0', async ({ page }) => {
   await start(page, { accounts: [A], tx: [{ id: 1, ...tx(A.key, '2026-03-01', 'DEPOSIT', { amount: 1000 }) }, { id: 2, ...tx(A.key, '2026-03-02', 'BUY', { symbol: 'ABC', quantity: 1, price: 200 }) }] })
-  await reopen(page, /Portfel/)
+  await reopen(page, /Pozycje/)
   const foot = page.locator('#pozycje-razem')
   await expect(foot.locator('[data-col="koszt"]')).toHaveText('200,00 zł')
   await expect(foot.locator('[data-col="wartosc"]')).toContainText('800,00 zł')
@@ -91,6 +91,7 @@ test('#161: pozycja bez ceny – stopka „Razem” ma koszt 200 zł, udziały o
   await expect(foot.locator('[data-col="zysk"]')).toHaveText('—')
   await expect(page.locator('[data-unpriced-note]')).toContainText('udziały odnoszą się tylko do wycenionej części portfela')
   // „Skąd ten wynik”: znane przepływy widoczne, koszt pozycji bez ceny osobno, nie jako strata ani różnica kursowa
+  await tab(page, /Analizy/)
   await page.locator('#wynik details summary', { hasText: 'Skąd ten wynik' }).click()
   await expect(page.locator('#rozbicie-kapital')).toContainText('1000,00 zł')
   await expect(page.locator('#rozbicie-wynik')).not.toContainText('200,00')
@@ -99,13 +100,15 @@ test('#161: pozycja bez ceny – stopka „Razem” ma koszt 200 zł, udziały o
   await expect(page.locator('#rozbicie-bez-ceny')).toContainText('koszt zakupu 200,00 zł, wartość — (nieznana)')
   // uzupełnienie ceny 200 zł: wariant kontrolny
   await seed(page, { prices: [{ symbol: 'ABC', price: 200, currency: 'PLN', asOf: '2026-12-20', source: 'ręcznie' }] })
-  await tab(page, /Portfel/)
+  await tab(page, /Pozycje/)
   await expect(foot.locator('[data-col="koszt"]')).toHaveText('200,00 zł')
   await expect(foot.locator('[data-col="udzial"]')).toHaveText('100%')
   await expect(page.locator('tr', { hasText: 'ABC' }).locator('[data-col="udzial"]')).toHaveText('20,0%')
   await expect(page.locator('#wolne-srodki [data-col="udzial"]')).toHaveText('80,0%')
   await expect(foot.locator('[data-col="zysk"]')).toHaveText('0,00 zł')
   await expect(page.locator('[data-unpriced-note]')).toHaveCount(0)
+  await tab(page, /Analizy/)
+  await expect(page.locator('#wynik')).toBeVisible()
   await expect(page.locator('#rozbicie-bez-ceny')).toHaveCount(0)
 })
 
@@ -113,7 +116,7 @@ test('#161: wiele pozycji i zmiana filtra – koszt pozycji bez ceny zostaje w s
   await start(page, { accounts: [A, B], prices: [{ symbol: 'XYZ', price: 150, currency: 'PLN', asOf: '2026-12-20', source: 'ręcznie' }], tx: [
     { id: 1, ...tx(A.key, '2026-03-01', 'DEPOSIT', { amount: 1000 }) }, { id: 2, ...tx(A.key, '2026-03-02', 'BUY', { symbol: 'ABC', quantity: 1, price: 200 }) },
     { id: 3, ...tx(B.key, '2026-03-01', 'DEPOSIT', { amount: 500 }) }, { id: 4, ...tx(B.key, '2026-03-02', 'BUY', { symbol: 'XYZ', quantity: 1, price: 100 }) }] })
-  await reopen(page, /Portfel/)
+  await reopen(page, /Pozycje/)
   const foot = page.locator('#pozycje-razem')
   await expect(foot.locator('[data-col="koszt"]')).toHaveText('300,00 zł')
   await expect(foot.locator('[data-col="zysk"]')).toContainText('50,00 zł')

@@ -13,7 +13,7 @@ Bez modułu aplikacja działa i wygląda dokładnie tak samo – nic nie pobiera
 | `host.ts` | Cienka warstwa: buduje `HostApi` z modelu aplikacji. Jedyny plik, który sięga do `src/core`. |
 | `runtime.ts` | Ładowanie modułu, kontrola wersji, stan (wyłączony / działa / niezgodny / błąd). |
 | `storage.ts` | Dane modułu w osobnej bazie IndexedDB `portfel-premium`. |
-| `react.tsx`, `index.ts` | Haczyk `useExtHost` (w `App`) i slot `ExtSlot` (pulpit, „Więcej”) – jedyne wejście dla aplikacji. |
+| `react.tsx`, `index.ts` | Haczyk `useExtHost` (w `App`) i slot `ExtSlot` (pulpit, „Dane i ustawienia”) – jedyne wejście dla aplikacji. |
 
 ## Zasady kontraktu
 
@@ -23,7 +23,7 @@ Bez modułu aplikacja działa i wygląda dokładnie tak samo – nic nie pobiera
 - Dane są zamrożone (tylko do odczytu) i liczone raz na przeliczenie aplikacji.
 - Moduł rysuje się sam w elemencie, który dostaje (`SlotMount`), własnymi środkami – wersja Reacta aplikacji go nie dotyczy.
 - Wyjątek w module (uruchomienie, montowanie, sprzątanie, nasłuch zmian) wyłącza moduł z komunikatem; aplikacja działa dalej.
-- Moduł deklaruje `requires` (np. `^1.0`). Niezgodna wersja główna = moduł nie jest uruchamiany, w „Więcej” prośba o aktualizację.
+- Moduł deklaruje `requires` (np. `^1.0`). Niezgodna wersja główna = moduł nie jest uruchamiany, w „Dane i ustawienia” prośba o aktualizację.
 
 ## Zmiana interfejsu
 

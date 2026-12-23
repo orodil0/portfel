@@ -20,7 +20,7 @@ test('kolejności dywidendy i sprzedaży (także w jednym dniu): opis pokrywania
       ...pos('EEE.PL', '2025-02-10', '2025-02-10')], // bez godziny
     prices: syms.map(symbol => ({ symbol, price: 100, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' })),
   })
-  await tab(page, /Portfel/)
+  await tab(page, /Pozycje/)
   const card = (name: string) => page.locator('.card', { has: page.getByRole('heading', { name: new RegExp('^' + name) }) })
   const open = card('Aktualne pozycje'), closed = card('Sprzedaże i wynik zrealizowany')
   for (const c of [open, closed]) await expect(c.locator('[data-note="dyw-pokrycie"]')).toHaveText('Kwoty dywidend mogą się pokrywać. Nie sumuj ich. Podział według dnia wypłaty jest przybliżony.')

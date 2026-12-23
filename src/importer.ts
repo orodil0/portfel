@@ -38,7 +38,7 @@ export async function ensureAccount(broker: string, number: string, wrapper: Acc
 async function assertNotArchived(account: string, fresh: number) {
   if (!fresh) return
   const a = await db.accounts.get(account)
-  if (a?.archived) throw new Error(`plik zawiera ${fresh} ${fresh === 1 ? 'nową operację' : 'nowych operacji'} na rachunku „${a.label}”, który jest w archiwum od ${a.archived}. Nic nie zapisano. Przywróć rachunek w Więcej › Rachunki › Archiwum i zaimportuj plik ponownie`)
+  if (a?.archived) throw new Error(`plik zawiera ${fresh} ${fresh === 1 ? 'nową operację' : 'nowych operacji'} na rachunku „${a.label}”, który jest w archiwum od ${a.archived}. Nic nie zapisano. Przywróć rachunek w Dane i ustawienia › Rachunki › Archiwum i zaimportuj plik ponownie`)
 }
 
 /** Zapisuje problemy do rejestru. Ten sam wiersz z ponownego importu nie tworzy duplikatu i zachowuje status.

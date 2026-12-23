@@ -67,17 +67,18 @@ test('04: wybór portfela i ukryte sekcje pulpitu zostają po zmianie zakładki 
   const beta = await scope.locator('option', { hasText: 'Beta' }).first().getAttribute('value')
   await scope.selectOption(beta!)
   await expect(page.locator('.toolbar-value')).toContainText('3050,00 zł')
-  // ukrycie sekcji „Aktualne pozycje”
+  // ukrycie sekcji „Aktualne pozycje” (widok Pozycje)
+  await tab(page, /Pozycje/)
   const open = page.getByRole('heading', { name: /Aktualne pozycje/ })
   await expect(open).toBeVisible()
-  await page.getByRole('button', { name: 'Układ pulpitu' }).click()
+  await page.getByRole('button', { name: 'Układ widoku' }).click()
   await page.getByLabel(/Aktualne pozycje/).click() // zapis jest asynchroniczny – stan pola zmienia się po odczycie z bazy
   await expect(page.getByLabel(/Aktualne pozycje/)).not.toBeChecked()
   await page.getByRole('button', { name: 'Gotowe' }).click()
   await expect(open).toHaveCount(0)
   // zmiana zakładki i powrót
   await tab(page, /Podatek/)
-  await tab(page, /Portfel/)
+  await tab(page, /Pozycje/)
   await expect(scope).toHaveValue(beta!)
   await expect(open).toHaveCount(0)
   // ponowne otwarcie aplikacji
@@ -121,7 +122,7 @@ test('16: telefon 390 px – wartość portfela, pasek widoku i zakładki widocz
   expect(await inView('.hero'), 'wartość portfela na pierwszym ekranie').toBe(true)
   expect(await inView('nav.tabbar'), 'pasek zakładek na ekranie').toBe(true)
   const tabs = page.locator('nav.tabbar button')
-  await expect(tabs).toHaveCount(6)
+  await expect(tabs).toHaveCount(5)
   for (const b of await tabs.all()) { const r = (await b.boundingBox())!; expect(r.x >= 0 && r.x + r.width <= 390.5, 'zakładka mieści się w szerokości').toBe(true) }
   for (const [name, text] of [[/Podatek/, /podat/i], [/Optymalizuj/, /sprzeda/i], [/IKE\/IKZE/, /IKE/], [/Transakcje/, /4 transakcji/], [/Więcej/, /Rachunki/]] as const) {
     await tab(page, name)
@@ -138,6 +139,7 @@ test('podatek: sprzedaż wskazanej pozycji XTB – koszt według tej pozycji i p
     prices: [price('AAA.PL', 350)],
   })
   // w pozycji zostaje pierwsza partia: koszt 1000 zł, nie 3000 zł
+  await tab(page, /Pozycje/)
   const open = page.locator('.card', { has: page.getByRole('heading', { name: /Aktualne pozycje/ }) })
   await expect(open.locator('tbody tr').first()).toContainText('1000,00 zł')
   await tab(page, /Podatek/)
@@ -158,6 +160,7 @@ test('mapa rachunków: kafelek „Pozostałe” leży w prawym dolnym rogu mapy'
     tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 60_000 }), tx('Test|2', '2025-01-10', 'DEPOSIT', { amount: 38_000 }),
       tx('Test|3', '2025-01-10', 'DEPOSIT', { amount: 1200 }), tx('Test|4', '2025-01-10', 'DEPOSIT', { amount: 800 })],
   })
+  await tab(page, /Pozycje/)
   const rest = page.locator('#mapa-pozostale')
   await expect(rest).toContainText('Pozostałe (2)')
   // położenie z układu mapy (w % pola mapy): prawa i dolna krawędź kafelka na krawędziach mapy

@@ -1,4 +1,5 @@
-/** #04: zakładka w historii przeglądarki, przewinięcie pamiętane osobno dla zakładki, kotwice pod przyklejonymi paskami. */
+/** #04: zakładka w historii przeglądarki, przewinięcie pamiętane osobno dla zakładki, kotwice pod przyklejonymi paskami.
+ *  06: widok jest też w adresie jako parametr `?v=` (kotwice zajmują `#`), więc odświeżenie strony i odnośnik wracają do tego samego widoku. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 export const SHOW_EVENT = 'portfel:show'
@@ -13,8 +14,17 @@ function stickyHeight() {
   return h
 }
 
+/** Parametr adresu z nazwą widoku; widok startowy nie ma parametru. */
+export const VIEW_PARAM = 'v'
+const viewUrl = (t: string, initial: string) => {
+  const q = new URLSearchParams(location.search)
+  if (t === initial) q.delete(VIEW_PARAM); else q.set(VIEW_PARAM, t)
+  const s = q.toString()
+  return location.pathname + (s ? '?' + s : '')
+}
+
 export function useTabHistory<T extends string>(initial: T, tabs: readonly T[]): [T, (t: T) => void] {
-  const [tab, setTab] = useState<T>(initial)
+  const [tab, setTab] = useState<T>(() => { const v = new URLSearchParams(location.search).get(VIEW_PARAM) as T | null; return v && tabs.includes(v) ? v : initial })
   const current = useRef(tab), seen = useRef(new Map<T, number>())
   useEffect(() => {
     history.replaceState({ tab: current.current }, '')
@@ -41,7 +51,7 @@ export function useTabHistory<T extends string>(initial: T, tabs: readonly T[]):
   const go = useCallback((t: T) => {
     if (t === current.current) return
     seen.current.set(current.current, window.scrollY)
-    history.pushState({ tab: t }, '', location.pathname + location.search)
+    history.pushState({ tab: t }, '', viewUrl(t, initial))
     setTab(t)
   }, [])
   return [tab, go]

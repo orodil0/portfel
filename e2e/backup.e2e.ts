@@ -106,6 +106,7 @@ test('#135 (weryfikacja f73a015): częściowe przywrócenie pliku ze zmienioną 
   // ekran po przeładowaniu: krok 2 zablokowany, stan kopii nie pokazuje dawnej kopii jako aktualnej
   await page.reload()
   await expect(page.locator('.app')).toBeVisible()
+  await tab(page, /Pulpit/)
   await expect(step1).toBeVisible()
   await expect(step2).toBeDisabled()
   expect((await state(page)).snapshots[0]).toMatchObject({ positions: [{ symbol: 'ABC' }] })

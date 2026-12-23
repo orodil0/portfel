@@ -193,3 +193,8 @@ h1 { font-size: var(--f-view) } h3 { font-size: var(--f-card) } .small { font-si
 .hero .seg.dark button { flex: 1 0 auto; min-width: 44px; min-height: 44px }
 .hero .seg.dark .from { display: inline-flex; gap: 4px; align-items: center; flex: 0 0 auto; padding: 0 6px; color: #b8b8b2; border-radius: 8px } .hero .seg.dark .from.on { background: #fff; color: #18181b }
 .hero .seg.dark .from input { width: auto; min-height: 36px; background: transparent; color: inherit; border: 1px solid #55555a; color-scheme: dark } .hero .seg.dark .from.on input { color-scheme: light; border-color: #c8c8c2 }
+/* 06: ⚙ „Dane i ustawienia” w nagłówku (import, kopia, rachunki) – poza paskiem pięciu zakładek */
+header .gear { margin-left: auto; align-self: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); display: inline-flex; align-items: center; justify-content: center }
+header .gear .ico { position: relative; font-size: 24px } header .gear.on { color: var(--link) }
+header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }

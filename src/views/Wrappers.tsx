@@ -43,7 +43,7 @@ export function Wrappers({ m }: { m: Model }) {
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
   return (
     <>
-      {wrapped.length === 0 && <div className="card warn small">Żaden rachunek nie jest oznaczony jako IKE, IKZE ani OKI. Ustaw opakowanie w zakładce Więcej → Rachunki.</div>}
+      {wrapped.length === 0 && <div className="card warn small">Żaden rachunek nie jest oznaczony jako IKE, IKZE ani OKI. Ustaw typ rachunku w Dane i ustawienia › Rachunki.</div>}
       <div className="card"><h3>Ile dały Ci opakowania</h3>
         <div className="kpis">
           <div className="kpi hl"><span>Razem, netto</span><b className={sign(sv.net)}>{zl(sv.net)}</b></div>

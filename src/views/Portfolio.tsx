@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
 import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
@@ -71,6 +71,11 @@ const SECTIONS: [string, string][] = [
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
+/** 06: sekcje dawnej zakładki „Portfel” rozdzielone na trzy widoki; zapisany układ (kolejność, ukrycie) jest wspólny i bez zmian. */
+export type PortfolioView = 'pulpit' | 'pozycje' | 'analizy'
+const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', trend: 'pulpit', value: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
+  dividends: 'analizy', result: 'analizy', leaders: 'analizy', stocks: 'analizy', fx: 'analizy', structure: 'analizy' }
+const VIEW_LABEL: Record<PortfolioView, string> = { pulpit: 'Pulpit', pozycje: 'Pozycje', analizy: 'Analizy' }
 /** Cele odnośników, które leżą w sekcjach możliwych do ukrycia. */
 const ANCHOR_SECTION: Record<string, string> = { wynik: 'result', 'przelewy-bez-pary': 'result', 'wplaty-bez-historii': 'result', 'sprzedaz-bez-zakupu': 'result' }
 const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
@@ -88,23 +93,25 @@ export const mergeLayout = (saved: Layout | null): Layout => {
   return out
 }
 
-function LayoutEditor({ layout, onDone }: { layout: Layout; onDone: () => void }) {
+function LayoutEditor({ layout, view, onDone }: { layout: Layout; view: PortfolioView; onDone: () => void }) {
   const save = (l: Layout) => setMeta('layout', l)
-  const move = (i: number, d: number) => { const l = [...layout]; const j = i + d; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; save(l) }
+  // edytor pokazuje sekcje bieżącego widoku; zamiana miejsc dotyczy sąsiadów z tego widoku w zapisanym układzie
+  const mine = layout.filter(x => VIEW_OF[x.id] === view)
+  const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= mine.length) return; const a = layout.indexOf(mine[i]), b = layout.indexOf(mine[j]); const l = [...layout]; [l[a], l[b]] = [l[b], l[a]]; save(l) }
   return (
-    <div className="card"><div className="row"><h3>Układ pulpitu</h3><button onClick={onDone}>Gotowe</button></div>
-      <p className="small muted">Zaznacz sekcje, które chcesz widzieć, i ustaw ich kolejność. Zapisuje się od razu na tym urządzeniu.</p>
-      <div className="list">{layout.map((x, i) => (
+    <div className="card"><div className="row"><h3>Układ widoku: {VIEW_LABEL[view]}</h3><button onClick={onDone}>Gotowe</button></div>
+      <p className="small muted">Zaznacz sekcje, które chcesz widzieć w tym widoku, i ustaw ich kolejność. Zapisuje się od razu na tym urządzeniu.</p>
+      <div className="list">{mine.map((x, i) => (
         <div key={x.id} className="row">
           <label className="check"><input type="checkbox" checked={x.on} onChange={e => save(layout.map(y => y.id === x.id ? { ...y, on: e.target.checked } : y))} />
             <span style={{ color: 'var(--text)' }}>{SECTIONS.find(s => s[0] === x.id)?.[1]}</span></label>
-          <span><button aria-label="W górę" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>{' '}<button aria-label="W dół" disabled={i === layout.length - 1} onClick={() => move(i, 1)}>↓</button></span>
+          <span><button aria-label="W górę" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>{' '}<button aria-label="W dół" disabled={i === mine.length - 1} onClick={() => move(i, 1)}>↓</button></span>
         </div>))}</div>
       <button onClick={() => save(DEFAULT_LAYOUT)}>Przywróć domyślny układ</button>
     </div>)
 }
 
-export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null }) {
+export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement | null; view: PortfolioView }) {
   const [scopeRaw, setScope] = useStored('portfel:widok', '*')
   const options = scopeOptions(m.accounts.values())
   const scope = options.some(o => o.value === scopeRaw) ? scopeRaw : '*'
@@ -115,12 +122,15 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
   const setBonds = (together: boolean) => setMeta('bondsApart', !together)
   // #04: odnośnik do sekcji ukrytej w układzie pokazuje ją na żądanie, bez zmiany zapisanego układu
   const [peek, setPeek] = useState<{ section: string; target: string } | null>(null)
+  // podgląd dotyczy tylko sekcji ukrytej w chwili kliknięcia: odnośnik z innego widoku do widocznej sekcji niczego nie zapamiętuje
+  const hidden = useRef<(section: string) => boolean>(() => false)
+  hidden.current = section => !layout.some(x => x.id === section && x.on)
   useEffect(() => {
-    const show = (e: Event) => { const target = (e as CustomEvent<string>).detail, section = ANCHOR_SECTION[target]; if (section) setPeek({ section, target }) }
+    const show = (e: Event) => { const target = (e as CustomEvent<string>).detail, section = ANCHOR_SECTION[target]; if (section && hidden.current(section)) setPeek({ section, target }) }
     window.addEventListener(SHOW_EVENT, show)
     return () => window.removeEventListener(SHOW_EVENT, show)
   }, [])
-  const shown = peek && !layout.some(x => x.id === peek.section && x.on) ? peek : null
+  const shown = peek && VIEW_OF[peek.section] === view && !layout.some(x => x.id === peek.section && x.on) ? peek : null
   useEffect(() => { if (shown) (document.getElementById(shown.target) ?? document.getElementById('ukryta-sekcja'))?.scrollIntoView() }, [shown?.target])
   const enable = () => { void setMeta('layout', layout.map(x => x.id === shown!.section ? { ...x, on: true } : x)); setPeek(null) }
   // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela); ukryta sekcja pokazuje się jako podgląd
@@ -150,7 +160,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
     ...p.cash.filter(c => c.pln > 0).map(c => ({ name: `Wolne środki ${c.currency}`, cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
   const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
   const extra: Record<string, ReactNode> = {
-    ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie pulpitu. Poniżej jej podgląd.</p>
+    ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie widoku. Poniżej jej podgląd.</p>
       <button className="primary" onClick={enable}>Włącz</button> <button onClick={() => setPeek(null)}>Zamknij podgląd</button></div>,
     result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
@@ -160,7 +170,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       {(() => { const eq = equity.map(h => ({ name: symLabel(h.symbol), value: h.value! })), basis = 'akcje i ETF, bez obligacji i gotówki'; return <>
         <Bars title="Rynek / indeks" items={eq} group={i => equity[i].market ?? 'Nieznany'} basis={basis} />
         <Bars title="Branża" items={eq} group={i => equity[i].sector ?? 'Nieznana'} basis={basis} /></> })()}
-      </div><p className="small muted">Ekspozycja akcji i ETF-ów: bez obligacji skarbowych i gotówki. Rynek i branżę rozpoznajemy z wbudowanej listy (skład WIG20 według stanu z {CLS_VERIFIED}); ETF liczony jako indeks, który naśladuje. Popraw w Więcej › Klasyfikacja walorów.</p></>,
+      </div><p className="small muted">Ekspozycja akcji i ETF-ów: bez obligacji skarbowych i gotówki. Rynek i branżę rozpoznajemy z wbudowanej listy (skład WIG20 według stanu z {CLS_VERIFIED}); ETF liczony jako indeks, który naśladuje. Popraw w Dane i ustawienia › Klasyfikacja walorów.</p></>,
     fx: <FxExposure m={m} keep={keep} cash={p.cash} />,
     structure: <div className="grid">
       {([['Klasa aktywów', 'cls'], ['Typ rachunku', 'wrapper'], ['Region', 'region'], ['Rachunek', 'label']] as const).map(([title, k]) => <Bars key={k} title={title} items={items} group={i => items[i][k]} basis="całość z gotówką" />)}
@@ -174,24 +184,26 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
         <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
           <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
         <span className="num toolbar-value" title={p.missingPrices > 0 ? 'Znana wartość wybranego portfela – bez pozycji, które nie mają ceny' : 'Wartość wybranego portfela'}>{zl(p.endValue)}{p.missingPrices > 0 && <span className="muted" data-partial> · {withoutPrices(p.missingPrices)}</span>}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
-        <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
+        <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje tego widoku widać i w jakiej kolejności" aria-label="Układ widoku"><span aria-hidden="true">⊞</span><span className="txt"> Układ</span></button></span>
       </div>,
       topbar)}
-      {editing && <LayoutEditor layout={layout} onDone={() => setEditing(false)} />}
-      <WrapperCheck m={m} />
-      {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
-      <MissingPrices holdings={hs} />
-      <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
-      <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
-      <MissingCosts holdings={hs} />
-      <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
-      <StaleRates rows={m.fx.staleSummary()} />
-      <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
-      <ExtSlot name="dashboardTile" scope={scope} />
+      {editing && <LayoutEditor layout={layout} view={view} onDone={() => setEditing(false)} />}
+      {view === 'pulpit' && <>
+        <WrapperCheck m={m} />
+        {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
+        <MissingPrices holdings={hs} />
+        <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
+        <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
+        <MissingCosts holdings={hs} />
+        <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
+        <StaleRates rows={m.fx.staleSummary()} />
+        <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
+        <ExtSlot name="dashboardTile" scope={scope} />
+      </>}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
-        sections={[...layout.filter(x => x.on).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
-      <ReportStates m={m} keep={keep} perf={p} />
-      {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
+        sections={[...layout.filter(x => x.on && VIEW_OF[x.id] === view).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
+      {view === 'pozycje' && <ReportStates m={m} keep={keep} perf={p} />}
+      {view === 'pulpit' && m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
   )
 }
@@ -283,7 +295,7 @@ function WrapperCheck({ m }: { m: Model }) {
   if (!todo.length) return null
   return (
     <div className="card warn"><h3>Sprawdź rodzaj rachunków ({todo.length})</h3>
-      <p className="small">Rodzaj rachunku decyduje o podatku (IKE, IKZE i OKI bez podatku Belki) i licznikach limitów. Aplikacja podpowiada go z pliku, ale decyzja należy do Ciebie. Zmienisz go też później w Więcej › Rachunki.</p>
+      <p className="small">Rodzaj rachunku decyduje o podatku (IKE, IKZE i OKI bez podatku Belki) i licznikach limitów. Aplikacja podpowiada go z pliku, ale decyzja należy do Ciebie. Zmienisz go też później w Dane i ustawienia › Rachunki.</p>
       {todo.map(a => <div key={a.key} className="row">
         <span>{a.label}</span>
         <select aria-label={`Rodzaj rachunku ${a.label}`} value={a.wrapper} onChange={e => db.accounts.update(a.key, { wrapper: e.target.value as any, wrapperSet: true })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select>
