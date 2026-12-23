@@ -58,6 +58,10 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   columnAliases: mapOf(x => Array.isArray(x) && x.every(y => typeof y === 'string')),
   /** Wpłaty na IKE/IKZE/OKI w roku wpisane ręcznie (opakowanie|rok → zł). */
   wrapperPaid: mapOf(x => typeof x === 'number' && x >= 0),
+  /** A14: klasyfikacja przelewów przychodzących i zwrotów nadpłaty na IKE/IKZE (klucz operacji → oznaczenie). */
+  wrapperFlows: mapOf(x => x === 'wpłata' || x === 'przeniesienie' || x === 'zwrot nadpłaty'),
+  /** A06: lata do emerytury – horyzont porównania IKE z IKZE i kalkulatora. */
+  retireYears: v => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 60,
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }
@@ -68,7 +72,7 @@ export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed
 export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', 'lastBackup', 'backupSnooze', 'backupPending']
 
 export const SETTING_LABEL: Record<string, string> = {
-  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych',
+  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych', wrapperFlows: 'przelewy i zwroty na IKE/IKZE', retireYears: 'lata do emerytury',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
   txEdits: 'korekty wpisów z importu', importLinks: 'pliki dopisane do innych rachunków', importUndone: 'cofnięte dopisania plików', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', capitalConfirmed: 'potwierdzona kompletność wpłat', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
