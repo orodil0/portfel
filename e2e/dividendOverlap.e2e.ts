@@ -22,7 +22,7 @@ test('kolejności dywidendy i sprzedaży (także w jednym dniu): opis pokrywania
   })
   await tab(page, /Portfel/)
   const card = (name: string) => page.locator('.card', { has: page.getByRole('heading', { name: new RegExp('^' + name) }) })
-  const open = card('Aktualne pozycje'), closed = card('Zamknięte pozycje')
+  const open = card('Aktualne pozycje'), closed = card('Sprzedaże i wynik zrealizowany')
   for (const c of [open, closed]) await expect(c.locator('[data-note="dyw-pokrycie"]')).toHaveText('Kwoty dywidend mogą się pokrywać. Nie sumuj ich. Podział według dnia wypłaty jest przybliżony.')
   const openCell = (s: string) => open.locator('tbody tr', { hasText: s }).locator('[data-col="zwrot-dywidendy"]')
   const closedCell = (s: string) => closed.locator('tbody tr', { hasText: s }).locator('td').last()

@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { useSort } from './sort'
 import type { Model } from '../model'
 import { dividendSummary, dividendYears } from '../core/dividends'
-import { zl } from '../fmt'
+import { n2, zl } from '../fmt'
 
 const SLICES = 6
 const pct = (v: number) => v.toFixed(1).replace('.', ',') + '%'
@@ -37,6 +37,8 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
   const totalPos = slices.reduce((x, a) => x + a.net, 0)
   let acc = 0
   const arcs = slices.map(x => { const a0 = acc / totalPos; acc += x.net; return { ...x, d: arc(a0, acc / totalPos), share: (x.net / totalPos) * 100 } })
+  // jedna wypłata i nic poza nią: wystarczy rachunek w jednym wierszu, bez wykresu
+  const single = s.assets.length === 1 && s.assets[0].payments === 1 && !s.others.length ? s.assets[0] : null
   const maxYear = Math.max(1, ...s.years.map(y => y.net))
   const label = range === 'all' ? 'od początku' : range === '12m' ? 'ostatnie 12 mies.' : range === 'custom' ? 'wybrany okres' : range
 
@@ -52,8 +54,8 @@ export function Dividends({ m, keep }: { m: Model; keep: (a: string) => boolean 
       {range === 'custom' && <div className="row small" style={{ justifyContent: 'flex-start' }}>
         <label>od <input type="date" value={from} max={to || today} onChange={e => setFrom(e.target.value)} style={{ width: 'auto' }} /></label>
         <label>do <input type="date" value={to} min={from} max={today} onChange={e => setTo(e.target.value)} style={{ width: 'auto' }} /></label></div>}
-      <p className="small">Okres {label}: brutto {zl(s.gross)} · podatek u źródła {zl(s.wht)} · <b>netto {zl(s.net)}</b></p>
-      {arcs.length > 0 ? <div className="divs">
+      <p className="small" data-div-sum>Okres {label}: brutto {zl(s.gross)} − podatek u źródła {zl(s.wht)} = <b>netto {zl(s.net)}</b></p>
+      {single ? <div className="row" data-div-single><span>{single.name}</span><span className="num">{n2(single.gross)} − {n2(single.wht)} = <b>{zl(single.net)}</b></span></div> : arcs.length > 0 ? <div className="divs">
         <svg viewBox="0 0 120 120" className="donut" role="img" aria-label="Udział walorów w dodatnich dywidendach netto">
           {arcs.map((a, i) => <path key={a.name} d={a.d} fill={a.color} stroke="var(--card)" strokeWidth="1.5" opacity={hover === null || hover === i ? 1 : 0.45}
             onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}><title>{`${a.name}: ${zl(a.net)} (${pct(a.share)})`}</title></path>)}

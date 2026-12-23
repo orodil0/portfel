@@ -366,13 +366,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     // mapa rachunków stoi tuż przed mapą wyników, w tej samej sekcji układu pulpitu
     map: (<Fragment key="map"><AccountsMap m={m} keep={keep} />{tiles.length > 0 && <div className="card"><h3>Mapa wyników</h3>
         <div className="seg" role="group" aria-label="Kolor mapy">
-          <button className={mapMode === 'buy' ? 'on' : ''} aria-pressed={mapMode === 'buy'} onClick={() => setMapMode('buy')}>Wynik od zakupu</button>
+          <button className={mapMode === 'buy' ? 'on' : ''} aria-pressed={mapMode === 'buy'} onClick={() => setMapMode('buy')}>Zysk niezrealizowany</button>
           <button className={mapMode === 'period' ? 'on' : ''} aria-pressed={mapMode === 'period'} onClick={() => setMapMode('period')}>Wynik w okresie {periodLabel}</button>
           <button className={bondsTogether ? 'on' : ''} aria-pressed={bondsTogether} onClick={() => onBonds(!bondsTogether)} title="Obligacje skarbowe jako jeden walor albo każda seria osobno">{bondsTogether ? 'Obligacje razem' : 'Obligacje osobno'}</button>
         </div>
         <ResultMap key={mapMode} tiles={tiles} rects={rects} cap={cap} mapMode={mapMode} periodLabel={periodLabel} zl={zl} pc={pc} />
         <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}. Najedź albo dotknij kafelek, żeby zobaczyć szczegóły; kliknij (na telefonie drugi raz), żeby przejść do pozycji.</p></div>}</Fragment>),
-    leaders: rows.length > 0 && (<div key="leaders" className="card"><h3>Największe wzrosty i spadki</h3><div className="list">
+    leaders: rows.length > 1 && (<div key="leaders" className="card"><h3>Największe wzrosty i spadki</h3><div className="list">
         {rows.map(r => { const rel = bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}

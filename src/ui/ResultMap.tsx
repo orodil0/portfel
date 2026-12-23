@@ -30,7 +30,7 @@ export function ResultMap({ tiles, rects, cap, mapMode, periodLabel, zl, pc }: {
         style={{ left: `clamp(0px, calc(${open.r.x + open.r.w / 2}% - 115px), calc(100% - 230px))`, ...(open.r.y + open.r.h / 2 < 50 ? { top: `${open.r.y}%` } : { bottom: `${100 - open.r.y - open.r.h}%` }) }}>
         <b>{open.t.name}</b>{open.t.sub && <div className="small muted">{open.t.sub}</div>}
         <div className="num">Wartość {zl(open.t.value)}</div>
-        <div className="num">{mapMode === 'buy' ? 'Wynik od zakupu' : `Wynik w okresie ${periodLabel}`}: {pc(open.t.ret)}{mapMode === 'buy' && open.t.gain !== null && ` (${gain(open.t)})`}</div>
+        <div className="num">{mapMode === 'buy' ? 'Zysk niezrealizowany' : `Wynik w okresie ${periodLabel}`}: {pc(open.t.ret)}{mapMode === 'buy' && open.t.gain !== null && ` (${gain(open.t)})`}</div>
         {mapMode === 'buy' && open.t.annual !== null && <div className="num small">średnio {pc(open.t.annual)} rocznie</div>}
         {open.touch ? <button className="small primary" onClick={() => go(open.t)}>{open.t.rest ? 'Pokaż pozycje ›' : 'Pokaż pozycję ›'}</button> : <div className="small muted">Kliknij, aby przejść do pozycji</div>}
       </div>}
