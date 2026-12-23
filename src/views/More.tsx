@@ -19,6 +19,7 @@ import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
 import { WealthSection } from './Wealth'
+import { localDay } from '../core/day'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
@@ -260,7 +261,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
 /** Ręczny stan rachunku na dzień (plan B2): papiery wg jednostek, aktywa wg kwoty, wolne środki. */
 export function ManualReportForm({ a, onDone, onDirty }: { a: Account; onDone: () => void; onDirty?: (dirty: boolean) => void }) {
   const cur = useLive(async () => (await db.snapshots.get(a.key)) ?? null, [a.key])
-  const [asOf, setAsOfRaw] = useState(new Date().toISOString().slice(0, 10))
+  const [asOf, setAsOfRaw] = useState(localDay())
   const [rows, setRowsRaw] = useState<ManualRow[] | null>(null)
   const [cash, setCashRaw] = useState('')
   const [err, setErr] = useState<string | null>(null)

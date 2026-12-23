@@ -1,5 +1,6 @@
 /** Majątek poza rachunkami – etap M2: zobowiązania (kredyty i pożyczki) z harmonogramem, nadpłatami i saldem z banku. */
 import { useState } from 'react'
+import { localDay } from '../core/day'
 import { date, inCcy, n2, zl } from '../fmt'
 import { INSTALLMENTS, LOAN_TYPES, loansSummary, type Loan, type LoanRow, type LoanType } from '../core/loans'
 import type { WealthItem } from '../core/wealth'
@@ -7,7 +8,7 @@ import { addLoan, changeLoan, deleteWealth } from '../wealth'
 import type { Rates } from '../ui/wealthRates'
 
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => localDay()
 const num = (v: string): number | undefined => { const t = v.trim().replace(/\s/g, '').replace(',', '.'); if (!t) return undefined; const n = Number(t); return Number.isFinite(n) ? n : NaN }
 const money = (v: number, currency: string) => currency === 'PLN' ? zl(v) : inCcy(v, currency)
 const pct = (v: number) => `${String(v).replace('.', ',')}%`

@@ -1,5 +1,6 @@
 /** Majątek poza rachunkami inwestycyjnymi – etap M1: konta oszczędnościowe, lokaty, konta osobiste i gotówka. */
 import { useState } from 'react'
+import { localDay } from '../core/day'
 import { db } from '../db'
 import { useLive } from '../model'
 import { date, inCcy, zl } from '../fmt'
@@ -9,7 +10,7 @@ import { useRates } from '../ui/wealthRates'
 import { LoansCard } from './Loans'
 
 const CURRENCIES = ['PLN', 'EUR', 'USD', 'GBP', 'CHF']
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => localDay()
 /** Pole liczbowe: puste = brak wartości; przecinek dziesiętny przyjmowany jak kropka. */
 const num = (v: string): number | undefined => { const t = v.trim().replace(/\s/g, '').replace(',', '.'); if (!t) return undefined; const n = Number(t); return Number.isFinite(n) ? n : NaN }
 

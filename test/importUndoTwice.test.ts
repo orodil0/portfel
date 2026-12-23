@@ -109,6 +109,20 @@ describe('#71: zapis cofnięć pamięta wszystkie dawne cele', () => {
       expect(await deposits()).toBe(1200)
     })
 
+    it('pominięcie zapisane dla osobnego rachunku nie działa po zmianie celu na C: aplikacja pyta jeszcze raz o 500 z A, wpłaty nie rosną do 1700', async () => {
+      const first = await ask(file(D500))
+      await importFile(file(D500), { accounts: { [SRC]: SRC }, seen: first.seen, existed: first.existed })
+      const second = await ask(file(D700))
+      await importFile(file(D700), { accounts: { [SRC]: C.key }, seen: second.seen, existed: second.existed })
+      expect(await deposits()).toBe(1200)
+      const again = await ask(file(D500)) // plik trafiałby już na C
+      expect(left(again)).toEqual([[A.key, ['DEPOSIT 500 PLN']]])
+      await importFile(file(D500), { accounts: { [SRC]: C.key }, seen: again.seen, existed: again.existed })
+      expect(await deposits()).toBe(1200)
+      expect(await importFile(file(D500))).toMatch(/0 nowych/) // decyzja dla C zapamiętana
+      expect(await deposits()).toBe(1200)
+    })
+
     it('wybór C: 700 rozpoznane na C, 500 z A nie dopisuje się drugi raz – wpłaty 1200', async () => {
       const e = await ask(FULL())
       await importFile(FULL(), { accounts: { [SRC]: C.key }, seen: e.seen, existed: e.existed })

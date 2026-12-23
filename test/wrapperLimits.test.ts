@@ -1,4 +1,5 @@
 /** A14 (limity IKE/IKZE: przelewy, zwroty nadpłaty, lata 2019–2023) i A06 (kolejność IKE i IKZE). Dane fikcyjne, wszystko w PLN. */
+import { checkTransfers } from '../src/core/transfers'
 import { describe, it, expect } from 'vitest'
 import { TaxEngine } from '../src/core/tax'
 import { FX } from '../src/core/fx'
@@ -138,12 +139,22 @@ describe('#195: decyzja o wpłacie nie znika po dopisaniu podobnego wypływu', (
       const e = new TaxEngine([{ ...base, account: key, date: day(0), type: 'TRANSFER', amount: 5000 }, { ...base, account: other, date: day(n), type: 'TRANSFER', amount: -5000 }].map((t, i) => ({ id: i + 1, ...t })) as Tx[], all, fx, new Map(), [])
       const f = wrapperFlows(e, w, 2026, marks)
       expect(f).toMatchObject([{ key: 'id:1', mark: 'wpłata', pln: 5000 }])
-      expect(f[0].pair).toEqual(n <= 3 ? { date: day(n), label: other, pln: 5000 } : undefined)
+      expect(f[0].pairs).toEqual(n <= 3 ? [{ date: day(n), label: other, pln: 5000 }] : undefined)
       expect(contributions(e, 2026, false, {}, marks).find(r => r.wrapper === w)).toMatchObject({ paid: 5000, pending: 0 })
       // poprawienie błędnego oznaczenia: bez decyzji obie strony łączą się w przelew wewnętrzny (do 3 dni)
       expect(wrapperFlows(e, w, 2026)).toHaveLength(n <= 3 ? 0 : 1)
     })
   }
+
+  it('dwa pasujące wypływy: wymienione oba, pierwszy ten, który połączyłoby dobieranie par (najbliższa data, nie pierwszy w historii)', () => {
+    const all = new Map([...accounts, ['B|5', acc('B|5', 'IKE')]])
+    const tx = [{ ...base, account: 'B|2', date: '2026-02-03', type: 'TRANSFER', amount: 5000 }, { ...base, account: 'B|4', date: '2026-02-01', type: 'TRANSFER', amount: -5000 },
+      { ...base, account: 'B|5', date: '2026-02-04', type: 'TRANSFER', amount: -5000 }].map((t, i) => ({ id: i + 1, ...t })) as Tx[]
+    const e = new TaxEngine(tx, all, fx, new Map(), [])
+    expect(wrapperFlows(e, 'IKE', 2026, marks)[0].pairs!.map(p => p.label)).toEqual(['B|5', 'B|4'])
+    // bez decyzji wpływ łączy się z pierwszym z listy – bez pary zostaje wypływ z B|4
+    expect(checkTransfers(tx.map(t => ({ account: t.account, date: t.date, currency: t.currency, amount: t.amount, pln: t.amount })), () => true).lone.map(l => l.account)).toEqual(['B|4'])
+  })
 
   it('dwa podobne wpływy na podkonto 1 (pierwszy oznaczony „wpłata”) i wypływ z podkonta 2: wpłata zostaje z decyzją, parę tworzy drugi wpływ', () => {
     const e = engine([
@@ -160,7 +171,7 @@ describe('#195: decyzja o wpłacie nie znika po dopisaniu podobnego wypływu', (
       { ...base, account: 'B|2', date: '2026-02-02', type: 'TRANSFER', amount: -5000 },
       { ...base, account: 'B|4', date: '2026-02-02', type: 'TRANSFER', amount: 5000 }])
     expect(wrapperFlows(e, 'IKE', 2026, marks)).toMatchObject([{ key: 'id:1', mark: 'wpłata' }])
-    expect(wrapperFlows(e, 'IKE', 2026, marks)[0].pair).toBeUndefined()
+    expect(wrapperFlows(e, 'IKE', 2026, marks)[0].pairs).toBeUndefined()
     expect(row(e, 'IKE', 2026, marks)).toMatchObject({ paid: 5000, pending: 0 })
   })
 

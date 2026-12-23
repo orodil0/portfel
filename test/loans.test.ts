@@ -140,6 +140,55 @@ describe('saldo wpisane ręcznie wygrywa z wyliczeniem', () => {
   })
 })
 
+describe('#207: saldo z banku w dniu raty to stan po racie (kolejność: nadpłata, rata, saldo)', () => {
+  const k = (installments: Loan['installments'], rate: number, over: Partial<Loan> = {}) => loan({ principal: 1200, months: 12, start: '2025-01-01', rates: [{ from: '2025-01-01', rate }], installments, ...over })
+  for (const type of ['równe', 'malejące'] as const) {
+    it(`raty ${type}, 0%: saldo 1100 zł wpisane w dniu pierwszej raty zostaje 1100 zł, kolejne raty po 100 zł`, () => {
+      const s = loanState(k(type, 0, { balances: [{ date: '2025-02-01', amount: 1100 }] }), '2025-02-01')
+      expect(s.balance).toBe(1100)
+      expect(s.manual).toEqual({ date: '2025-02-01', amount: 1100 })
+      expect(s.next).toMatchObject({ date: '2025-03-01', payment: 100, balance: 1000 })
+      expect(s.rows).toHaveLength(12)
+      expect(loansSummary([k(type, 0, { balances: [{ date: '2025-02-01', amount: 1100 }] })], '2025-02-01', () => null).total).toBe(1100)
+    })
+    it(`raty ${type}, 0%: to samo saldo wpisane dzień później daje ten sam stan`, () => {
+      expect(loanState(k(type, 0, { balances: [{ date: '2025-02-02', amount: 1100 }] }), '2025-02-02')).toMatchObject({ balance: 1100, next: { payment: 100 } })
+    })
+    it(`raty ${type}, 6%: potwierdzenie salda równego wyliczonemu nie zmienia zadłużenia ani żadnej kolejnej raty`, () => {
+      const plain = schedule(k(type, 6))
+      const confirmed = k(type, 6, { balances: [{ date: '2025-02-01', amount: plain[0].balance }] })
+      expect(schedule(confirmed)).toEqual(plain)
+      expect(loanState(confirmed, '2025-02-01').balance).toBe(plain[0].balance)
+      expect(plain[0].balance).toBe(type === 'równe' ? 1102.72 : 1100)
+    })
+    it(`raty ${type}, 0%: nadpłata 300 zł i saldo 800 zł w dniu raty – zadłużenie 800 zł`, () => {
+      const l = k(type, 0, { overpayments: [{ date: '2025-02-01', amount: 300, effect: 'rata' }], balances: [{ date: '2025-02-01', amount: 800 }] })
+      expect(loanState(l, '2025-02-01').balance).toBe(800)
+      expect(loanState(l, '2025-01-31').balance).toBe(1200) // stan wcześniejszy bez zmian
+    })
+    for (const rate of [0, 6]) {
+      it(`raty ${type}, ${rate}%: dodatnie saldo w dniu ostatniej raty nie znika – zostaje do spłaty miesiąc później`, () => {
+        const l = k(type, rate, { balances: [{ date: '2026-01-01', amount: 90 }] })
+        const s = loanState(l, '2026-01-01')
+        expect(s.balance).toBe(90)
+        expect(s.next).toMatchObject({ date: '2026-02-01', capital: 90, balance: 0 })
+        expect(loanState(l, '2026-02-01')).toMatchObject({ balance: 0, next: null })
+      })
+      it(`raty ${type}, ${rate}%: saldo 0 zł w dniu raty kończy spłatę`, () => {
+        const s = loanState(k(type, rate, { balances: [{ date: '2025-06-01', amount: 0 }] }), '2025-06-01')
+        expect(s).toMatchObject({ balance: 0, next: null })
+        expect(s.rows).toHaveLength(5)
+      })
+    }
+  }
+  it('korekta w dniu raty: kolejne raty liczone od wpisanego salda, do pierwotnego końca spłaty', () => {
+    const s = loanState(k('równe', 0, { balances: [{ date: '2025-02-01', amount: 550 }] }), '2025-02-01')
+    expect(s.balance).toBe(550)
+    expect(s.next).toMatchObject({ payment: 50 })
+    expect(s.end).toBe('2026-01-01')
+  })
+})
+
 describe('stan kredytu na dzień', () => {
   const k = loan({ principal: 100_000, months: 60, start: '2025-01-10', rates: [{ from: '2025-01-10', rate: 6 }] })
   const rows = schedule(k)

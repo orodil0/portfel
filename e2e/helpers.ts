@@ -135,3 +135,6 @@ export async function written(page: Page) {
 
 export const acc = (n: number, label: string, extra: Record<string, unknown> = {}) => ({ key: `Test|${n}`, broker: 'Test', number: String(n), label, wrapper: 'Zwykły', wrapperSet: true, manual: true, currency: 'PLN', ...extra })
 export const tx = (account: string, date: string, type: string, extra: Record<string, unknown> = {}) => ({ account, date: date + 'T10:00:00.000Z', type, quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual', ...extra })
+
+/** Dzień kalendarzowy sprzed `daysAgo` dni w strefie przeglądarki testowej (Europe/Warsaw) – ten sam „dzisiejszy dzień”, który widzi aplikacja (#202). */
+export const localIso = (daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date(Date.now() - daysAgo * 86_400_000))

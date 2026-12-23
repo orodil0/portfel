@@ -30,8 +30,14 @@ const fits = (a: Timed, b: Timed, exact: boolean) => a.amount > 0 && b.amount < 
   && (exact ? b.currency === a.currency && b.account !== a.account && Math.abs(b.amount + a.amount) < 0.005
     : b.currency !== a.currency && Math.abs(b.pln + a.pln) <= Math.max(1, PAIR_TOLERANCE * Math.abs(a.pln)))
 const timed = (l: TransferLeg): Timed => ({ ...l, t: Date.parse(l.date) })
-/** Czy wypływ `out` wygląda na drugą stronę wpływu `inflow` (te same reguły co przy podpowiadaniu par). */
-export const mayPair = (inflow: TransferLeg, out: TransferLeg) => { const a = timed(inflow), b = timed(out); return fits(a, b, true) || fits(a, b, false) }
+/** Kolejność kandydatów na drugą stronę wpływu `a`: najbliższa data, przy remisie rachunek z wybranego widoku. */
+const closest = (a: Timed, keep: (account: string) => boolean) => (x: Timed, y: Timed) => Math.abs(x.t - a.t) - Math.abs(y.t - a.t) || Number(keep(y.account)) - Number(keep(x.account))
+/** Wypływy z `outs`, które wyglądają na drugą stronę wpływu `inflow` – w tej samej kolejności, w jakiej dobierane są pary
+ *  (najpierw ta sama waluta i kwota, potem przewalutowanie; w każdej grupie najbliższa data). */
+export function pairCandidates<T extends TransferLeg>(inflow: TransferLeg, outs: T[]): T[] {
+  const a = timed(inflow), all = outs.map(l => ({ l, ...timed(l) }))
+  return [true, false].flatMap(exact => all.filter(b => fits(a, b, exact)).sort(closest(a, () => true)).map(b => b.l))
+}
 
 export function checkTransfers(legs: TransferLeg[], keep: (account: string) => boolean): TransferCheck {
   const all = legs.map((l, i) => ({ ...l, i, t: Date.parse(l.date) })).sort((a, b) => a.t - b.t)
@@ -41,8 +47,7 @@ export function checkTransfers(legs: TransferLeg[], keep: (account: string) => b
   // 1) ta sama waluta i dokładnie przeciwna kwota, najbliższa data; 2) inna waluta, zbliżona wartość w zł
   for (const exact of [true, false]) for (const a of all) {
     if (!free(a) || a.amount <= 0) continue
-    const c = all.filter(b => free(b) && fits(a, b, exact))
-      .sort((x, y) => Math.abs(x.t - a.t) - Math.abs(y.t - a.t) || Number(keep(y.account)) - Number(keep(x.account)))[0]
+    const c = all.filter(b => free(b) && fits(a, b, exact)).sort(closest(a, keep))[0]
     if (c) link(a, c)
   }
   const lone: LoneTransfer[] = []

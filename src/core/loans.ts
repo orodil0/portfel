@@ -2,7 +2,7 @@
  * Zobowiązania (etap M2): kredyty i pożyczki z harmonogramem liczonym miesiąc po miesiącu. Czysta logika bez bazy.
  * Rata równa = K × r ÷ (1 − (1 + r)^−n), r = stopa roczna ÷ 12, n = liczba pozostałych rat; po zmianie stopy albo nadpłacie
  * rata liczy się od nowa. Bank może liczyć inaczej (dni, prowizje, ubezpieczenia), dlatego saldo wpisane ręcznie zawsze wygrywa:
- * od jego dnia harmonogram liczy się dalej od wpisanej kwoty.
+ * od jego dnia harmonogram liczy się dalej od wpisanej kwoty. Saldo z dnia raty to stan po tej racie.
  */
 import { balanceProblems, dayDiff, fin, isDay, isObj, round2, type Balance } from './wealthCommon'
 
@@ -113,7 +113,8 @@ function run(loan: Loan): Run {
   const rows: Installment[] = []
   let recalc = true, shorten = false
   const apply = (e: Ev) => {
-    if ('set' in e) { K = e.set; recalc = true }
+    // saldo z banku równe wyliczonemu niczego nie zmienia (rata nie liczy się od nowa)
+    if ('set' in e) { if (Math.abs(e.set - K) > EPS) recalc = true; K = e.set }
     else { K = Math.max(0, round2(K - e.over)); if (e.effect === 'rata') recalc = true; else shorten = true }
     points.push({ date: e.date, balance: K })
   }
@@ -135,6 +136,7 @@ function run(loan: Loan): Run {
     if (!equal && recalc) C = K / nLeft
     recalc = false
     // odcinki okresu (prev, due]: granice na zmianach stopy i zdarzeniach
+    const closeDay = () => { while (ei < events.length && events[ei].date <= due) apply(events[ei++]) }
     const days = Math.max(1, dayDiff(prev, due))
     const cuts = new Set<string>([due])
     for (const x of rates) if (x.from > prev && x.from < due) cuts.add(x.from)
@@ -142,7 +144,8 @@ function run(loan: Loan): Run {
     let interest = 0, cursor = prev
     for (const p of [...cuts].sort()) {
       interest += K * rateAt(cursor) / 1200 * dayDiff(cursor, p) / days
-      while (ei < events.length && events[ei].date <= p) apply(events[ei++])
+      // #207: w dniu raty kolejność to nadpłata, rata, saldo z banku – saldo z wyciągu jest stanem na koniec dnia, już po racie
+      while (ei < events.length && events[ei].date <= p && !(p === due && 'set' in events[ei])) apply(events[ei++])
       cursor = p
     }
     interest = round2(interest)
@@ -150,6 +153,7 @@ function run(loan: Loan): Run {
       // spłacone nadpłatą w trakcie okresu: zostają tylko odsetki naliczone do dnia nadpłaty
       if (interest > 0) rows.push({ n: k, date: due, payment: interest, interest, capital: 0, balance: 0, rate: r0 })
       prev = due; nLeft -= 1
+      closeDay()
       continue
     }
     if (equal && recalc) { A = round2(annuity(K, rateAt(due) / 1200, nLeft)); rateOfA = rateAt(due); recalc = false }
@@ -161,6 +165,7 @@ function run(loan: Loan): Run {
     rows.push({ n: k, date: due, payment: round2(capital + interest), interest, capital, balance: K, rate: r0 })
     points.push({ date: due, balance: K })
     prev = due
+    closeDay()
     if (shorten && K > EPS) {
       // rata bez zmian, krótszy okres: liczba pozostałych rat wynika z salda po nadpłacie
       const r = rateAt(due) / 1200
