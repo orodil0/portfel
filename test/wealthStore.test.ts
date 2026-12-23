@@ -10,7 +10,8 @@ import { checkBackup } from '../src/core/backup'
 import { buildModel } from '../src/model'
 import { performance } from '../src/core/performance'
 import { trialRestore } from '../src/restore'
-import { addSaving, deleteWealth, removeBalance, setBalance, updateSaving } from '../src/wealth'
+import { addLoan, addSaving, changeLoan, deleteWealth, removeBalance, setBalance, updateSaving } from '../src/wealth'
+import { loanState } from '../src/core/loans'
 
 const A = 'T|1'
 const base = { account: A, quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' }
@@ -38,7 +39,7 @@ describe('zapis oszczędności', () => {
     expect(await db.wealth.get(s.id)).toEqual({ id: s.id, kind: 'saving', type: 'lokata', name: 'Poduszka', currency: 'PLN', rate: 5, until: '2027-03-31',
       balances: [{ date: '2026-12-01', amount: 25_000 }, { date: '2026-12-19', amount: 26_500 }] })
     await updateSaving(s.id, { type: 'konto osobiste' })
-    expect((await db.wealth.get(s.id))!.until).toBeUndefined() // termin dotyczy tylko lokaty
+    expect(((await db.wealth.get(s.id)) as any).until).toBeUndefined() // termin dotyczy tylko lokaty
     await removeBalance(s.id, '2026-12-19')
     await expect(removeBalance(s.id, '2026-12-01')).rejects.toThrow(/jedyne saldo/)
     await deleteWealth(s.id)
@@ -50,6 +51,27 @@ describe('zapis oszczędności', () => {
     const s = await konto()
     await expect(setBalance(s.id, { date: 'wczoraj', amount: 1 })).rejects.toThrow()
     expect(await db.wealth.toArray()).toEqual([s])
+  })
+})
+
+const kredyt = () => addLoan({ name: ' Kredyt ', type: 'hipoteczny', currency: 'PLN', principal: 100_000, start: '2025-01-10', months: 60, rates: [{ from: '2025-01-10', rate: 6 }], installments: 'równe' })
+describe('zapis zobowiązań', () => {
+  it('dodanie, zmiana stopy, nadpłata, saldo z banku; błędna zmiana niczego nie zapisuje', async () => {
+    const l = await kredyt()
+    expect(l).toMatchObject({ kind: 'loan', name: 'Kredyt', overpayments: [], balances: [] })
+    await changeLoan(l.id, c => ({ ...c, rates: [...c.rates, { from: '2026-01-10', rate: 7 }], overpayments: [{ date: '2025-07-10', amount: 20_000, effect: 'okres' }] }))
+    await changeLoan(l.id, c => ({ ...c, balances: [{ date: '2026-06-15', amount: 50_000 }] }))
+    const saved = (await db.wealth.get(l.id)) as any
+    expect(saved.rates).toHaveLength(2)
+    expect(loanState(saved, '2026-06-20').balance).toBe(50_000)
+    await expect(changeLoan(l.id, c => ({ ...c, rates: [] }))).rejects.toThrow(/harmonogram wymaga oprocentowania/)
+    await expect(changeLoan(l.id, c => ({ ...c, overpayments: [{ date: '2025-07-10', amount: -1, effect: 'okres' }] }))).rejects.toThrow(/nadpłata nr 1/)
+    expect(await db.wealth.get(l.id)).toEqual(saved)
+    // funkcje oszczędności nie ruszają kredytu
+    await expect(setBalance(l.id, { date: '2026-06-15', amount: 1 })).rejects.toThrow(/nie istnieje/)
+    const f = JSON.parse(JSON.stringify(await exportAll()))
+    await db.wealth.clear(); await importAll(f)
+    expect(await db.wealth.get(l.id)).toEqual(saved)
   })
 })
 
@@ -65,7 +87,7 @@ describe('zero regresji: silnik nie widzi tabeli wealth', () => {
     const before = await snapshot()
     expect(before.pit.taxTotal).toBeGreaterThan(0)
     expect(before.xirr).not.toBeNull()
-    await konto()
+    await konto(); await kredyt()
     await addSaving({ name: 'Euro', type: 'konto osobiste', currency: 'EUR', balance: { date: '2026-12-10', amount: 1_000 } })
     await addSaving({ name: 'Lokata', type: 'lokata', currency: 'PLN', until: '2027-03-31', rate: 6, balance: { date: '2026-10-01', amount: 40_000 } })
     expect(await snapshot()).toEqual(before)
@@ -117,7 +139,7 @@ describe('kopia zapasowa obejmuje wealth', () => {
     const f = await file()
     expect(() => checkBackup({ ...f, wealth: [{ ...s, balances: [{ date: 'x', amount: 1 }] }] })).toThrow(/majątek nr 1: saldo nr 1/)
     expect(() => checkBackup({ ...f, wealth: [s, s] })).toThrow(/ten sam klucz/)
-    expect(() => checkBackup({ ...f, wealth: [{ ...s, kind: 'loan' }] })).toThrow(/nieznany rodzaj wpisu/)
+    expect(() => checkBackup({ ...f, wealth: [{ ...s, kind: 'jacht' }] })).toThrow(/nieznany rodzaj wpisu/)
     await expect(importAll({ ...f, wealth: [{ ...s, name: '' }] })).rejects.toThrow(/brak nazwy/)
     expect(await db.wealth.toArray()).toEqual([s])
   })
