@@ -95,7 +95,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost'] as const
 /** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
 export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
   settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
@@ -121,6 +121,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const reportCosts = setting<Record<string, number>>('reportCosts', {})
   const reportDates = setting<Record<string, string>>('reportDates', {})
   const divSource = setting<Record<string, DivSource>>('dividendSource', {})
+  const feeCost = setting<Record<string, boolean>>('feeCost', {}) // A13
   const tx = bookTx(applyTxEdits(rawTx, setting<Record<string, TxEdit>>('txEdits', {})))
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = setting<Record<string, number>>('fxFallback', {})
@@ -151,9 +152,9 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   for (;;) {
     const txIn = tx.filter(t => !skip.has(t.account)), snapsIn = snapshots.filter(s => !skip.has(s.account))
     try {
-      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource)
-      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource, false, true) // A02: symulacja – straty z historii bez potwierdzenia
-      const fifo = engine.sales.some(s => s.picked) ? new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource, true) : undefined
+      const engine = new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource, false, false, feeCost)
+      const hypo = new TaxEngine(txIn, asTaxable(accounts), fx, priceMap, losses, divSource, false, true, feeCost) // A02: symulacja – straty z historii bez potwierdzenia
+      const fifo = engine.sales.some(s => s.picked) ? new TaxEngine(txIn, accounts, fx, priceMap, losses, divSource, true, false, feeCost) : undefined
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
@@ -174,7 +175,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
       const alone = (account: string): string | null => {
         try {
           const t = txIn.filter(x => x.account === account)
-          const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource)
+          const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource, false, false, feeCost)
           const reps = t.length ? [] : snapsIn.filter(x => x.account === account && accounts.has(account))
           const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates))]
           performance(eng, t, hs, fx, () => true, today, reps, capital, capitalConfirmed)

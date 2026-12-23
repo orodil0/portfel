@@ -11,6 +11,7 @@ import type { Account, Loss, Price, Tx } from './types'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossItems, type LossItem } from './losses'
+import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
 
 export const RATE = 0.19
 const TAXED = new Set(['Zwykły'])
@@ -27,7 +28,12 @@ export interface Sale { year: number; date: string; account: string; broker: str
    * więc `income` jest zawyżony co najwyżej o przychód z tej części (`missingRevenue`, zł). Zakup z ceną 0 to partia o znanym koszcie 0, nie brak.
    */
   missing?: number; missingRevenue?: number }
-export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source'] }
+export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source']
+  /** A13 (tylko opłaty): klucz decyzji „koszt podatkowy”, rodzaj opłaty i opis z importu. */
+  feeKey?: string; feeKind?: FeeKind; note?: string }
+/** A13: opłata roku na rachunku opodatkowanym – czy jest kosztem podatkowym i skąd to wynika. */
+export interface FeeRow { key: string; date: string; account: string; label: string; note?: string; amount: number; currency: string; pln: number; kind: FeeKind
+  /** Wchodzi do kosztów PIT-38. */ cost: boolean; /** Decyzja użytkownika (brak = reguła domyślna). */ chosen?: boolean }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
   fromReport?: string; category?: string
@@ -52,6 +58,10 @@ export interface LossRow extends LossUse { confirmed: boolean; changedFrom?: num
 /** Próbna zmiana ustawień strat – do policzenia skutku podatkowego bez zapisu. */
 export interface LossPatch { confirm?: number; oneOff?: { lossYear: number; year: number; amount: number } }
 export interface Pit38 { year: number; revenue: number; cost: number; income: number; lossDeduction: number; base: number; taxSales: number; taxDividends: number; taxTotal: number; lossToCarry: number
+  /** A13: opłaty w kosztach razem, w tym poza transakcjami (prowadzenie rachunku, przelewy, opłaty dopuszczone przez użytkownika). */
+  fees: number; feesOther: number
+  /** A13: opłaty nieznanego rodzaju bez decyzji – nie są w kosztach; liczba i kwota (zł). */
+  feesToVerify: number; feesToVerifyAmount: number
   /** Wypłaty, których nie da się rozliczyć bez decyzji użytkownika (źródło nieznane, podatek bez dywidendy) – szacunek jest niepełny (#61). */
   dividendsToVerify: number
   /** #160: sprzedaże roku bez znanego kosztu części albo całości sztuk – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
@@ -93,7 +103,9 @@ export class TaxEngine {
     /** true = zawsze najstarsze partie, bez względu na wskazanie brokera – do porównania metod. */
     private fifoOnly = false,
     /** A02: symulacja („gdyby wszystko było zwykłe”) – straty z historii liczą się bez potwierdzenia. */
-    private lossesAssumed = false) {
+    private lossesAssumed = false,
+    /** A13: decyzje „koszt podatkowy” przy opłatach (klucz opłaty → tak/nie). */
+    private feeCost: Record<string, boolean> = {}) {
     this.run()
   }
 
@@ -131,7 +143,8 @@ export class TaxEngine {
       } else {
         const rate = this.fx.rate(r.currency, r.date)
         this.cash.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, wrapper: this.wrapper(r.account), type: r.type,
-          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate, source: r.source })
+          symbol: r.symbol, amount: r.amount, currency: r.currency, pln: r.amount * rate, source: r.source,
+          ...(r.type === 'FEE' ? { feeKey: feeKey(r), feeKind: feeKindOf(r), note: r.note } : {}) })
       }
     }
   }
@@ -285,8 +298,18 @@ export class TaxEngine {
     return [...ys].sort((a, b) => b - a)
   }
 
+  /** A13: opłaty roku na rachunkach opodatkowanych z rodzajem i decyzją o koszcie. */
+  feeRows(year: number): FeeRow[] {
+    return this.cash.filter(e => e.year === year && e.type === 'FEE' && TAXED.has(e.wrapper)).map(e => {
+      const kind = e.feeKind ?? 'nieznana', chosen = e.feeKey ? this.feeCost[e.feeKey] : undefined
+      return { key: e.feeKey ?? '', date: e.date, account: e.account, label: this.label(e.account), note: e.note, amount: e.amount, currency: e.currency, pln: e.pln, kind,
+        cost: feeIsCost(kind, chosen), ...(chosen !== undefined ? { chosen } : {}) }
+    })
+  }
+
+  /** Opłaty w kosztach PIT-38: transakcyjne i rachunkowe, a nieznanego rodzaju dopiero po decyzji użytkownika (A13). */
   fees(year: number) {
-    return -this.cash.filter(e => e.year === year && e.type === 'FEE' && TAXED.has(e.wrapper)).reduce((s, e) => s + e.pln, 0)
+    return -this.feeRows(year).filter(f => f.cost).reduce((s, f) => s + f.pln, 0)
   }
 
   pit38(year: number, extraIncome = 0, patch?: LossPatch): Pit38 {
@@ -311,7 +334,10 @@ export class TaxEngine {
     // skutek potwierdzenia = różnica dwóch pełnych wyliczeń; w wyliczeniu próbnym (patch) już nie zagłębiamy
     const lossPending: LossPending[] = patch ? [] : inWindow.filter(i => !i.confirmed).map(i => ({ year: i.year, amount: i.amount,
       taxEffect: Math.max(0, taxTotal - this.pit38(year, extraIncome, { confirm: i.year }).taxTotal), ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}) }))
+    const feeRows = this.feeRows(year), waiting = feeRows.filter(f => f.kind === 'nieznana' && f.chosen === undefined)
+    const feeSum = (rows: FeeRow[]) => Math.round(-rows.reduce((a, f) => a + f.pln, 0) * 100) / 100 || 0
     return { year, revenue, cost, income, lossDeduction, base, taxSales, taxDividends, taxTotal, lossToCarry: income < 0 ? -income : 0, dividendsToVerify: this.dividendIssues(year).length,
+      fees: feeSum(feeRows.filter(f => f.cost)), feesOther: feeSum(feeRows.filter(f => f.cost && f.kind !== 'transakcyjna')), feesToVerify: waiting.length, feesToVerifyAmount: feeSum(waiting),
       uncosted: s.filter(x => x.missing).length, uncostedRevenue: s.reduce((a, x) => a + (x.missingRevenue ?? 0), 0), lossUsage, lossPending, lossWarnings: chain.warnings(year) }
   }
 

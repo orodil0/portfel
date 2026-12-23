@@ -28,6 +28,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   classOverrides: mapOf(isObj),
   /** Źródło dywidend potwierdzone przez użytkownika (symbol → 'PL' | 'zagranica'), #61. */
   dividendSource: mapOf(x => x === 'PL' || x === 'zagranica'),
+  /** A13: decyzje „koszt podatkowy” przy opłatach (klucz opłaty → tak/nie). */
+  feeCost: mapOf(x => typeof x === 'boolean'),
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
   /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
   reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
@@ -66,7 +68,7 @@ export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed
 export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', 'lastBackup', 'backupSnooze', 'backupPending']
 
 export const SETTING_LABEL: Record<string, string> = {
-  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)',
+  pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
   columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
   txEdits: 'korekty wpisów z importu', importLinks: 'pliki dopisane do innych rachunków', importUndone: 'cofnięte dopisania plików', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', capitalConfirmed: 'potwierdzona kompletność wpłat', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
