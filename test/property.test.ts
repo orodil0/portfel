@@ -1,6 +1,6 @@
 /** Majątek netto M3: nieruchomości – wycena z indeksu NBP, wycena ręczna, najem z ryczałtem, wynik i XIRR. Dane zmyślone. */
 import { describe, expect, it } from 'vitest'
-import { citySeries, indexProblems, propertiesSummary, quarterOf, rentByYear, rentLumpSum, rentMonths, taxFreeSaleFrom, valuation, type PriceIndex, type Property } from '../src/core/property'
+import { citySeries, indexProblems, propertiesSummary, quarterOf, rentByYear, rentCountedFrom, rentLumpSum, rentMonths, taxFreeSaleFrom, valuation, type PriceIndex, type Property } from '../src/core/property'
 import { wealthProblems } from '../src/core/wealth'
 
 const IX: PriceIndex = { source: 'test', updated: '2026-12-20', quarters: ['2023Q1', '2023Q2', '2023Q3', '2023Q4', '2024Q1', '2026Q2', '2026Q3'],
@@ -128,4 +128,59 @@ describe('kontrola wpisu', () => {
     ['błędna forma opodatkowania najmu', { rentTax: { mode: 'stawka' } }],
     ['błędna forma opodatkowania najmu', { rentTax: { mode: 'skala' } }],
   ] as [string, object][])('%s', (msg, over) => { expect(wealthProblems({ ...p(), ...over }).join('; ')).toContain(msg) })
+})
+
+describe('#216: najem i wycena sprzed dnia zakupu nie wchodzą do wyniku', () => {
+  const D = '2026-12-23'
+  const a = (from: string, bought = '2026-07-01', over: Partial<Property> = {}) => p({ id: 'a', name: 'A', price: 200_000, costs: 0, bought, rentTax: { mode: 'stawka', rate: 0 }, rent: [{ from, income: 1_000, costs: 0 }], ...over })
+  const b = p({ id: 'b', name: 'B', bought: '2025-01-01' })
+  const rowA = (items: Property[]) => propertiesSummary(items, null, D).rows.find(r => r.item.id === 'a')!
+
+  it('tabela audytora: 6000 zł i ta sama stopa dla każdej daty najmu, z lokalem B i bez niego', () => {
+    const ref = rowA([a('2026-07-01')])
+    expect(ref.result).toBe(6_000)
+    expect(ref.xirr! * 100).toBeCloseTo(6.44, 1)
+    for (const from of ['2026-07-01', '2026-01-01', '2025-01-01', '2019-03-10']) for (const items of [[a(from)], [a(from), b], [b, a(from)]]) {
+      const r = rowA(items)
+      expect([from, items.length, r.result, r.rentNet]).toEqual([from, items.length, 6_000, 6_000])
+      expect(r.xirr).toBeCloseTo(ref.xirr!, 10)
+    }
+  })
+  it('dodanie i usunięcie starszego lokalu bez najmu nie zmienia wiersza A', () => {
+    const before = rowA([a('2025-01-01')]), withB = rowA([a('2025-01-01'), b]), after = rowA([a('2025-01-01')])
+    expect(withB).toEqual(before)
+    expect(after).toEqual(before)
+  })
+  it('najem od dnia zakupu: miesiąc zakupu liczy się, gdy zakup jest najpóźniej 15. dnia', () => {
+    expect(rentMonths(a('2026-07-01'), D).map(x => x.ym)).toEqual(['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'])
+    expect(rentMonths(a('2026-07-15', '2026-07-15'), D)).toHaveLength(6)
+    expect(rentCountedFrom(a('2026-07-01'))).toBeNull()
+  })
+  it('zakup po 15. dniu miesiąca: ten miesiąc nie jest liczony', () => {
+    expect(rentMonths(a('2026-07-01', '2026-07-20'), D).map(x => x.ym)).toEqual(['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'])
+    expect(rowA([a('2026-07-01', '2026-07-20')]).result).toBe(5_000)
+    expect(rentCountedFrom(a('2026-07-01', '2026-07-20'))).toBe('2026-08')
+    expect(rentCountedFrom(a('2026-01-01', '2026-12-20'))).toBe('2027-01')
+    expect(rentCountedFrom(a('2025-01-01'))).toBe('2026-07')
+  })
+  it('ryczałt: miesiące sprzed zakupu nie podnoszą przychodu ponad limit ani podatku innych lokali', () => {
+    const big = (from: string) => a(from, '2026-07-01', { rentTax: { mode: 'ryczałt' }, rent: [{ from, income: 10_000, costs: 0 }] })
+    const other = p({ id: 'c', name: 'C', bought: '2020-01-01', rent: [{ from: '2020-01-01', income: 2_000, costs: 0 }] })
+    for (const from of ['2026-07-01', '2026-01-01']) {
+      const y = rentByYear([big(from), other], 2026, D)
+      expect(y.get('a')).toEqual({ income: 60_000, costs: 0, tax: 5_100, net: 54_900 })
+      expect(y.get('c')).toEqual({ income: 24_000, costs: 0, tax: 2_040, net: 21_960 })
+    }
+  })
+  it('późniejszy wpis najmu zastępuje wcześniejszą umowę dopiero od swojego dnia', () => {
+    const r = a('2025-01-01', '2026-07-01', { rent: [{ from: '2025-01-01', income: 1_000, costs: 0 }, { from: '2026-10-01', income: 1_500, costs: 100 }] })
+    expect(rentMonths(r, D).map(x => x.income)).toEqual([1000, 1000, 1000, 1500, 1500, 1500])
+  })
+  it('wycena ręczna sprzed zakupu nie zastępuje szacunku; z dnia zakupu działa', () => {
+    expect(valuation(p({ valuations: [{ date: '2023-05-09', amount: 1 }] }), IX, DAY).method).toBe('indeks')
+    expect(valuation(p({ valuations: [{ date: '2023-05-10', amount: 530_000 }] }), IX, DAY)).toEqual({ value: 530_000, method: 'ręczna', asOf: '2023-05-10' })
+  })
+  it('dane ze sprzecznymi datami przechodzą walidację (kopia się odtwarza, historia zostaje)', () => {
+    expect(wealthProblems(a('2025-01-01'))).toEqual([])
+  })
 })

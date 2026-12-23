@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { localDay } from '../core/day'
 import { date, pct, zl } from '../fmt'
-import { NBP_CITIES, OTHER_CITY, propertiesSummary, quarterPl, type PriceIndex, type Property, type PropertyRow } from '../core/property'
+import { NBP_CITIES, OTHER_CITY, propertiesSummary, quarterPl, rentCountedFrom, type PriceIndex, type Property, type PropertyRow } from '../core/property'
 import { loansSummary } from '../core/loans'
 import type { WealthItem } from '../core/wealth'
 import { addProperty, changeProperty, deleteProperty } from '../wealth'
@@ -97,6 +97,18 @@ function how(r: PropertyRow): string {
   return `cena zakupu – ${v.note}`
 }
 
+/** Sprzeczne daty (#216): najem albo wycena sprzed dnia zakupu. Zapis jest dozwolony (lokal kupiony z najemcą), obliczenia zaczynają się od zakupu. */
+function conflict(p: Property): string[] {
+  const out: string[] = [], from = rentCountedFrom(p)
+  if (from) {
+    const first = [...p.rent].sort((a, b) => a.from.localeCompare(b.from))[0].from
+    out.push(`Najem jest wpisany od ${date(first)}, a zakup ma datę ${date(p.bought)}. Najem liczę od ${from.slice(5)}.${from.slice(0, 4)} – miesiące sprzed zakupu nie wchodzą do przychodu, podatku ani wyniku. Jeśli to pomyłka, popraw dzień zakupu (Edytuj) albo wpis najmu.`)
+  }
+  const early = p.valuations.filter(v => v.date < p.bought).length
+  if (early) out.push(`Wycena ręczna sprzed dnia zakupu (${early}) jest pomijana. Popraw jej datę albo dzień zakupu.`)
+  return out
+}
+
 function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities: string[] }) {
   const p = r.item, y = r.rentYear
   const [open, setOpen] = useState<'details' | 'edit' | null>(null)
@@ -107,6 +119,7 @@ function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities:
         <div className="small muted" data-how>{how(r)}</div>
         <div className="small">wynik: <b className={'num ' + (r.result >= 0 ? 'pos' : 'neg')}>{zl(r.result)}</b>{r.xirr !== null && <> · {pct(r.xirr * 100)} rocznie</>}
           {r.ltv !== null && <> · kredyt {zl(r.debt)}, LTV {(r.ltv * 100).toFixed(0)}%</>}</div>
+        {conflict(p).map(t => <div key={t} className="small warn" data-date-conflict>{t}</div>)}
       </div>
       <div className="right"><b className="num">{zl(r.value)}</b></div>
       <div>

@@ -88,3 +88,33 @@ test('bez pliku cen nieruchomość jest pokazana w cenie zakupu, z wyjaśnieniem
   await expect(card.locator('[data-kpi=nieruchomosci]')).toContainText('200 000,00 zł') // udział 50%
   await expect(card.locator('[data-property="Mieszkanie"] [data-how]')).toContainText('cena zakupu')
 })
+
+test('#216: najem wpisany przed zakupem – karta ostrzega, liczy od zakupu, a starszy lokal bez najmu nie zmienia wyniku', async ({ page }) => {
+  await serve(page, null)
+  await page.clock.setFixedTime(new Date('2026-12-23T12:00:00+01:00'))
+  const a = { id: 'a', kind: 'property', name: 'Lokal A', city: 'Kraków', price: 200000, bought: '2026-07-01', costs: 0, share: 100, valuations: [], rent: [{ from: '2025-01-01', income: 1000, costs: 0 }], rentTax: { mode: 'stawka', rate: 0 } }
+  await start(page, { wealth: [a] })
+  await tab(page, /Więcej/)
+  const card = page.locator('#nieruchomosci'), line = card.locator('[data-property="Lokal A"]')
+  await expect(line.locator('[data-date-conflict]')).toContainText('Najem jest wpisany od 01.01.2025, a zakup ma datę 01.07.2026. Najem liczę od 07.2026')
+  await expect(line).toContainText('wynik: 6000,00 zł')
+
+  // starszy lokal bez najmu nie zmienia wiersza A
+  await card.getByRole('button', { name: '+ Dodaj nieruchomość' }).click()
+  const f = card.locator('[data-property-form]')
+  await f.getByLabel('Nazwa').fill('Lokal B')
+  await f.getByLabel('Miasto').selectOption('Kraków')
+  await f.getByLabel(/Cena zakupu/).fill('300000')
+  await f.getByLabel(/Dzień zakupu/).fill('2025-01-01')
+  await f.getByRole('button', { name: /Zapisz/ }).click()
+  await expect(card.locator('[data-property="Lokal B"]')).toBeVisible()
+  await expect(line).toContainText('wynik: 6000,00 zł')
+
+  // zmiana dnia zakupu na wcześniejszy niż najem usuwa ostrzeżenie; historia najmu zostaje
+  await line.getByRole('button', { name: 'Edytuj' }).click()
+  await line.locator('[data-property-form]').getByLabel(/Dzień zakupu/).fill('2024-12-01')
+  await line.locator('[data-property-form]').getByRole('button', { name: /Zapisz/ }).click()
+  await expect(line.locator('[data-date-conflict]')).toHaveCount(0)
+  await expect(line).toContainText('wynik: 24 000,00 zł')
+  expect((await read(page, 'wealth')).find((w: any) => w.id === 'a')!.rent).toHaveLength(1)
+})

@@ -117,12 +117,13 @@ export interface Valuation {
 }
 
 /**
- * Wycena na dzień: ostatnia wycena ręczna nie późniejsza niż ten dzień, inaczej szacunek z indeksu, inaczej cena zakupu.
+ * Wycena na dzień: ostatnia wycena ręczna nie późniejsza niż ten dzień i nie wcześniejsza niż zakup, inaczej szacunek z indeksu, inaczej cena zakupu.
  * Szacunek bierze ostatni kwartał z danymi nie późniejszy niż dzień i kwartał zakupu jako odniesienie.
  */
 export function valuation(p: Property, ix: PriceIndex | null, day: string): Valuation {
   let manual: Balance | null = null
-  for (const v of p.valuations) if (v.date <= day && (!manual || v.date > manual.date)) manual = v
+  // wycena sprzed dnia zakupu nie dotyczy właściciela – nie zastępuje szacunku (#216)
+  for (const v of p.valuations) if (v.date >= p.bought && v.date <= day && (!manual || v.date > manual.date)) manual = v
   if (manual) return { value: manual.amount, method: 'ręczna', asOf: manual.date }
   const fallback = (note: string): Valuation => ({ value: p.price, method: 'cena zakupu', note })
   if (!ix) return fallback('brak danych o cenach')
@@ -150,7 +151,20 @@ function rentIn(p: Property, ym: string): RentEntry | null {
   for (const r of p.rent) if (r.from <= `${ym}-15` && (!best || r.from > best.from)) best = r
   return best
 }
-/** Miesiące najmu do dnia `day` (miesiąc liczy się, gdy minął jego 15. dzień), z kwotami przypadającymi na udział użytkownika. */
+/**
+ * Pierwszy miesiąc najmu liczony właścicielowi, gdy historia najmu zaczyna się przed zakupem (lokal kupiony z najemcą albo pomyłka w datach);
+ * null, gdy sprzeczności nie ma. Miesiąc liczy się, gdy jego 15. dzień nie jest wcześniejszy niż dzień zakupu (#216).
+ */
+export function rentCountedFrom(p: Property): string | null {
+  if (!p.rent.some(r => r.from < p.bought)) return null
+  let y = +p.bought.slice(0, 4), m = +p.bought.slice(5, 7)
+  if (p.bought.slice(8, 10) > '15' && ++m > 12) { m = 1; y++ }
+  return month(y, m)
+}
+/**
+ * Miesiące najmu do dnia `day` (miesiąc liczy się, gdy minął jego 15. dzień), z kwotami przypadającymi na udział użytkownika.
+ * Miesiące sprzed zakupu są pomijane: wcześniejsza umowa działa od zakupu, a wynik nie zależy od innych nieruchomości (#216).
+ */
 export function rentMonths(p: Property, day: string): { ym: string; income: number; costs: number }[] {
   const out: { ym: string; income: number; costs: number }[] = []
   if (!p.rent.length) return out
@@ -160,7 +174,7 @@ export function rentMonths(p: Property, day: string): { ym: string; income: numb
     const ym = month(y, m)
     if (`${ym}-15` > day) break
     const r = rentIn(p, ym)
-    if (r) out.push({ ym, income: round2(r.income * p.share / 100), costs: round2(r.costs * p.share / 100) })
+    if (r && `${ym}-15` >= p.bought) out.push({ ym, income: round2(r.income * p.share / 100), costs: round2(r.costs * p.share / 100) })
     if (++m > 12) { m = 1; y++ }
   }
   return out
