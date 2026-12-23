@@ -5,7 +5,7 @@
  */
 import type { Wrapper } from './types'
 import { RATE, type TaxEngine } from './tax'
-import { checkTransfers, mayPair } from './transfers'
+import { checkTransfers, pairCandidates } from './transfers'
 
 export const VERIFIED = '2026-12-15'
 export const SOURCES = [
@@ -81,14 +81,15 @@ export const paidKey = (w: Wrapper, year: number) => `${w}|${year}`
 export type FlowMark = 'wpłata' | 'przeniesienie' | 'zwrot nadpłaty'
 export type FlowMarks = Record<string, FlowMark>
 export interface WrapperFlow { key: string; date: string; account: string; label: string; pln: number; kind: 'przelew' | 'wypłata'; mark?: FlowMark
-  /** #195: przelew ma zapisaną decyzję, a w danych jest wypływ z innego rachunku tego opakowania, który wygląda na jego drugą stronę – do sprawdzenia przez użytkownika. */
-  pair?: { date: string; label: string; pln: number } }
+  /** #195: przelew ma zapisaną decyzję, a w danych są wypływy z innych rachunków tego opakowania, które wyglądają na jego drugą stronę –
+   *  w kolejności dobierania par (pierwszy zostałby połączony); do sprawdzenia przez użytkownika. */
+  pairs?: { date: string; label: string; pln: number }[] }
 
 /**
  * Przelewy przychodzące i wypłaty na rachunkach danego opakowania w roku. Przelew między dwoma rachunkami tego samego opakowania
  * (np. podkonta walutowe jednego IKE) nie jest wpłatą z zewnątrz i nie wymaga decyzji – pomijamy stronę, która ma parę w tym zbiorze.
  * #195: zapisana decyzja („wpłata” albo „przeniesienie”) ma pierwszeństwo przed podpowiedzią pary – taki przelew nie bierze udziału
- * w dobieraniu par i zawsze jest na liście; możliwa para jest tylko wskazywana (`pair`).
+ * w dobieraniu par i zawsze jest na liście; możliwa para jest tylko wskazywana (`pairs`).
  */
 export function wrapperFlows(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}): WrapperFlow[] {
   const inside = engine.cash.filter(e => e.wrapper === w)
@@ -102,7 +103,10 @@ export function wrapperFlows(engine: TaxEngine, w: Wrapper, year: number, marks:
     if (e.year !== year || !e.key) continue
     const mark = marks[e.key], base = { key: e.key, date: e.date, account: e.account, label: engine.label(e.account), pln: Math.abs(e.pln) }
     const kept = decided(e)
-    if (kept) { const o = loneOut.find(l => mayPair(leg(e), l)); out.push({ ...base, kind: 'przelew', mark: kept, ...(o ? { pair: { date: o.date, label: engine.label(o.account), pln: Math.abs(o.pln) } } : {}) }) }
+    if (kept) {
+      const pairs = pairCandidates(leg(e), loneOut).map(o => ({ date: o.date, label: engine.label(o.account), pln: Math.abs(o.pln) }))
+      out.push({ ...base, kind: 'przelew', mark: kept, ...(pairs.length ? { pairs } : {}) })
+    }
     else if (e.type === 'TRANSFER' && e.amount > 0 && isLone(e)) out.push({ ...base, kind: 'przelew' })
     else if (e.type === 'WITHDRAWAL' && e.amount < 0) out.push({ ...base, kind: 'wypłata', ...(mark === 'zwrot nadpłaty' ? { mark } : {}) })
   }
