@@ -100,6 +100,8 @@ test('04: Anuluj w formularzu operacji wraca do listy w tym samym miejscu', asyn
   await tab(page, /Transakcje/)
   const rows = page.locator('.card.list .row.tap')
   await expect(rows).toHaveCount(60)
+  // przypomnienie o kopii dochodzi nad listę z opóźnieniem i przesuwa scrollY – pozycję mierzymy dopiero po nim
+  await expect(page.locator('#przypomnienie-kopia')).toBeVisible()
   await rows.nth(40).scrollIntoViewIfNeeded()
   const y = await page.evaluate(() => window.scrollY)
   expect(y).toBeGreaterThan(500)
