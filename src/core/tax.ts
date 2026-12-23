@@ -10,7 +10,7 @@
 import type { Account, Loss, Price, Tx } from './types'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
-import { CARRY_YEARS, MIN_LOSS, lossChain, lossItems, type LossItem } from './losses'
+import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
 
 export const RATE = 0.19
@@ -53,6 +53,7 @@ export interface LossPending { year: number; amount: number; taxEffect: number; 
 export interface LossRow extends LossUse { confirmed: boolean; changedFrom?: number; /** Okno 5 lat minęło przed rokiem rozliczenia. */ expired: boolean
   oneOff?: { year: number; amount: number }; filed?: Record<number, number>
   /** Część odliczona w nieznanych latach i oznaczenie „rozliczona w całości” (do pokazania i edycji w karcie). */ usedUnknown?: number; settledAll?: { year?: number }
+  /** Sprzeczny zapis odliczeń tej straty (#213) – opis do pokazania przy stracie. */ conflict?: string
   /** Strata niepotwierdzona: o ile spadnie podatek roku po uwzględnieniu. */ taxEffect?: number
   /** O ile spadnie podatek roku, gdy pozostała część zostanie odliczona jednorazowo w tym roku (tylko gdy daje to korzyść). */ oneOffEffect?: number
   /** Historia zaczyna się w roku straty – strata może być niepełna (data pierwszej operacji). */ partialFrom?: string
@@ -210,6 +211,8 @@ export class TaxEngine {
       const row: LossRow = { lossYear: i.year, amount: i.amount, origin: i.origin, usedThisYear, usedBefore, left, expiresAfter: i.year + CARRY_YEARS, confirmed: i.confirmed, expired,
         ...(i.changedFrom !== undefined ? { changedFrom: i.changedFrom } : {}), ...(i.oneOff ? { oneOff: i.oneOff } : {}), ...(i.filed ? { filed: i.filed } : {}),
         ...(i.usedUnknown ? { usedUnknown: i.usedUnknown } : {}), ...(i.settledAll ? { settledAll: i.settledAll } : {}) }
+      const conflict = i.confirmed ? lossConflict(i) : undefined
+      if (conflict) row.conflict = conflict
       if (i.origin === 'aplikacja') {
         if (first && +first.slice(0, 4) === i.year) row.partialFrom = first.slice(0, 10)
         const sales = this.sales.filter(s => s.year === i.year && TAXED.has(s.wrapper))

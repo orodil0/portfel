@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { db } from '../db'
 import { zl, date } from '../fmt'
-import { CARRY_YEARS, ONE_OFF_MAX, lossProblems, normLoss } from '../core/losses'
+import { CARRY_YEARS, ONE_OFF_MAX, lossConflict, lossProblems, normLoss } from '../core/losses'
 import type { Loss } from '../core/types'
 import type { LossRow } from '../core/tax'
 import type { Model } from '../model'
@@ -43,9 +43,11 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
   const [err, setErr] = useState<string | null>(null)
   const [val, setVal] = useState(''), [oy, setOy] = useState(year), [filed, setFiled] = useState<Record<number, string>>({})
   const [ny, setNy] = useState(String(year - 1)), [na, setNa] = useState('')
-  const done = (e: string | null) => { setErr(e); if (!e) setEdit(null) }
+  /** Kwoty z zeznań sprzeczne z zapisywanym „w całości” – pokazane przed zapisem (#213). */
+  const [clash, setClash] = useState<[number, number][] | null>(null)
+  const done = (e: string | null) => { setErr(e); if (!e) { setEdit(null); setClash(null) } }
   const open = (r: LossRow, kind: NonNullable<Edit>['kind']) => {
-    setErr(null); setEdit({ year: r.lossYear, kind })
+    setErr(null); setClash(null); setEdit({ year: r.lossYear, kind })
     if (kind === 'amount') setVal(text(r.amount))
     if (kind === 'oneOff') { setVal(text(r.oneOff?.amount ?? Math.min(r.left + r.usedThisYear, ONE_OFF_MAX))); setOy(r.oneOff?.year ?? Math.min(Math.max(year, r.lossYear + 1), r.lossYear + CARRY_YEARS)) }
     // formularz jest pod tabelą – po kliknięciu w banerze przewijamy do niego
@@ -67,10 +69,17 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
    * W części: kwota przy roku zeznania (`filed`) albo – bez roku – jako odliczona wcześniej (`usedUnknown`).
    * Strata z historii zostaje przy tym uwzględniona: rozliczyć można było tylko stratę wykazaną w zeznaniu.
    */
-  const saveSettled = (r: LossRow) => {
+  const saveSettled = (r: LossRow, onClash?: 'drop' | 'keep') => {
     const yr = sy ? +sy : undefined, old = keep(r)
     const base: Loss = { ...old, ...(r.origin === 'aplikacja' ? { origin: 'aplikacja' as const, amount: r.amount, confirmedAmount: r.amount } : {}) }
-    if (whole) return saveLoss({ ...base, settled: { all: true, ...(yr !== undefined ? { year: yr } : {}) } }).then(done)
+    if (whole) {
+      // kwoty zapisane po roku pełnego rozliczenia (bez roku: wszystkie) nie mogły dotyczyć tej straty – decyzja przed zapisem
+      const late = Object.entries(old.filed ?? {}).map(([y, v]) => [+y, v] as [number, number]).filter(([y, v]) => v > 0 && (yr === undefined || y > yr))
+      if (late.length && !onClash) return setClash(late)
+      const filedKept = onClash === 'drop' ? Object.fromEntries(Object.entries(old.filed ?? {}).filter(([y]) => !late.some(([ly]) => ly === +y))) : old.filed
+      const { filed: _f, ...noFiled } = base
+      return saveLoss({ ...noFiled, ...(filedKept && Object.keys(filedKept).length ? { filed: filedKept } : {}), settled: { all: true, ...(yr !== undefined ? { year: yr } : {}) } }).then(done)
+    }
     const v = amountOf(val)
     if (!(v > 0)) return setErr('Wpisz kwotę już rozliczoną w zeznaniach albo wybierz „w całości”.')
     const filedOther = Object.entries(old.filed ?? {}).filter(([y]) => +y !== yr).reduce((a, [, x]) => a + x, 0)
@@ -88,6 +97,8 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
     const out: Record<number, number> = {}
     for (const [y, s] of Object.entries(filed)) { if (!s.trim()) continue; const v = amountOf(s); if (Number.isNaN(v)) return setErr(`Kwota za ${y} r. nie jest liczbą.`); out[+y] = v }
     const { filed: _, ...rest } = keep(r)
+    const bad = lossConflict({ year: r.lossYear, amount: r.amount, filed: out, usedUnknown: rest.usedUnknown ?? 0, ...(rest.settled?.all ? { settledAll: { year: rest.settled.year } } : {}) })
+    if (bad) return setErr(`Nie zapisano – ${bad.replace(/ Aplikacja liczy.*$/, '')} Zmień kwoty albo użyj „Cofnij rozliczenie”.`)
     return saveLoss({ ...rest, ...(Object.keys(out).length ? { filed: out } : {}) }).then(done)
   }
   const add = async () => {
@@ -116,7 +127,7 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
       {rows.length > 0 && <div className="scroll"><table className="t small" data-loss-table><thead><tr><th className="l">Rok</th><th className="r">Kwota</th><th className="l">Źródło</th><th className="r">Wykorzystano do teraz</th><th className="r">W {year} r.</th><th className="r">Zostało</th><th className="l">Wygasa</th></tr></thead>
         <tbody>{rows.map(r => <tr key={r.lossYear} data-loss-row={r.lossYear}>
           <td className="l">{r.lossYear}</td><td className="r">{zl(r.amount)}</td>
-          <td className="l">{r.origin === 'aplikacja' ? 'z historii' : 'z zeznania'}{!r.confirmed && <span className="warn"> · {r.changedFrom !== undefined ? 'potwierdź ponownie' : 'nieuwzględniona'}</span>}{r.settledAll && <div className="muted" data-loss-settled={r.lossYear}>rozliczona w całości{r.settledAll.year !== undefined ? ` w zeznaniu za ${r.settledAll.year} r.` : ' wcześniej'}</div>}{!r.settledAll && r.usedUnknown ? <div className="muted" data-loss-settled={r.lossYear}>rozliczono wcześniej {zl(r.usedUnknown)}</div> : null}{!r.settledAll && Object.entries(r.filed ?? {}).map(([y, v]) => <div key={y} className="muted">w zeznaniu za {y} r. odliczono {zl(v)}</div>)}{r.oneOff && <div className="muted">jednorazowo {zl(r.oneOff.amount)} w {r.oneOff.year} r.</div>}</td>
+          <td className="l">{r.origin === 'aplikacja' ? 'z historii' : 'z zeznania'}{!r.confirmed && <span className="warn"> · {r.changedFrom !== undefined ? 'potwierdź ponownie' : 'nieuwzględniona'}</span>}{r.settledAll && <div className="muted" data-loss-settled={r.lossYear}>rozliczona w całości{r.settledAll.year !== undefined ? ` w zeznaniu za ${r.settledAll.year} r.` : ' wcześniej'}</div>}{!r.settledAll && r.usedUnknown ? <div className="muted" data-loss-settled={r.lossYear}>rozliczono wcześniej {zl(r.usedUnknown)}</div> : null}{Object.entries(r.filed ?? {}).map(([y, v]) => <div key={y} className="muted">w zeznaniu za {y} r. odliczono {zl(v)}</div>)}{r.conflict && <div className="warn" data-loss-conflict={r.lossYear}>sprzeczne wpisy – zob. „Do sprawdzenia”</div>}{r.oneOff && <div className="muted">jednorazowo {zl(r.oneOff.amount)} w {r.oneOff.year} r.</div>}</td>
           <td className="r">{r.confirmed ? zl(r.usedBefore) : '—'}</td><td className="r">{r.confirmed && !r.expired ? zl(r.usedThisYear) : '—'}</td><td className="r">{r.confirmed ? zl(r.left) : '—'}</td>
           <td className="l">{r.expired ? <span className="warn">wygasła po {r.expiresAfter}</span> : `po ${r.expiresAfter}`}</td></tr>)}</tbody></table></div>}
       {rows.map(r => <div key={r.lossYear} className="small" data-loss-actions={r.lossYear} style={{ marginTop: 8 }}>
@@ -124,7 +135,7 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
           {!r.confirmed && !r.expired && <button onClick={() => confirm(r)}>Uwzględnij</button>}
           <button onClick={() => open(r, 'amount')}>Popraw kwotę</button>
           {r.confirmed && !r.expired && !r.settledAll && <button onClick={() => open(r, 'oneOff')}>Odliczenie jednorazowe…</button>}
-          {r.confirmed && !r.settledAll && <button onClick={() => open(r, 'filed')}>Wpisz odliczenia z zeznań</button>}
+          {r.confirmed && (!r.settledAll || r.filed) && <button onClick={() => open(r, 'filed')}>Wpisz odliczenia z zeznań</button>}
           {!r.expired && filedYears(r.lossYear).length > 0 && <button onClick={() => open(r, 'settled')}>Już rozliczona…</button>}
           {(r.settledAll || r.usedUnknown || r.filed) && <button onClick={() => clearSettled(r)}>Cofnij rozliczenie</button>}
           {r.confirmed && r.origin === 'aplikacja' && !r.settledAll && <button onClick={() => unconfirm(r)}>Cofnij uwzględnienie</button>}
@@ -143,12 +154,17 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
           <b>Strata za {r.lossYear} r. ({zl(r.amount)}) – ile odliczono już w złożonych zeznaniach?</b>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', margin: '6px 0' }}>
             <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" name={`settled-${r.lossYear}`} checked={whole} onChange={() => setWhole(true)} />w całości</label>
-            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" name={`settled-${r.lossYear}`} checked={!whole} onChange={() => setWhole(false)} />w części</label></div>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="radio" name={`settled-${r.lossYear}`} checked={!whole} onChange={() => { setWhole(false); setClash(null) }} />w części</label></div>
           <div className="two">
             {!whole && <label>Kwota już rozliczona (zł)<input inputMode="decimal" data-loss-settled-amount value={val} onChange={e => setVal(e.target.value)} /></label>}
-            <label>W zeznaniu za rok<select data-loss-settled-year value={sy} onChange={e => setSy(e.target.value)}><option value="">wcześniej – nie podaję roku</option>{filedYears(r.lossYear).map(y => <option key={y} value={y}>{y}</option>)}</select></label></div>
+            <label>W zeznaniu za rok<select data-loss-settled-year value={sy} onChange={e => { setSy(e.target.value); setClash(null) }}><option value="">wcześniej – nie podaję roku</option>{filedYears(r.lossYear).map(y => <option key={y} value={y}>{y}</option>)}</select></label></div>
           <p className="muted" style={{ margin: '4px 0' }}>{whole ? 'Nic z tej straty nie zostanie do odliczenia w kolejnych latach.' : 'Do odliczenia zostanie tylko reszta straty.'} Rozliczona część nie obniża podatku w zakładce Podatek, w symulacji sprzedaży ani w optymalizacji. Rok podaj, jeśli chcesz, żeby rozliczenie tamtego roku w aplikacji pokazywało to odliczenie.</p>
-          <div style={{ display: 'flex', gap: 8 }}><button data-loss-settled-save onClick={() => saveSettled(r)}>Zapisz rozliczenie</button><button onClick={() => setEdit(null)}>Anuluj</button></div></div>}
+          {clash && whole
+            ? <div className="warn" data-loss-clash style={{ padding: 8, borderRadius: 8 }}>
+              <b>Przy tej stracie są już zapisane odliczenia {sy ? `za lata po ${sy} r.` : 'z zeznań'}: {clash.map(([y, v]) => `${zl(v)} za ${y} r.`).join(', ')}</b>{' '}
+              Jeśli stratę rozliczono w całości {sy ? `w zeznaniu za ${sy} r.` : 'wcześniej'}, te kwoty nie mogły jej dotyczyć. Aplikacja nie policzy z jednej straty więcej, niż ona wynosi.
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}><button data-loss-clash-drop onClick={() => saveSettled(r, 'drop')}>Usuń te kwoty i zapisz</button><button data-loss-clash-keep onClick={() => saveSettled(r, 'keep')}>Zapisz, kwoty zostaw do wyjaśnienia</button><button data-loss-clash-cancel onClick={() => { setClash(null); setEdit(null) }}>Anuluj</button></div></div>
+            : <div style={{ display: 'flex', gap: 8 }}><button data-loss-settled-save onClick={() => saveSettled(r)}>Zapisz rozliczenie</button><button onClick={() => setEdit(null)}>Anuluj</button></div>}</div>}
         {edit?.year === r.lossYear && edit.kind === 'filed' && <div style={{ marginTop: 6 }}>
           <div className="three">{Array.from({ length: CARRY_YEARS }, (_, i) => r.lossYear + 1 + i).map(y => <label key={y}>Odliczono w PIT-38 za {y} r.<input inputMode="decimal" data-loss-filed={y} value={filed[y] ?? ''} placeholder="wylicza aplikacja" onChange={e => setFiled({ ...filed, [y]: e.target.value })} /></label>)}</div>
           <p className="muted" style={{ margin: '4px 0' }}>Wpisz kwoty faktycznie odliczone w złożonych zeznaniach – mają pierwszeństwo przed wyliczeniem. Puste pole = liczy aplikacja. Pozostałe straty w tym roku aplikacja liczy z dochodu, który po tych kwotach został.</p>
