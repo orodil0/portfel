@@ -84,7 +84,7 @@ test('⚙ w nagłówku otwiera „Dane i ustawienia”; widok jest w adresie, zo
 test('odnośnik do celu w innym widoku przełącza widok: brak ceny z Pozycji prowadzi na Pulpit', async ({ page }) => {
   await start(page, { ...DATA, prices: [] })
   await bar(page).getByRole('button', { name: 'Pozycje' }).click()
-  await page.locator('#pozycje').getByRole('link', { name: /brak ceny – uzupełnij/ }).first().click()
+  await page.locator('[data-unpriced-note]').getByRole('link', { name: 'Uzupełnij ceny' }).click()
   await expect(page.locator('h1')).toHaveText('Pulpit')
   await expect(page.locator('#brakujace-ceny')).toBeInViewport()
 })

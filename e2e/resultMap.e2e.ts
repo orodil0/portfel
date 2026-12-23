@@ -52,7 +52,7 @@ test.describe('dotyk', () => {
     // mapa leży niżej niż przed podziałem widoków: karta szczegółów ma się zmieścić na ekranie nad paskiem zakładek
     await map(page).evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }))
     await tile.tap()
-    await expect(page.locator('.mapcard')).toContainText('Wynik od zakupu')
+    await expect(page.locator('.mapcard')).toContainText('Zysk niezrealizowany')
     // karta pojawia się z animacją – dotknięcie dopiero po jej zakończeniu
     await page.locator('.mapcard').evaluate(e => Promise.all(e.getAnimations().map(a => a.finished)))
     await page.getByRole('button', { name: 'Pokaż pozycję ›' }).tap()

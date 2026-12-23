@@ -12,7 +12,7 @@ import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { createOpening, reconcile, reconIssues, useLive, type Model, type ReconRow, type TxEdit } from '../model'
 import { TX_PL, WRAPPERS, type Tx } from '../core/types'
-import { zl, n2, qty, pct, date, sign, inCcy } from '../fmt'
+import { zl, n2, qty, pct, date, sign, inCcy, zlSigned } from '../fmt'
 import { performance } from '../core/performance'
 import type { Holding } from '../core/tax'
 import { QuotesStatus } from '../ui/Quotes'
@@ -28,25 +28,33 @@ import { CLS_VERIFIED } from '../core/classify'
 import type { Performance, XirrReason } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
+import { ExpandRow } from '../ui/ExpandRow'
 import { GOTO_POSITION } from '../ui/ResultMap'
 import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
 import { ReportStates } from './More'
 
 /* ------------------------------------------------------------------ portfel */
-function Bars({ title, rows }: { title: string; rows: [string, number][] }) {
-  const total = rows.reduce((s, r) => s + r[1], 0)
-  const max = Math.max(...rows.map(r => r[1]), 1)
+/** Paski struktury: szerokość = udział w podstawie (nie w największej kategorii), kwota i udział zawsze widoczne; dotknięcie pokazuje skład. */
+function Bars({ title, items, group, basis }: { title: string; items: { name: string; value: number }[]; group: (i: number) => string; basis: string }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const total = items.reduce((s, x) => s + x.value, 0)
+  const rows = new Map<string, Map<string, number>>()
+  items.forEach((x, i) => { const g = rows.get(group(i)) ?? rows.set(group(i), new Map()).get(group(i))!; g.set(x.name, (g.get(x.name) ?? 0) + x.value) })
+  const sum = (m: Map<string, number>) => [...m.values()].reduce((s, v) => s + v, 0)
+  const share = (v: number) => total > 0 ? ((v / total) * 100).toFixed(2).replace('.', ',') + '%' : '—'
   return (
     <div className="card">
       <h3>{title}</h3>
-      {rows.sort((a, b) => b[1] - a[1]).map(([k, v]) => (
-        <div key={k} className="bar" title={`${k}: ${zl(v)}`}>
-          <span className="bl">{k}</span>
-          <span className="bt"><span style={{ width: `${(v / max) * 100}%` }} /></span>
-          <span className="bv">{((v / total) * 100).toFixed(2).replace('.', ',')}%</span>
-        </div>
-      ))}
+      <p className="small muted" data-basis>Podstawa: {zl(total)} · {basis}</p>
+      {[...rows].sort((a, b) => sum(b[1]) - sum(a[1])).map(([k, m]) => { const v = sum(m); return (
+        <div key={k}>
+          <button type="button" className="bar struct" aria-expanded={open === k} onClick={() => setOpen(open === k ? null : k)}>
+            <span className="bl">{k}</span><span className="bv">{zl(v)} · {share(v)}</span>
+            <span className="bt"><span style={{ width: `${total > 0 ? Math.max(0, v / total) * 100 : 0}%` }} /></span>
+          </button>
+          {open === k && <ul className="small barparts">{[...m].sort((a, b) => b[1] - a[1]).map(([n, val]) => <li key={n}><span>{n}</span><span className="num">{zl(val)}</span></li>)}</ul>}
+        </div>) })}
     </div>
   )
 }
@@ -59,7 +67,7 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
   ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
-  ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
+  ['open', 'Aktualne pozycje (zysk niezrealizowany)'], ['closed', 'Sprzedaże i wynik zrealizowany'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
@@ -148,8 +156,8 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
   const hv = hs.filter(h => h.value !== null)
   const missing = reconIssues(reconcile(m)).filter(r => keep(r.account))
   // do struktury portfela wliczamy wolne środki
-  const items = [...hv.map(h => ({ cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
-    ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
+  const items = [...hv.map(h => ({ name: symLabel(h.symbol), cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
+    ...p.cash.filter(c => c.pln > 0).map(c => ({ name: `Wolne środki ${c.currency}`, cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
   const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
   const extra: Record<string, ReactNode> = {
     ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie widoku. Poniżej jej podgląd.</p>
@@ -159,15 +167,13 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
     dividends: <Dividends m={m} keep={keep} />,
     stocks: <><div className="grid">
-      <Bars title="Rynek / indeks" rows={groupSum(equity, h => h.market ?? 'Nieznany', h => h.value!)} />
-      <Bars title="Branża" rows={groupSum(equity, h => h.sector ?? 'Nieznana', h => h.value!)} />
+      {(() => { const eq = equity.map(h => ({ name: symLabel(h.symbol), value: h.value! })), basis = 'akcje i ETF, bez obligacji i gotówki'; return <>
+        <Bars title="Rynek / indeks" items={eq} group={i => equity[i].market ?? 'Nieznany'} basis={basis} />
+        <Bars title="Branża" items={eq} group={i => equity[i].sector ?? 'Nieznana'} basis={basis} /></> })()}
       </div><p className="small muted">Ekspozycja akcji i ETF-ów: bez obligacji skarbowych i gotówki. Rynek i branżę rozpoznajemy z wbudowanej listy (skład WIG20 według stanu z {CLS_VERIFIED}); ETF liczony jako indeks, który naśladuje. Popraw w Dane i ustawienia › Klasyfikacja walorów.</p></>,
     fx: <FxExposure m={m} keep={keep} cash={p.cash} />,
     structure: <div className="grid">
-      <Bars title="Klasa aktywów" rows={groupSum(items, x => x.cls, x => x.value)} />
-      <Bars title="Typ rachunku" rows={groupSum(items, x => x.wrapper, x => x.value)} />
-      <Bars title="Region" rows={groupSum(items, x => x.region, x => x.value)} />
-      <Bars title="Rachunek" rows={groupSum(items, x => x.label, x => x.value)} />
+      {([['Klasa aktywów', 'cls'], ['Typ rachunku', 'wrapper'], ['Region', 'region'], ['Rachunek', 'label']] as const).map(([title, k]) => <Bars key={k} title={title} items={items} group={i => items[i][k]} basis="całość z gotówką" />)}
     </div>,
   }
   return (
@@ -223,49 +229,63 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   const share = (v: number | null) => v === null || !(whole > 0.005) ? '—' : pc1((v / whole) * 100)
   const srt = useSort(rows, { walor: a => a.name, rachunek: a => a.labels.join(', '), ilosc: a => a.symbols.length > 1 ? null : a.quantity, kurs: a => a.symbols.length > 1 ? null : a.parts[0].price,
     koszt: a => a.gain === null && a.parts[0].fromReport ? null : a.cost, wartosc: a => a.value, udzial: a => a.value, zysk: a => a.gain, zyskpc: a => a.gain === null ? null : a.gainPct, dywidendy: a => { const b = back.get(a.key); return b && b.pct !== null && Math.abs(b.net) > 0.005 ? b.pct : null } })
+  const prices = useLive(() => db.prices.toArray()) ?? []
+  const source = (h: Holding) => h.fromReport && !prices.some(x => x.symbol === h.symbol) ? 'raport brokera' : prices.find(x => x.symbol === h.symbol)?.source ?? '—'
+  const lots = (parts: Holding[]) => parts.flatMap(h => (m.engine.lots.get(`${h.account}§${h.symbol}`) ?? []).map(l => ({ ...l, label: parts.length > 1 ? `${symLabel(h.symbol)} · ${h.label}` : '' })))
+    .sort((a, b) => a.date.localeCompare(b.date))
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
   if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
   return (
     <div className="card" id="pozycje">
-      <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
+      <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk niezrealizowany</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
-      <div className="scroll"><table className="t">
-        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', 'Dywidendy do kosztu zakupu', 'r', 'Licznik: dywidendy otrzymane od dnia najstarszego zakupu pozostającego w pozycji, po podatku zapisanym w operacjach. Mianownik: koszt zakupu akcji, które masz teraz. Po sprzedaży części akcji licznik może zawierać wypłaty od sprzedanych sztuk (aplikacja nie przypisuje dywidend do partii), więc to nie jest dowód odzyskania kosztu.')}</tr></thead>
+      <div className="scroll"><table className="t collapse positions">
+        <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', MEASURES.unrealized, 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', 'Dywidendy do kosztu zakupu', 'r', 'Licznik: dywidendy otrzymane od dnia najstarszego zakupu pozostającego w pozycji, po podatku zapisanym w operacjach. Mianownik: koszt zakupu akcji, które masz teraz. Po sprzedaży części akcji licznik może zawierać wypłaty od sprzedanych sztuk (aplikacja nie przypisuje dywidend do partii), więc to nie jest dowód odzyskania kosztu.')}</tr></thead>
         <tbody>
           {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
-            <tr key={a.key} data-walor={a.name}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
-              <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
-              <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
-              <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
-              <td className="r">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
+            <ExpandRow key={a.key} data-walor={a.name} name={<>{a.name} · {zl(a.value)}</>}
+              summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
+              desk={<><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
+                <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
+              <td className="small l" data-label="Rachunek">{a.labels.join(', ')} · {h.wrapper}</td>
+              <td className="r" data-label="Ilość">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
+              <td className="r" data-label="Kurs">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
-              <td className="r">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r">{zl(a.value)}</td><td className="r" data-col="udzial">{share(a.value)}</td>
-              <td className={'r ' + sign(a.gain)}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td>
-              <td className={'r ' + sign(a.gain)} data-col="zysk-pc">{a.gain === null ? <span className="muted">—</span> : <>{a.gainPct === null && !(a.cost > 0) ? <span className="muted" data-no-cost title="koszt 0 zł (przydział lub wydzielenie)">— <span className="small">koszt 0 zł</span></span> : pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
-              {(() => { const b = back.get(a.key)!; return <td className="r" data-col="zwrot-dywidendy">{b.pct === null || Math.abs(b.net) < 0.005 ? <span className="muted">—</span>
-                : <>{pc1(b.pct)}<div className="muted small">{b.mixed ? 'w tym wypłaty z dnia sprzedaży lub wcześniejsze · ' : b.pct >= 100 ? 'dywidendy ≥ koszt · ' : ''}{zl(b.net)}</div></>}</td> })()}</tr>) })}
-          {cash.length > 0 && <tr id="wolne-srodki"><td><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</td>
-            <td className="small l">{cash.length === 1 ? `${m.engine.label(cash[0].account)} · ${m.engine.wrapper(cash[0].account)}` : `${new Set(cash.map(c => c.account)).size} ${new Set(cash.map(c => c.account)).size === 1 ? 'rachunek' : 'rachunki'}`}</td>
-            <td className="r">{cash.length === 1 && cash[0].currency !== 'PLN' ? `${n2(cash[0].amount)} ${cash[0].currency}` : ''}</td><td></td><td></td><td className="r">{zl(cashTotal)}</td><td className="r" data-col="udzial">{share(cashTotal)}</td>
-            <td className="r">{cash.length === 1 && <CashEdit account={cash[0].account} currency={cash[0].currency} amount={cash[0].amount} />}</td><td></td><td></td></tr>}
+              <td className="r" data-label="Koszt">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r" data-label="Wartość">{zl(a.value)}</td><td className="r" data-col="udzial" data-label="Udział w portfelu">{share(a.value)}</td>
+              <td className={'r ' + sign(a.gain)} data-label={MEASURES.unrealized}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td>
+              <td className={'r ' + sign(a.gain)} data-col="zysk-pc" data-label="Zysk %">{a.gain === null ? <span className="muted">—</span> : <>{a.gainPct === null && !(a.cost > 0) ? <span className="muted" data-no-cost title="koszt 0 zł (przydział lub wydzielenie)">— <span className="small">koszt 0 zł</span></span> : pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
+              {(() => { const b = back.get(a.key)!; return <td className="r" data-col="zwrot-dywidendy" data-label="Dywidendy do kosztu">{b.pct === null || Math.abs(b.net) < 0.005 ? <span className="muted">—</span>
+                : <>{pc1(b.pct)}<div className="muted small">{b.mixed ? 'w tym wypłaty z dnia sprzedaży lub wcześniejsze · ' : b.pct >= 100 ? 'dywidendy ≥ koszt · ' : ''}{zl(b.net)}</div></>}</td> })()}
+              <td className="phone-only small">
+                <div>Źródło ceny: {a.parts.length === 1 ? source(h) : [...new Set(a.parts.map(source))].join(', ')}</div>
+                {lots(a.parts).length > 0 && <div>Partie zakupu:{lots(a.parts).map((l, i) => <div key={i} className="muted">{date(l.date)} · {qty(l.qty)} szt.{l.label && ` · ${l.label}`}</div>)}</div>}
+                <button className="small" onClick={() => setEditing(a.key)}>Popraw</button></td>
+            </ExpandRow>) })}
+          {cash.length > 0 && <ExpandRow id="wolne-srodki" name={<>Wolne środki · {zl(cashTotal)}</>} summary={share(cashTotal)}
+            desk={<><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</>}>
+            <td className="small l" data-label="Rachunek">{cash.length === 1 ? `${m.engine.label(cash[0].account)} · ${m.engine.wrapper(cash[0].account)}` : `${new Set(cash.map(c => c.account)).size} ${new Set(cash.map(c => c.account)).size === 1 ? 'rachunek' : 'rachunki'}`}</td>
+            <td className="r" data-label="W walucie">{cash.length === 1 && cash[0].currency !== 'PLN' ? `${n2(cash[0].amount)} ${cash[0].currency}` : ''}</td><td></td><td></td><td className="r" data-label="Wartość">{zl(cashTotal)}</td><td className="r" data-col="udzial" data-label="Udział w portfelu">{share(cashTotal)}</td>
+            <td className="r" data-label="Popraw stan">{cash.length === 1 && <CashEdit account={cash[0].account} currency={cash[0].currency} amount={cash[0].amount} />}</td><td></td><td></td>
+            <td className="phone-only">{cash.length > 1 && <button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń rachunki' : `Rachunki (${cash.length})`}</button>}</td></ExpandRow>}
           {cash.length > 1 && cashOpen && cash.map(c => (
-            <tr key={c.account + c.currency} className="sub"><td className="small">{c.currency}{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</td>
-              <td className="small l">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
-              <td className="r small">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r small">{zl(c.pln)}</td><td className="r small">{share(c.pln)}</td>
-              <td className="r"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td><td></td><td></td></tr>))}
+            <ExpandRow key={c.account + c.currency} className="sub" name={<>{m.engine.label(c.account)} · {zl(c.pln)}</>} summary={`${c.currency} · ${share(c.pln)}`}
+              desk={<span className="small">{c.currency}{c.fromReport && <div className="muted small">z raportu {date(c.fromReport)}</div>}</span>}>
+              <td className="small l" data-label="Rachunek">{m.engine.label(c.account)} · {m.engine.wrapper(c.account)}</td>
+              <td className="r small" data-label="W walucie">{c.currency !== 'PLN' ? `${n2(c.amount)} ${c.currency}` : ''}</td><td></td><td></td><td className="r small" data-label="Wartość">{zl(c.pln)}</td><td className="r small" data-label="Udział w portfelu">{share(c.pln)}</td>
+              <td className="r" data-label="Popraw stan"><CashEdit account={c.account} currency={c.currency} amount={c.amount} /></td><td></td><td></td></ExpandRow>))}
         </tbody>
         <tfoot><tr id="pozycje-razem"><th>Razem{unpriced > 0 && <div className="small muted" style={{ fontWeight: 400 }}>wartość i udziały: tylko część wyceniona (bez {unpriced} poz. bez ceny)</div>}</th><th></th><th></th><th></th>
-          <th className="r" data-col="koszt">{zl(tot.cost)}{noCost > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noCost} poz. o nieznanym koszcie</div>}</th>
-          <th className="r" data-col="wartosc">{zl(tot.value + cashTotal)}{unpriced > 0 && <div className="small muted" style={{ fontWeight: 400 }}>część wyceniona</div>}</th>
-          <th className="r" data-col="udzial">{whole > 0.005 ? (unpriced > 0 ? '100% części wycenionej' : '100%') : '—'}</th>
-          <th className={'r ' + sign(tot.gain)} data-col="zysk">{known.length ? zl(tot.gain) : '—'}{noGain > 0 && known.length > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noGain} poz. – <a href={unpriced ? '#brakujace-ceny' : '#brakujacy-koszt'}>uzupełnij</a></div>}</th>
-          <th className={'r ' + sign(tot.gain)} data-col="zysk-pc">{pct(known.length && tot.gainCost ? (tot.gain / tot.gainCost) * 100 : null)}</th>
-          <th className="r" data-col="zwrot-dywidendy">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
+          <th className="r" data-col="koszt" data-label="Koszt">{zl(tot.cost)}{noCost > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noCost} poz. o nieznanym koszcie</div>}</th>
+          <th className="r" data-col="wartosc" data-label="Wartość">{zl(tot.value + cashTotal)}{unpriced > 0 && <div className="small muted" style={{ fontWeight: 400 }}>część wyceniona</div>}</th>
+          <th className="r" data-col="udzial" data-label="Udział">{whole > 0.005 ? (unpriced > 0 ? '100% części wycenionej' : '100%') : '—'}</th>
+          <th className={'r ' + sign(tot.gain)} data-col="zysk" data-label={MEASURES.unrealized}>{known.length ? zl(tot.gain) : '—'}{noGain > 0 && known.length > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noGain} poz. – <a href={unpriced ? '#brakujace-ceny' : '#brakujacy-koszt'}>uzupełnij</a></div>}</th>
+          <th className={'r ' + sign(tot.gain)} data-col="zysk-pc" data-label="Zysk %">{pct(known.length && tot.gainCost ? (tot.gain / tot.gainCost) * 100 : null)}</th>
+          <th className="r" data-col="zwrot-dywidendy" data-label="Dywidendy do kosztu">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
       </table></div>
       {unpriced > 0 && <p className="small warn" data-unpriced-note>{unpriced} {unpriced === 1 ? 'pozycja nie ma' : 'pozycji nie ma'} ceny: {unpriced === 1 ? 'jej' : 'ich'} wartość jest nieznana, więc udziały odnoszą się tylko do wycenionej części portfela, a zysk tych pozycji to „—”, nie strata. Koszt zakupu w wierszu „Razem” obejmuje także te pozycje. <a href="#brakujace-ceny">Uzupełnij ceny</a>.</p>}
       <p className="small muted" data-note="dyw-pokrycie">Kwoty dywidend mogą się pokrywać. Nie sumuj ich. Podział według dnia wypłaty jest przybliżony.</p>
-      <p className="small muted">Zysk potencjalny = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk potencjalny ÷ koszt. Zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku portfela, a do PIT-38 trafia dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+      <p className="small muted">Zysk niezrealizowany = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk niezrealizowany ÷ koszt. Zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku portfela, a do PIT-38 trafia dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
     </div>)
 }
 
@@ -400,18 +420,24 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
   const srt = useSort(rows, { walor: r => symLabel(r.symbol), rachunek: r => r.label, okres: r => r.first, sprzedano: r => r.quantity, przychod: r => r.revenue, koszt: r => r.cost,
     waluta: r => r.currency && r.currency !== 'PLN' ? r.incomeCcy : null, zysk: r => r.income, dyw: r => r.dividends })
   const shown = all ? srt.rows : srt.rows.slice(0, 15)
+  // częściowa sprzedaż: ile poszło i ile zostało; „z ilu” tylko dla całego okresu i bez podziału akcji (sztuki sprzed podziału nie sumują się)
+  const soldNote = (r: (typeof rows)[number]) => {
+    const left = hs.filter(h => h.account === r.account && symLabel(h.symbol) === r.symbol).reduce((s, h) => s + h.quantity, 0)
+    const split = m.tx.some(t => t.type === 'SPLIT' && t.account === r.account && symLabel(t.symbol ?? '') === r.symbol)
+    return `sprzedano ${qty(r.quantity)}${year === 'all' && !split ? ` z ${qty(r.quantity + left)}` : ''} szt.${year === 'all' ? '' : ` w ${year} r.`}, zostało ${qty(left)}`
+  }
   const sum = (k: 'revenue' | 'cost' | 'income' | 'dividends') => rows.reduce((s, r) => s + r[k], 0)
   return (
     <div className="card">
-      <h3>Zamknięte pozycje <span className="muted small">– zysk zrealizowany</span></h3>
-      {years.length > 0 && <div className="seg" role="group" aria-label="Okres zamkniętych pozycji">
+      <h3>Sprzedaże i wynik zrealizowany</h3>
+      {years.length > 0 && <div className="seg" role="group" aria-label="Okres sprzedaży">
         <button className={year === 'all' ? 'on' : ''} aria-pressed={year === 'all'} onClick={() => setYear('all')}>Cały okres</button>
         {years.map(y => <button key={y} className={year === y ? 'on' : ''} aria-pressed={year === y} onClick={() => setYear(y)}>{y}</button>)}</div>}
       {rows.length === 0 ? <p className="small muted">Brak sprzedaży w tym widoku{year === 'all' ? '' : ` w ${year} r.`}.</p> : <>
         <div className="scroll"><table className="t">
           <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('okres', 'Okres', 'l')}{srt.th('sprzedano', 'Sprzedano', 'r')}{srt.th('przychod', 'Przychód', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('waluta', 'Zysk w walucie', 'r')}{srt.th('zysk', 'Zysk zrealizowany (zł, PIT-38)', 'r')}{srt.th('dyw', 'Dywidendy sprzedanej części', 'r', 'Dywidendy netto przypadające na sprzedane sztuki')}</tr></thead>
           <tbody>{shown.map(r => (
-            <tr key={r.key}><td><b>{symLabel(r.symbol)}</b>{r.partial && <div className="muted small">część nadal w portfelu</div>}</td>
+            <tr key={r.key}><td><b>{symLabel(r.symbol)}</b>{r.partial && <div className="muted small" data-partial>{soldNote(r)}</div>}</td>
               <td className="small l">{r.label}</td><td className="small l">{date(r.first)} – {date(r.last)}</td>
               <td className="r">{qty(r.quantity)}<div className="muted small">{r.sales} {r.sales === 1 ? 'sprzedaż' : 'sprzedaży'}</div></td>
               <td className="r">{zl(r.revenue)}</td><td className="r">{zl(r.cost)}</td>
@@ -437,7 +463,8 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
 function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean; cash: Performance['cash'] }) {
   const [shock, setShock] = useState(-10)
   const rows = currencyExposure(m.engine, m.holdings, cash, m.fx, keep)
-  const srt = useSort(rows, { waluta: r => r.currency, wartosc: r => r.value, udzial: r => r.share, szok: r => r.currency === 'PLN' ? null : r.value * shock / 100, od: r => r.sinceBuy })
+  const actual = useSort(rows, { waluta: r => r.currency, wartosc: r => r.value, udzial: r => r.share, od: r => r.sinceBuy })
+  const scen = useSort(rows, { waluta: r => r.currency, szok: r => r.currency === 'PLN' ? null : r.value * shock / 100 })
   const foreign = rows.filter(r => r.currency !== 'PLN')
   const total = rows.reduce((s, r) => s + r.value, 0)
   const hit = foreign.reduce((s, r) => s + r.value * shock / 100, 0)
@@ -445,18 +472,27 @@ function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean;
   return (
     <div className="card">
       <h3>Waluty i wpływ kursów</h3>
-      <div className="scroll"><table className="t">
-        <thead><tr>{srt.th('waluta', 'Waluta')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział', 'r')}{srt.th('szok', <>Gdy kurs zmieni się o {shock > 0 ? '+' : ''}{shock}%</>, 'r')}{srt.th('od', 'Wpływ kursu od zakupu', 'r')}</tr></thead>
-        <tbody>{srt.rows.map(r => (
-          <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
-            <td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td>
-            <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
-        <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(hit)}>{zl(hit)}</th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
-      </table></div>
-      <label>Scenariusz: zmiana kursów walut obcych do złotego ({shock > 0 ? '+' : ''}{shock}%)
-        <input type="range" min={-30} max={30} step={5} value={shock} onChange={e => setShock(+e.target.value)} /></label>
-      <p className="small muted">Wartość według ekspozycji ekonomicznej: ETF na S&P 500 kupiony za złote to nadal ekspozycja na USD. Scenariusz zakłada, że ceny w walutach się nie zmieniają.
-        „Wpływ kursu od zakupu” liczymy dla pozycji kupionych w walucie obcej: koszt w walucie × (kurs dziś − kurs z dnia zakupu). Dla wolnych środków w walutach go nie liczymy.</p>
+      <section aria-label="Faktyczny wpływ kursu od zakupu"><h4>Faktyczny wpływ kursu od zakupu</h4>
+        <div className="scroll"><table className="t">
+          <thead><tr>{actual.th('waluta', 'Waluta')}{actual.th('wartosc', 'Wartość', 'r')}{actual.th('udzial', 'Udział', 'r')}{actual.th('od', 'Wpływ kursu od zakupu', 'r')}</tr></thead>
+          <tbody>{actual.rows.map(r => (
+            <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
+              <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
+          <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
+        </table></div>
+        <p className="small muted">Liczone dla pozycji kupionych w walucie obcej: koszt w walucie × (kurs dziś − kurs z dnia zakupu). Dla wolnych środków w walutach go nie liczymy.</p>
+      </section>
+      <section aria-label="Scenariusz zmiany kursów"><h4>Scenariusz: gdyby kurs zmienił się o {shock > 0 ? '+' : ''}{shock}%</h4>
+        <label>Zmiana kursów walut obcych do złotego
+          <input type="range" min={-30} max={30} step={5} value={shock} onChange={e => setShock(+e.target.value)} /></label>
+        <div className="scroll"><table className="t">
+          <thead><tr>{scen.th('waluta', 'Waluta')}{scen.th('szok', 'Zmiana wartości', 'r')}</tr></thead>
+          <tbody>{scen.rows.map(r => (
+            <tr key={r.currency}><td><b>{r.currency}</b></td><td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td></tr>))}</tbody>
+          <tfoot><tr><th>Razem</th><th className={'r ' + sign(hit)}>{zl(hit)}</th></tr></tfoot>
+        </table></div>
+        <p className="small muted">Wartość według ekspozycji ekonomicznej: ETF na S&P 500 kupiony za złote to nadal ekspozycja na USD. Scenariusz zakłada, że ceny w walutach się nie zmieniają.</p>
+      </section>
     </div>)
 }
 

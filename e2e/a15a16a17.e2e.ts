@@ -35,6 +35,9 @@ test('A16: pozycja z kosztem 0 i wartością 500 zł – zamiast procentu „—
   await expect(page.locator('.hero .big')).toBeVisible()
   await expect(page.locator('.app')).not.toContainText(/Infinity|NaN/) // pulpit
   await tab(page, /Pozycje/)
+  // na telefonie wiersz pozycji jest zwinięty: podsumowanie, a komórka z procentem po rozwinięciu
+  await expect(page.getByText('(koszt 0 zł)').first()).toBeVisible()
+  await page.locator('tbody tr', { hasText: 'GRATIS' }).first().click()
   await expect(page.locator('[data-no-cost]').first()).toBeVisible()
   await expect(page.locator('.app')).not.toContainText(/Infinity|NaN/)
   const cell = page.locator('[data-col="zysk-pc"]', { has: page.locator('[data-no-cost]') })

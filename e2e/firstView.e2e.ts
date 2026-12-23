@@ -93,7 +93,7 @@ test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Ra
   await expect(table.locator('#wolne-srodki td[data-col="udzial"]')).toHaveText('55,6%')
   await expect(table.locator('tfoot th[data-col="udzial"]')).toHaveText('100%')
   // wiersz wolnych środków ma tyle samo kolumn co pozycje
-  expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
+  expect(await table.locator('#wolne-srodki td:not(.phone-only)').count()).toBe(await table.locator('thead th').count())
 })
 
 test('aktualne pozycje: „Dywidendy do kosztu zakupu” – dywidendy netto od zakupu do kosztu, sortowanie, wiersz Razem', async ({ page }) => {
@@ -125,7 +125,7 @@ test('aktualne pozycje: „Dywidendy do kosztu zakupu” – dywidendy netto od 
   await head.click()
   const back = await table.locator('td[data-col="zwrot-dywidendy"]').allInnerTexts()
   expect(back.slice(0, 2)).toEqual(order.slice(0, 2).reverse())
-  expect(await table.locator('#wolne-srodki td').count()).toBe(await table.locator('thead th').count())
+  expect(await table.locator('#wolne-srodki td:not(.phone-only)').count()).toBe(await table.locator('thead th').count())
 })
 
 for (const wrapper of ['IKE', 'IKZE', 'OKI', 'Zwykły']) test(`zwrot kosztu w dywidendach na rachunku ${wrapper}: wypłata bez zapisanego podatku liczona w całości`, async ({ page }) => {
