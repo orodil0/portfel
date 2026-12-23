@@ -109,3 +109,60 @@ test('A02: strata z zeznania 100 000 zł – podpowiedź i wybór odliczenia jed
   await expect(card.locator('[data-loss-warnings]')).toContainText('odliczenie jednorazowe nie jest stosowane')
   expect(await read(page, 'losses')).toEqual([{ year: 2025, amount: 100000, origin: 'zeznanie', oneOff: { year: 2026, amount: 100000 }, filed: { 2026: 30000 } }])
 })
+
+test('strata z 2024 r. rozliczona już w zeznaniu: „Już rozliczona…” w całości – odliczenie 0 i podatek 1900 zł w Podatku i w Optymalizuj, także po przeładowaniu; „Cofnij rozliczenie” przywraca odliczenie; w części 3000 zł – zostaje 1000 zł', async ({ page }) => {
+  await start(page, { accounts: [A], tx: [...result(1, 2024, -8000), ...result(3, 2026, 10000)] })
+  await tab(page, /Podatek/)
+  const card = page.locator('#straty'), banner = card.locator('[data-loss-pending="2024"]')
+  await expect(banner).toContainText(/Po uwzględnieniu podatek za 2026 r\. spadnie o 760,00 zł/)
+  await expect(banner).toContainText('Jeśli tę stratę odliczono już w złożonym zeznaniu')
+
+  // w całości, bez podawania roku
+  await banner.locator('[data-loss-settled-open="2024"]').click()
+  const form = card.locator('[data-loss-settled-form="2024"]')
+  await expect(form).toBeInViewport()
+  await expect(form.getByLabel('w całości')).toBeChecked()
+  await form.locator('[data-loss-settled-save]').click()
+  await expect(card.locator('[data-loss-pending]')).toHaveCount(0)
+  expect(await read(page, 'losses')).toEqual([{ year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000, settled: { all: true } }])
+  await reopen(page)
+  await expect(card.locator('[data-loss-pending]')).toHaveCount(0)
+  await expect(summary(page, 'Odliczenie strat z lat ubiegłych')).toContainText(zł('0,00'))
+  await expect(summary(page, 'Podatek od zbycia')).toContainText(zł('1 900,00'))
+  const row = card.locator('[data-loss-row="2024"]')
+  await expect(row.locator('[data-loss-settled="2024"]')).toContainText('rozliczona w całości wcześniej')
+  await expect(row.locator('td').nth(5)).toContainText(zł('0,00')) // zostało
+  await tab(page, /Optymalizuj/)
+  await expect(page.locator('[data-harvest]')).toContainText(zł('1 900,00')) // podatek roku bez odliczenia rozliczonej straty
+
+  // cofnięcie: strata znów jest odliczana (została uwzględniona przy oznaczeniu)
+  await tab(page, /Podatek/)
+  await card.getByRole('button', { name: 'Cofnij rozliczenie' }).click()
+  await expect(summary(page, 'Odliczenie strat z lat ubiegłych')).toContainText(zł('4 000,00'))
+  expect(await read(page, 'losses')).toEqual([{ year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000 }])
+
+  // w części: 3000 zł w zeznaniu za 2025 r.; za dużo → komunikat, nic się nie zapisuje
+  await card.locator('[data-loss-actions="2024"]').getByRole('button', { name: 'Już rozliczona…' }).click()
+  await form.getByLabel('w części').check()
+  await form.locator('[data-loss-settled-amount]').fill('9000')
+  await form.locator('[data-loss-settled-save]').click()
+  await expect(card.locator('[data-loss-error]')).toContainText('Kwota przekracza stratę')
+  expect(await read(page, 'losses')).toEqual([{ year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000 }])
+  await form.locator('[data-loss-settled-amount]').fill('3000')
+  await form.locator('[data-loss-settled-year]').selectOption('2025')
+  await form.locator('[data-loss-settled-save]').click()
+  await expect(card.locator('[data-loss-settled-form]')).toHaveCount(0)
+  expect(await read(page, 'losses')).toEqual([{ year: 2024, amount: 8000, origin: 'aplikacja', confirmedAmount: 8000, filed: { 2025: 3000 } }])
+  await reopen(page)
+  await expect(summary(page, 'Odliczenie strat z lat ubiegłych')).toContainText(zł('4 000,00'))
+  await expect(row).toContainText(/w zeznaniu za 2025 r\. odliczono 3000,00 zł/)
+  await expect(row.locator('td').nth(3)).toContainText(zł('3 000,00')) // wykorzystano do teraz
+  await expect(row.locator('td').nth(5)).toContainText(zł('1 000,00')) // zostało po 2026 r.
+})
+
+test('strata z ubiegłego roku nie ma jeszcze zeznania, w którym mogła być odliczona – przycisku „Już rozliczona…” nie ma', async ({ page }) => {
+  await start(page, { accounts: [A], tx: [...result(1, 2025, -8000), ...result(3, 2026, 10000)] })
+  await tab(page, /Podatek/)
+  await expect(page.locator('#straty [data-loss-pending="2025"]')).toBeVisible()
+  await expect(page.locator('#straty').getByRole('button', { name: 'Już rozliczona…' })).toHaveCount(0)
+})

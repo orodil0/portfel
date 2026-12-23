@@ -93,7 +93,13 @@ export interface Loss { year: number; amount: number
   /** Kwoty faktycznie odliczone w złożonych zeznaniach (rok zeznania → zł) – mają pierwszeństwo przed wyliczeniem. */
   filed?: Record<number, number>
   /** Część odliczona w nieznanych latach (z migracji pola `usedBefore`). */
-  usedUnknown?: number }
+  usedUnknown?: number
+  /**
+   * Strata oznaczona przez użytkownika jako rozliczona w całości w złożonych zeznaniach: od tej pory nic z niej nie zostaje do odliczenia.
+   * `year` – zeznanie, w którym odliczono resztę (wtedy to odliczenie widać w rozliczeniu tego roku); bez roku: rozliczona wcześniej, lata nieznane.
+   * Rozliczenie częściowe zapisuje się kwotą: w `filed` (znany rok) albo w `usedUnknown` (rok nieznany).
+   */
+  settled?: { all: true; year?: number } }
 
 /** Problem wykryty przez parser: wiersz pominięty albo zaimportowany warunkowo. */
 export interface ImportProblem {
