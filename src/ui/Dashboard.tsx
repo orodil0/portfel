@@ -4,7 +4,7 @@ import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, 
 import { coverage as capitalCoverage } from '../core/capital'
 import { bondTx, bondValueAt, reportBondLots } from '../core/bondLots'
 import { bondInfo } from '../core/bonds'
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
 import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
@@ -22,16 +22,18 @@ import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
 import { squarify } from './treemap'
 import { AccountsMap } from './AccountsMap'
-import { zl, inCcy } from '../fmt'
+import { zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } from '../fmt'
+import { MEASURES, dateRange, valueLabel, versus, periodLabel as periodName } from './labels'
+import { dataGaps, gapText } from '../core/dataGaps'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
 import { reportState } from '../core/reports'
 
 export const BENCH = [
-  { id: 'SP500', label: 'S&P 500', long: 'S&P 500 – indeks cenowy, bez dywidend (w zł)', fx: 'USD' },
-  { id: 'WIG20TR', label: 'WIG20TR', long: 'WIG20TR (z dywidendami)', fx: 'PLN' },
-  { id: 'HICP', label: 'Inflacja PL', long: 'Inflacja PL (HICP)', fx: 'PLN' },
+  { id: 'SP500', label: 'S&P 500', long: 'S&P 500 – indeks cenowy bez dywidend, przeliczony na zł po kursie NBP', about: 'indeks cenowy bez dywidend, przeliczony na zł po kursie NBP', fx: 'USD' },
+  { id: 'WIG20TR', label: 'WIG20TR', long: 'WIG20TR – z dywidendami, w zł', about: 'z dywidendami, w zł', fx: 'PLN' },
+  { id: 'HICP', label: 'Inflacja PL', long: 'Inflacja PL – HICP, Eurostat', about: 'HICP, Eurostat', fx: 'PLN' },
 ] as const
 type BenchId = (typeof BENCH)[number]['id']
 const VAL_CCY = ['PLN', 'USD', 'EUR', 'GBP', 'CHF']
@@ -40,9 +42,6 @@ const EST_LIMIT = 0.05
 const PERIODS = [['1T', 7], ['1M', 30], ['3M', 91], ['6M', 182], ['YTD', -1], ['1R', 365], ['3L', 1096], ['5L', 1826], ['Max', 0]] as const
 type PeriodId = (typeof PERIODS)[number][0]
 
-const pc = (v: number | null | undefined) => (v === null || v === undefined || isNaN(v) ? '—' : (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + Math.abs(v).toFixed(2).replace('.', ',') + '%')
-const pp = (v: number) => Math.abs(v).toFixed(2).replace('.', ',') + ' pp'
-const cls = (v: number | null | undefined) => (v === null || v === undefined ? '' : v < -0.005 ? 'neg' : v > 0.005 ? 'pos' : '')
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const spark = (pts: Point[], w = 60, h = 22) => {
   if (pts.length < 2) return ''
@@ -77,7 +76,7 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
 
 const VIEW_KEY = 'portfel:view'
 let rememberedFrom: string | null = null
-const VIEW_ALLOWED = { periods: PERIODS.map(p => p[0]), benchmarks: BENCH.map(b => b.id), currencies: VAL_CCY as readonly string[], defaults: { period: '3M' as PeriodId, bench: 'SP500' as BenchId, ccy: 'PLN', mapMode: 'buy' as 'buy' | 'period' } }
+const VIEW_ALLOWED = { periods: PERIODS.map(p => p[0]), benchmarks: BENCH.map(b => b.id), currencies: ['auto', ...VAL_CCY] as readonly string[], defaults: { period: '3M' as PeriodId, bench: 'SP500' as BenchId, ccy: 'auto', mapMode: 'buy' as 'buy' | 'period' } }
 
 /**
  * @param summary widok sumaryczny (wszystkie rachunki) – tylko w nim pokazujemy podatek. Benchmark jest w każdym widoku: stopa TWR nie zależy od wpłat, więc pojedynczy rachunek też da się porównać z indeksem.
@@ -88,13 +87,20 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // #04: okres, benchmark, waluta i tryb mapy zostają na tym urządzeniu; własny początek tylko do zamknięcia albo przeładowania strony
   const [view, setViewRaw] = useState(() => sanitizeView(readStore('localStorage', VIEW_KEY), VIEW_ALLOWED))
   const setView = (patch: Partial<typeof view>) => setViewRaw(v => { const next = { ...v, ...patch }; writeStore('localStorage', VIEW_KEY, JSON.stringify({ v: VIEW_VERSION, ...next })); return next })
-  const { period, bench, ccy: valCcy, mapMode } = view
+  const { period, bench, mapMode } = view
+  // rachunek (albo zestaw rachunków) w jednej walucie obcej: wartość także w tej walucie, po dzisiejszym kursie użytym do wyceny
+  const ccy = viewCurrency(m.accounts.values(), m.tx, keep)
+  /** 11: waluta wykresu wartości – bez wyboru użytkownika równa walucie rachunku, gdy widok ma jedną walutę obcą; inaczej PLN. */
+  const valCcy = view.ccy === 'auto' ? (ccy && VAL_CCY.includes(ccy) ? ccy : 'PLN') : view.ccy
   const setBench = (b: BenchId) => setView({ bench: b }), setValCcy = (c: string) => setView({ ccy: c }), setMapMode = (m: 'buy' | 'period') => setView({ mapMode: m })
   /** Własny początek okresu (RRRR-MM-DD) – zastępuje przyciski. */
   const [customFrom, setCustomRaw] = useState<string | null>(() => validFrom(rememberedFrom, new Date().toISOString().slice(0, 10)))
   const setCustomFrom = (d: string | null) => { rememberedFrom = d; setCustomRaw(d) }
   const setPeriod = (p: PeriodId) => { setView({ period: p }); setCustomFrom(null) }
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
+  // wybrany przycisk okresu przewinięty do widoku (na telefonie wiersz przewija się w bok)
+  const periodRow = useRef<HTMLDivElement>(null)
+  useEffect(() => { const row = periodRow.current, on = row?.querySelector<HTMLElement>('.on'); if (row && on) row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2) }, [period, customFrom])
   const [, setFxTick] = useState(0)
   const { data, err } = useMarket(m, bench, keep)
   // kursy NBP waluty wykresu wartości: pobierane raz na cały okres historii
@@ -230,6 +236,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   /** Porównanie ważone pieniądzem (w % kwoty, którą dałyby te same wpłaty w benchmarku); bez danych benchmarku dla którejś wpłaty: różnica stóp ważonych czasem (pp). */
   const weighted = real !== null
   const infl = bench === 'HICP'
+  /** Kafelek porównania: stopa TWR portfela minus zmiana odniesienia, w p.p. (docs/slownik-miar.md). */
+  const twrDiff = estimated || my === null || bv === null || bl.length < 2 ? null : my - bv
   const diff = estimated ? null : weighted ? real!.pct : my !== null && bv !== null ? my - bv : null
 
   // --- wartość w czasie (z wpłatami i wypłatami) w wybranej walucie, po średnim kursie NBP z danego dnia
@@ -243,6 +251,11 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
   const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
   const v0 = valLine[0]?.value, v1 = valLine.at(-1)?.value
+  /** Kwoty zdania rozkładu: z groszami, w walucie wykresu. */
+  const exact = (v: number) => (valCcy === 'PLN' ? zl(v) : inCcy(v, valCcy))
+  const signed = (v: number) => (valCcy === 'PLN' ? zlSigned(v) : `${zero(v) > 0 ? '+' : ''}${inCcy(v, valCcy)}`)
+  /** Składniki zmiany wartości w okresie; zerowe pomijamy. Suma = v1 − v0 co do grosza (valueLines). */
+  const split = ([...(hasResult ? [['wpłaty netto w okresie', flowCh], ['wynik', resCh]] : []), ...(repPts ? [[MEASURES.loose.toLowerCase(), looseCh]] : [])] as [string, number][]).filter(([, v]) => zero(v) !== 0)
 
   // --- pozycje: wynik w okresie z notowań (cena w zł na początku i dziś)
   const bySym = new Map<string, { symbol: string; name: string; value: number; first: string }>()
@@ -264,8 +277,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
 
   // --- podatek i możliwa oszczędność (jak w zakładce Optymalizuj)
   const year = +today.slice(0, 4), pit = m.engine.pit38(year)
-  const lossesNow = -holdings.filter(h => !h.fromReport && h.wrapper === 'Zwykły' && (h.gain ?? 0) < 0).reduce((s, h) => s + h.gain!, 0)
-  const save = Math.min(lossesNow, Math.max(0, pit.income - pit.lossDeduction)) * 0.19
+  // 14: ta sama funkcja silnika co w „Optymalizuj”; zakres zawsze wszystkie rachunki zwykłe, niezależnie od wybranego widoku
+  const save = m.engine.harvest(year, m.holdings).saving
+  const taxedInView = [...m.accounts.values()].some(a => keep(a.key) && a.wrapper === 'Zwykły')
 
   // --- mapa: pole = wartość, kolor = wynik na aktywie od zakupu (albo zmiana ceny w okresie)
   const retOf = new Map(pos.map(p => [p.symbol, p.ret]))
@@ -280,42 +294,51 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const rects = squarify(tiles.map(t => t.value), 100, 100, restList.length ? tiles.length - 1 : undefined) // „Pozostałe” zawsze w prawym dolnym rogu
   const cap = mapMode === 'buy' ? 50 : Math.max(1, ...tiles.map(t => Math.abs(t.ret ?? 0)))
   const cashTotal = perf.cash.reduce((s, c) => s + c.pln, 0)
+  // 10: jedna lista braków danych – karta główna i wykresy biorą z niej teksty
+  const fxGap = /kurs/i.test(failed) ? failed : valNote ? valCcy : null
+  const gaps = dataGaps({ missingPrices: perf.missingPrices, unpricedCost: perf.unpricedCost, missingNoCost: perf.missingPrices - perf.incomplete,
+    untrackedAccounts: perf.untrackedAccounts.length, untracked: perf.untracked, fx: fxGap, hasTx, quotesMissing: !!data && hasResult && !failed && mine.length <= 1, unquoted: atCost.length,
+    hasReports: repAcc.length > 0, pendingFlows: perf.capitalGaps.length, loading: !data && !err })
+  /** Braki pokazywane w osobnym wierszu karty głównej: bez „kosztu” (wiersz „objęte wynikiem”) i bez tych, które niesie wiersz wyniku. */
+  const heroGaps = gaps.filter(g => g.kind !== 'cost' && g.kind !== 'history' && g.kind !== 'loading' && !(g.kind === 'quotes' && mine.length <= 1))
+  /** Szacunek po koszcie: znana wartość + koszt pozycji bez ceny (ta sama podstawa co koniec wykresu wartości). */
+  const atCostValue = perf.unpricedCost > 0 ? perf.endValue + perf.unpricedCost : null
+  /** Rachunki, z których składa się kwota wartości (pozycje albo gotówka w widoku). */
+  const viewAccs = [...new Set([...holdings.map(h => h.account), ...perf.cash.map(c => c.account), ...perf.untrackedAccounts])]
   // data ostatniej aktualizacji wycen: najnowsza i najstarsza cena użyta w wycenie
   const priced = holdings.filter(h => h.price !== null && h.priceAsOf)
   const newest = priced.reduce((x, h) => h.priceAsOf!.slice(0, 10) > x ? h.priceAsOf!.slice(0, 10) : x, '')
   const oldest = priced.reduce((x, h) => !x || h.priceAsOf! < x.priceAsOf! ? h : x, priced[0])
 
+  /** 11: okres wybiera się w jednym miejscu (karta główna); wykresy pokazują tylko jego etykietę z rzeczywistymi datami. */
+  const periodFull = customFrom ? `od ${dayPl(customFrom)} · ${dateRange(from, today)}` : periodName(period, from, today)
   const periodPicker = (<>
-    <div className="seg" role="group" aria-label="Okres wykresu">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}
-      <label className="small" style={{ display: 'inline-flex', gap: 4, alignItems: 'center', marginLeft: 6 }}>od
-        <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} style={{ width: 'auto' }}
-          onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
+    <p className="small muted" data-period-label>Okres: {periodFull} · <a href="#okres">zmień ›</a></p>
     {clamp && <p className="small warn">⚠ {clamp}</p>}
     {unquotedFrom && unquotedFrom > from && <p className="small" data-unquoted={unquotedFrom}>Od {dayPl(unquotedFrom)} w portfelu są papiery bez notowań historycznych ({[...held.symbols].slice(0, 5).map(symLabel).join(', ')}{held.symbols.size > 5 ? '…' : ''}). Wcześniejsze wartości są pełne (gotówka i wyceny z raportów); od tego dnia wartość tych papierów to szacunek – od kosztu zakupu do dzisiejszej ceny, a bez tej ceny po koszcie – nigdy zero.</p>}</>)
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
-        <section className="kpi"><span>Zysk od początku{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
-          <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">{perf.xirr !== null ? <>{pc(perf.xirr * 100)} rocznie</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
-        <section className="kpi"><span>Na tle {meta.label}</span><b className={'num ' + cls(diff)}>{diff === null ? '—' : weighted ? pc(diff) : (diff >= 0 ? '+' : '−') + pp(diff)}</b><span>{weighted && !estimated ? `${real!.excess >= 0 ? '+' : '−'}${zl(Math.abs(real!.excess))} ${infl ? (real!.excess >= 0 ? 'ponad inflację' : 'poniżej inflacji') : (real!.excess >= 0 ? 'więcej niż w indeksie' : 'mniej niż w indeksie')}` : estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : diff === null ? 'brak danych' : diff >= 0 ? 'portfel lepszy' : 'portfel słabszy'}</span></section>
-        {summary ? <>
-          <section className="kpi"><span>Podatek {year}</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save >= 1 ? `możesz obniżyć o ${zl(save)}` : 'prognoza PIT-38'}</span></section>
-        </> : <>
-          <section className="kpi"><span>Wolne środki</span><b className="num">{zl(cashTotal)}</b><span>{perf.cash.map(c => c.currency).filter((c, i, a) => a.indexOf(c) === i).join(', ') || 'brak'}</span></section>
-        </>}
+        <section className="kpi"><span>{MEASURES.gain}{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
+          <span>{perf.incomplete ? <a href="#brakujace-ceny">brak ceny {perf.incomplete} poz. ›</a> : perf.uncosted ? <a href="#sprzedaz-bez-zakupu" title="Sprzedaż bez zakupu w historii – koszt nieznany, więc zysku nie da się policzyć">sprzedaż bez zakupu: {perf.uncosted} ›</a> : perf.paidIn > 0 ? <a href="#wynik" title="Zysk = wartość portfela minus wpłaty netto. Stopa roczna (XIRR) uwzględnia, kiedy wpłacałeś. Kliknij, żeby zobaczyć rozbicie na rachunki.">od początku · {perf.xirr !== null ? <>stopa roczna {pc(perf.xirr * 100)}</> : 'rozbicie'} ›</a> : 'brak danych o wpłatach'}</span></section>
+        <section className="kpi" data-versus><span>{infl ? 'Porównanie z inflacją' : versus(meta.label)}</span><b className={'num ' + cls(twrDiff)}>{twrDiff === null ? '—' : pp(twrDiff)}</b><span>{estimated ? `bez porównania: ${Math.round(estShare * 100)}% wartości bez notowań` : twrDiff !== null ? `portfel ${pc(my)}, ${infl ? 'inflacja' : 'indeks'} ${pc(bv)}` : data && mine.length > 1 && bl.length < 2 ? 'za krótki okres do porównania' : 'brak danych'}</span></section>
+        {taxedInView
+          ? <section className="kpi" data-tax-tile><span>Podatek {year} · rachunki zwykłe</span><b className="num">{pit.uncosted ? '≤ ' : ''}{zl(pit.taxTotal)}</b><span>{pit.uncosted ? 'niepełny: sprzedaż bez znanego kosztu' : save > 0 ? <span data-tax-save>możesz obniżyć o {zl(save)}</span> : 'prognoza PIT-38'}{!summary && ' · wszystkie rachunki zwykłe, nie tylko ten widok'}</span></section>
+          : <section className="kpi" data-tax-tile><span>Podatek {year} · rachunki zwykłe</span><span data-tax-scope>PIT-38 dotyczy rachunków zwykłych – w tym widoku ich nie ma</span></section>}
         <section className="kpi"><span>Najlepsza</span><b className={'num ' + cls(best?.ret)}>{pc(best?.ret)}</b><span>{best?.name ?? '—'}{best?.since ? ` · od zakupu ${dayPl(best.since)}` : best?.added ? ' · z dokupieniami' : ''}</span>
           {best && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(best.line, 80)} className={'stroke-' + cls(best.ret)} /></svg>}</section>
         <section className="kpi"><span>Najsłabsza</span><b className={'num ' + cls(worst?.ret)}>{pc(worst?.ret)}</b><span>{worst?.name ?? '—'}{worst?.since ? ` · od zakupu ${dayPl(worst.since)}` : worst?.added ? ' · z dokupieniami' : ''}</span>
           {worst && <svg viewBox="0 0 80 22" preserveAspectRatio="none" className="spark" aria-hidden="true"><path d={spark(worst.line, 80)} className={'stroke-' + cls(worst.ret)} /></svg>}</section>
       </div>),
     trend: (<div key="trend" className="card">
-        <div className="row"><h3>Trend vs benchmark</h3>{weighted && !estimated ? <b className={'num small ' + cls(real!.excess)} data-real>{infl ? (real!.excess >= 0 ? 'ponad inflację o ' : 'poniżej inflacji o ') : (real!.excess >= 0 ? 'lepiej o ' : 'gorzej o ')}{zl(Math.abs(real!.excess))}{real!.pct !== null && ` (${pc(real!.pct)})`}</b> : diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}{estimated && <b className="small muted">szacunek</b>}</div>
+        <div className="row"><h3>{infl ? 'Porównanie z inflacją' : 'Porównanie z indeksem'}</h3>{weighted && !estimated ? <b className={'num small ' + cls(real!.excess)} data-real>{infl ? (real!.excess >= 0 ? 'ponad inflację o ' : 'poniżej inflacji o ') : (real!.excess >= 0 ? 'lepiej o ' : 'gorzej o ')}{zl(Math.abs(real!.excess))}{real!.pct !== null && ` (${pc(real!.pct)})`}</b> : diff !== null && <b className={'num small ' + cls(diff)}>{diff >= 0 ? 'lepiej o ' : 'gorzej o '}{pp(diff)}</b>}{estimated && <b className="small muted">szacunek</b>}</div>
         {<div className="seg" role="group" aria-label="Benchmark">{BENCH.map(b => <button key={b.id} className={bench === b.id ? 'on' : ''} aria-pressed={bench === b.id} onClick={() => setBench(b.id)}>{b.label}</button>)}</div>}
+        <p className="small muted" data-bench-note>{meta.label}: {meta.about}{infl && data?.bench?.points.length ? `, znana do ${data.bench.points.at(-1)!.date.slice(5, 7)}.${data.bench.points.at(-1)!.date.slice(0, 4)}` : ''}.{infl ? ' Inflacja to odrębne odniesienie (siła nabywcza), nie indeks.' : ''}{!summary && ' Stopa TWR nie zależy od wpłat, więc porównanie jest uczciwe także dla jednego rachunku.'}</p>
         {periodPicker}
         {weighted && <p className="small" data-real-sum>Wartość {zl(real!.value)} · {infl ? 'wpłaty urealnione o inflację' : `te same wpłaty w ${meta.label}`} {zl(real!.indexed)}{reportedNames.length > 0 && ' · bez rachunków znanych tylko z raportów'}</p>}
         {weighted && real!.line.length > 1 ? <LineChart lines={[{ name: estimated ? `Portfel wobec ${infl ? 'inflacji' : meta.label} (szacunek)` : `Portfel wobec ${infl ? 'inflacji' : meta.label}`, color: real!.excess < 0 ? 'var(--neg)' : 'var(--pos)', points: real!.line }, { name: infl ? 'Inflacja (wpłaty urealnione)' : `${meta.label} (te same wpłaty)`, color: 'var(--s2)', points: real!.line.map(p => ({ date: p.date, value: 0 })), dash: true }]} />
           : mine.length > 1 ? <LineChart lines={[{ name: estimated ? 'Portfel (szacunek)' : 'Portfel', color: my !== null && my < 0 ? 'var(--neg)' : 'var(--pos)', points: mine }, ...(bl.length ? [{ name: meta.long, color: 'var(--s2)', points: bl, dash: true }] : [])]} />
-          : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? 'Brak notowań dla Twoich instrumentów w tym okresie.' : 'Wczytuję…'}</p>}
+          : <p className="small muted">{failed ? `Nie udało się policzyć wyniku w tym okresie: ${failed}.` : !hasResult ? 'Ten portfel jest znany tylko z raportu brokera (bez historii operacji), więc nie da się policzyć wyniku w czasie. Wpisz wpłaty z datami w karcie „Wpłaty na rachunki bez historii”, żeby go policzyć.' : data ? `${gapText(gaps, 'quotes') ?? 'Za mało danych w tym okresie'}.` : gapText(gaps, 'loading') ?? 'Wczytuję…'}</p>}
         {splitNote.length > 0 && <p className="small warn">Podział akcji w trakcie posiadania: {splitNote.join(', ')}. Notowania sprzed podziału są podane w nowych sztukach, a liczba sztuk w Twojej historii – w starych, więc przed tą datą walor liczę po koszcie (szacunek), nie po notowaniach.</p>}
         {oldMethod.length > 0 && <p className="small warn">Notowania starszej wersji (możliwa korekta o dywidendy, która zawyża wynik historyczny): {[...new Set(oldMethod)].slice(0, 6).join(', ')}. Zostaną odbudowane przy najbliższej aktualizacji pliku notowań.</p>}
         <p className="small muted">{weighted ? 'Porównanie uwzględnia, kiedy i ile wpłaciłeś.' : 'Wynik ważony czasem (TWR): wpłaty i wypłaty go nie zmieniają.'}{estimated && <> <b>W tym okresie do {Math.round(estShare * 100)}% wartości nie miało notowań, więc linia portfela to szacunek, a nie rynkowa stopa zwrotu – różnicy do indeksu nie podaję.</b></>}</p>
@@ -328,11 +351,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <label className="small" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>w walucie
             <select value={valCcy} onChange={e => setValCcy(e.target.value)} style={{ width: 'auto' }}>{VAL_CCY.map(c => <option key={c}>{c}</option>)}</select></label></div>
         {periodPicker}
+        {valCcy !== 'PLN' && <p className="small muted" data-ccy-note>Waluta {valCcy} dotyczy tylko tego wykresu{view.ccy === 'auto' ? ' (waluta rachunku)' : ''}; pozostałe kwoty pulpitu są w zł.</p>}
         {valLine.length > 1 ? <>
-          <div className="small">{money(v1!)} · zmiana w okresie {(v1! - v0!) >= 0 ? '+' : '−'}{money(Math.abs((v1! - v0!)))}{hasResult && <>, z tego wpłaty minus wypłaty {flowCh >= 0 ? '+' : '−'}{money(Math.abs(flowCh))} i wynik {resCh >= 0 ? '+' : '−'}{money(Math.abs(resCh))}</>}{repPts && <>{hasResult ? ' oraz' : ', w całości'} zmiana wyceny rachunków z raportów {looseCh >= 0 ? '+' : '−'}{money(Math.abs(looseCh))} (wpłaty nieznane – to nie jest ani wynik, ani wpłata)</>}</div>
+          <div className="small num" data-value-split>{atCostValue !== null && valCcy === 'PLN' ? <span data-chart-estimate>{MEASURES.costEstimate} {exact(v1!)} (w tym {zl(perf.unpricedCost)} bez ceny)</span> : <span data-chart-end>{exact(v1!)}</span>} · Zmiana wartości {signed(v1! - v0!)}{split.length > 0 && <> = {split.map(([name, v], i) => <Fragment key={name}>{i > 0 && ' + '}{name} {signed(v)}</Fragment>)}</>}{valCcy !== 'PLN' && ` (w ${valCcy}; zmiana kursu złotego jest częścią wyniku)`}</div>
+          {repPts && zero(looseCh) !== 0 && <div className="small muted">{MEASURES.loose}: wpłaty na te rachunki są nieznane, więc ta kwota nie jest ani wynikiem, ani wpłatą.</div>}
           <LineChart zero={false} fmt={moneyShort} tipFmt={money} tick={moneyShort}
-            lines={[{ name: 'Wartość', color: 'var(--s1)', points: valLine }, { name: repPts ? 'Wpłacone netto + wycena rachunków z raportów' : 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
-          : <p className="small muted">{valNote || (!hasTx && !repAcc.length ? 'Brak historii operacji – nie da się odtworzyć wartości w czasie.' : failed ? `Nie udało się policzyć wartości w tym okresie: ${failed}.` : data ? 'Za mało danych w tym okresie.' : 'Wczytuję…')}</p>}
+            lines={[{ name: atCostValue !== null ? MEASURES.costEstimate : MEASURES.value, color: 'var(--s1)', points: valLine }, { name: repPts ? 'Wpłacone netto + wycena rachunków z raportów' : 'Wpłacone netto', color: 'var(--muted)', points: paidLine, dash: true }]} /></>
+          : <p className="small muted">{valNote || (!hasTx && !repAcc.length ? `${gapText(gaps, 'history')}.` : failed ? `Nie udało się policzyć wartości w tym okresie: ${failed}.` : data ? `${gapText(gaps, 'quotes') ?? 'Za mało danych w tym okresie'}.` : gapText(gaps, 'loading') ?? 'Wczytuję…')}</p>}
         <p className="small muted">Odstęp między liniami to zysk od początku.</p>
         <details className="small muted"><summary>Jak obliczamy?</summary><p>Wartość papierów i gotówki dzień po dniu (notowania, kursy walut NBP z danego dnia), łącznie z wpłatami i wypłatami. „Wpłacone netto” = wszystkie wpłaty minus wypłaty od początku historii, więc na końcu wykresu to zawsze ta sama kwota, niezależnie od okresu. Odstęp między liniami to zysk od początku; o ile ten odstęp zmienił się w okresie – to wynik okresu (podany nad wykresem).{valCcy !== 'PLN' && ` Wartość przeliczona na ${valCcy} po średnim kursie NBP z każdego dnia, wpłaty i wypłaty po kursie z dnia operacji – zmiana kursu złotego jest więc częścią wyniku, nie przepływem.`}{atCost.length > 0 && ` Bez notowań historycznych (${atCost.slice(0, 8).join(', ')}${atCost.length > 8 ? '…' : ''}): wartość między zakupem a dzisiejszą ceną rozłożona liniowo – to szacunek, nie rzeczywisty przebieg.`}
           {repPts && ` Rachunki znane tylko z raportów brokera (${reportedNames.join(', ')}) wchodzą według ostatniej wyceny z raportu (bez wygładzania między raportami). Ich wpłaty są nieznane, więc zmiany ich wyceny nie zaliczam ani do wyniku, ani do wpłat – linia odniesienia zawiera ich bieżącą wycenę, a różnica między liniami to wynik pozostałych rachunków.`}
@@ -352,26 +377,30 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}
             {r.added && <div className="small muted">z dokupieniami w okresie (wynik ważony kwotą zakupów)</div>}
-            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel)}</div>}</div>
+            {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel, true)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
       </div></div>),
   }
-  // rachunek (albo zestaw rachunków) w jednej walucie obcej: wartość także w tej walucie, po dzisiejszym kursie użytym do wyceny
-  const ccy = viewCurrency(m.accounts.values(), m.tx, keep)
   let ccyRate: number | null = null
   if (ccy) try { ccyRate = m.fx.rate(ccy, today, false) } catch { ccyRate = null }
   return (
     <>
       <div className="hero">
-        <div className="small">{perf.missingPrices > 0 ? 'Wycena częściowa' : 'Wartość portfela'}</div>
-        <div className="row"><span className="big num">{zl(perf.endValue)}</span><span className={'num up-' + cls(my)} title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : undefined}>{estimated && my !== null ? '≈ ' : ''}{pc(my)}</span></div>
+        <div className="small" data-value-label>{valueLabel(viewAccs.length, viewAccs.length === 1 ? m.engine.label(viewAccs[0]) : undefined, perf.missingPrices)}</div>
+        <div className="row"><span className="big num" data-value>{zl(perf.endValue)}</span></div>
+        {perf.untracked > 0 && <div className="small num" data-tracked>objęte wynikiem {zl(perf.endValue - perf.untracked)} ({viewAccs.filter(a => !perf.untrackedAccounts.includes(a)).length} z {viewAccs.length}) · bez historii wpłat {zl(perf.untracked)} · <a href="#wplaty-bez-historii">Uzupełnij wpłaty ›</a></div>}
         {ccy && ccyRate && <div className="small num" title="Wartość w walucie rachunku, przeliczona z wyceny w złotych po bieżącym średnim kursie NBP">= {inCcy(perf.endValue / ccyRate, ccy)} · kurs {ccyRate.toFixed(4).replace('.', ',')} zł</div>}
         {priced.length > 0 && <div className="small" title={`Najnowsza cena ${dayPl(newest)}, najstarsza ${dayPl(oldest.priceAsOf!.slice(0, 10))} (${symLabel(oldest.symbol)})`}>Wycena według cen z {dayPl(newest)}{oldest.priceAsOf!.slice(0, 10) < newest && <> · najstarsza cena: {symLabel(oldest.symbol)}, {dayPl(oldest.priceAsOf!.slice(0, 10))}</>}</div>}
-        <div className="small">w tym wolne środki {zl(cashTotal)}{perf.untracked > 0 && ` · ${zl(perf.untracked)} z raportów (bez historii operacji)`}</div>
-        {perf.missingPrices > 0 && <div className="small">⚠ brak ceny {perf.missingPrices} {perf.missingPrices === 1 ? 'pozycji' : 'pozycji'} – ich wartości nie ma w sumie. <a href="#brakujace-ceny">Uzupełnij ceny</a></div>}
-        <div className="small">{!hasResult ? 'Brak historii operacji – wynik w okresie niedostępny.' : data ? (mine.length > 1 ? `${zl(gain)} w okresie, bez wpłat i wypłat${reportedNames.length ? ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}` : ''}` : 'Wynik w okresie niedostępny – brak notowań w tym okresie.') : err ? `Notowania niedostępne: ${err}` : 'Wczytuję notowania…'}</div>
-        <div className="seg dark" role="group" aria-label="Okres">{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}</div>
+        <div className="small">w tym wolne środki {zl(cashTotal)}</div>
+        {atCostValue !== null && <div className="small num" data-cost-estimate>{MEASURES.costEstimate} {zl(atCostValue)} (w tym {zl(perf.unpricedCost)} bez ceny)</div>}
+        {heroGaps.length > 0 && <div className="small" data-gap={heroGaps[0].kind}>⚠ {heroGaps[0].text}{heroGaps[0].kind === 'price' && ' – ich wartości nie ma w sumie'}{heroGaps[0].href && <> · <a href={heroGaps[0].href}>{heroGaps[0].action} ›</a></>}
+          {heroGaps.length > 1 && <details data-gap-more><summary>+{heroGaps.length - 1} {heroGaps.length === 2 ? 'inny' : 'inne'} ›</summary>{heroGaps.slice(1).map(g => <div key={g.kind}>{g.text}{g.href && <> · <a href={g.href}>{g.action} ›</a></>}</div>)}</details>}</div>}
+        <div className="small" data-period-result>{!hasTx && !repAcc.length ? gapText(gaps, 'history') : !hasResult ? 'Wynik niedostępny: brak historii wpłat' : data ? (mine.length > 1
+          ? <>{from > want ? <span data-result-from>Wynik od {dayPl(from)} ({clamp.includes('notowania Twoich papierów') ? 'pierwsze notowania' : 'najstarsze dane'})</span> : <>{MEASURES.periodResult} {customFrom ? '' : `${period} `}({dateRange(from, mine.at(-1)!.date)})</>}: <b className={'num up-' + cls(gain)} data-period-gain>{zlSigned(gain)}</b> · stopa TWR <b className={'num up-' + cls(my)} data-period-rate title={estimated ? 'Szacunek: część pozycji bez notowań w tym okresie' : 'Stopa ważona czasem – nie zależy od wpłat i wypłat'}>{estimated ? '≈ ' : ''}{pc(my)}</b>{estimated && ' (szacunek)'}{reportedNames.length > 0 && ` · ${bondNames.length ? 'z rachunków z raportów tylko obligacje' : 'bez rachunków z raportów'}: ${reportedNames.join(', ')}`}</>
+          : `Wynik niedostępny: ${failed ? (fxGap ? gapText(gaps, 'fx') : failed) : gapText(gaps, 'quotes') ?? 'za mało danych w tym okresie'}`) : err ? `Notowania niedostępne: ${err}` : gapText(gaps, 'loading') ?? 'Wczytuję notowania…'}</div>
+        <div className="seg dark" role="group" aria-label="Okres" id="okres" ref={periodRow}>{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}
+          <label className={'small from' + (customFrom ? ' on' : '')}>od <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
       </div>
       <SignCheckNote m={m} keep={keep} />
       <SplitCashCard m={m} keep={keep} />

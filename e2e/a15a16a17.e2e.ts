@@ -46,7 +46,7 @@ test('A16: wpłata 100 zł i wartość 1500 zł po roku – stopa roczna jest li
   await start(page, { accounts: [Z], prices: [price('AAA', 150)], tx: [
     { id: 1, ...tx(Z.key, '2025-12-01', 'DEPOSIT', { amount: 100 }) }, { id: 2, ...tx(Z.key, '2025-12-01', 'BUY', { symbol: 'AAA', quantity: 10, price: 10 }) }] })
   await tab(page, /Portfel/)
-  const kpi = page.locator('.kpi', { hasText: 'Stopa roczna' }).first()
+  const kpi = page.locator('#wynik .kpi', { hasText: 'Stopa roczna' })
   await expect(kpi.locator('b')).toHaveText(/^\+1[0-9]{3},[0-9]{2}%$/)
   await expect(kpi.locator('[data-xirr-note]')).toHaveText('XIRR: uwzględnia, kiedy wpłacałeś')
 })

@@ -1,7 +1,7 @@
 import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
 import { type Model } from '../model'
-import { zl, qty, date, sign } from '../fmt'
+import { zl, zlSigned, qty, date, sign } from '../fmt'
 import { YEAR } from './shared'
 
 /* ------------------------------------------------------------------ optymalizacja */
@@ -9,8 +9,9 @@ export function Optimize({ m }: { m: Model }) {
   const p = m.engine.pit38(YEAR)
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
   const losses = taxed.filter(h => h.gain! < 0)
-  const room = Math.max(0, p.income - p.lossDeduction)
-  const usable = Math.min(-losses.reduce((s, h) => s + h.gain!, 0), room)
+  // 14: ta sama funkcja silnika co kafelek podatku na pulpicie – różnica dwóch wyliczeń PIT-38, nie 19% z kwoty strat
+  const hv = m.engine.harvest(YEAR, m.holdings)
+  const today = new Date().toISOString().slice(0, 10)
   const [sel, setSel] = useState(0)
   const h = m.holdings[sel]
   const [q, setQ] = useState<number | ''>('')
@@ -31,8 +32,10 @@ export function Optimize({ m }: { m: Model }) {
         {p.uncosted > 0 && <p className="small warn">Kwoty są niepełne: {p.uncosted === 1 ? 'jedna sprzedaż nie ma' : `${p.uncosted} sprzedaże nie mają`} zakupu w historii, więc koszt jest nieznany, a dochód i oszczędność mogą być zawyżone. Szczegóły i sposób uzupełnienia: zakładka Podatek.</p>}
         <div className="kpis">
           <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
-          <div className="kpi hl"><span>Maks. oszczędność</span><b>{zl(usable * 0.19)}</b></div>
+          <div className="kpi hl" data-harvest><span>Maks. oszczędność</span><b>{zl(hv.saving)}</b><span className="muted small">podatek {YEAR}: {zl(hv.taxBefore)} → {zl(hv.taxAfter)}</span></div>
         </div>
+        {hv.unpriced > 0 && <p className="small warn" data-harvest-unpriced>Pominięto: {hv.unpriced} {hv.unpriced === 1 ? 'pozycja' : 'pozycji'} bez ceny – bez wyceny nie wiadomo, czy to zysk, czy strata.</p>}
+        {today > `${YEAR}-12-15` && today <= `${YEAR}-12-31` && <p className="small warn" data-year-end>Koniec roku: sprawdź u brokera ostatni dzień sprzedaży rozliczanej w tym roku – sprzedaż z ostatnich sesji może zostać rozliczona już w następnym.</p>}
         <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić
           (uwaga na prowizje i spread). Wycena po bieżących kursach; przy braku kursu NBP pokazuję, jakiego użyto.</p></div>
       <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
@@ -54,7 +57,9 @@ export function Optimize({ m }: { m: Model }) {
         {sim && <div className="kpis">
           <div className="kpi"><span>Przychód</span><b>{sim.short > 1e-9 ? '—' : zl(sim.revenue)}</b></div>
           <div className="kpi"><span>Dochód</span><b className={sim.short > 1e-9 ? '' : sign(sim.gain)}>{sim.short > 1e-9 ? '—' : zl(sim.gain)}</b></div>
-          <div className="kpi hl"><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{sim.taxDelta > 0 ? '+' : ''}{zl(sim.taxDelta)}</b>}</div>
+          <div className="kpi" data-sim-before><span>Podatek {sim.year} przed</span><b>{zl(sim.taxBefore)}</b></div>
+          <div className="kpi" data-sim-after><span>Podatek {sim.year} po</span><b>{sim.short > 1e-9 ? '—' : zl(sim.taxAfter)}</b></div>
+          <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
         </div>}
         {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
           ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Więcej)`

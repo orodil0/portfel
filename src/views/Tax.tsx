@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
-import { zl, n2, date, isoDate, sign } from '../fmt'
+import { zl, n2, date, isoDate, sign, n2csv } from '../fmt'
 import { StaleRates } from '../ui/Prices'
 import { UncostedSales } from '../ui/Uncosted'
 import { LossCard } from '../ui/Losses'
@@ -29,9 +29,9 @@ export function TaxView({ m }: { m: Model }) {
   const setFeeCost = (key: string, v: boolean) => setMeta('feeCost', { ...feeCost, [key]: v })
   /** A13: zestawienie CSV dostaje na końcu wiersze opłat pobranych osobno (te same kwoty co w karcie PIT-38). */
   const downloadWithFees = (name: string, text: string, type: string) => download(name, p.fees === 0 && p.feesToVerify === 0 ? text : [text,
-    csvLine(['', '', 'opłaty w kosztach', '', '', n2(p.fees), '', '', 'opłaty pobrane osobno (poza prowizjami w koszcie transakcji)']),
-    csvLine(['', '', 'w tym opłaty poza transakcjami', '', '', n2(p.feesOther), '', '', '']),
-    ...(p.feesToVerify > 0 ? [csvLine(['', '', 'opłaty do sprawdzenia', '', '', '', '', '', `${p.feesToVerify} opłat nieznanego rodzaju na ${n2(p.feesToVerifyAmount)} zł – poza kosztami do decyzji`])] : [])].join('\n'), type)
+    csvLine(['', '', 'opłaty w kosztach', '', '', n2csv(p.fees), '', '', 'opłaty pobrane osobno (poza prowizjami w koszcie transakcji)']),
+    csvLine(['', '', 'w tym opłaty poza transakcjami', '', '', n2csv(p.feesOther), '', '', '']),
+    ...(p.feesToVerify > 0 ? [csvLine(['', '', 'opłaty do sprawdzenia', '', '', '', '', '', `${p.feesToVerify} opłat nieznanego rodzaju na ${n2csv(p.feesToVerifyAmount)} zł – poza kosztami do decyzji`])] : [])].join('\n'), type)
   const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
@@ -111,8 +111,8 @@ export function TaxView({ m }: { m: Model }) {
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => downloadWithFees(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
         // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
-        sales.map(s => [isoDate(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), s.missing ? '' : n2(s.cost), s.missing ? '' : n2(s.income), s.missing ?? '',
-          s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
+        sales.map(s => [isoDate(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2csv(s.revenue), s.missing ? '' : n2csv(s.cost), s.missing ? '' : n2csv(s.income), s.missing ?? '',
+          s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2csv(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
   )
 }

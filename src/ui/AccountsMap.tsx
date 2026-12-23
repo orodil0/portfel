@@ -3,14 +3,12 @@ import { useMemo, useRef, useState } from 'react'
 import type React from 'react'
 import type { Model } from '../model'
 import { SMALL_SHARE, accountRows, mapTiles, tileWeights, type AccountRow, type RestTile } from '../core/accountsOverview'
-import { inCcy, zl, zl0 } from '../fmt'
+import { inCcy, zl, zl0, pct as pc, sign as cls } from '../fmt'
 import { squarify } from './treemap'
 import { useSort } from './sort'
 
 const signed = (v: number, f: (x: number) => string) => (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + f(Math.abs(v) < 0.005 ? 0 : Math.abs(v))
-const pc = (v: number | null) => (v === null ? '—' : signed(v, x => x.toFixed(2).replace('.', ',') + '%'))
 const tone = (v: number | null) => (v === null ? 'none' : v < -0.005 ? 'down' : v > 0.005 ? 'up' : 'none')
-const cls = (v: number | null) => (v === null ? '' : v < -0.005 ? 'neg' : v > 0.005 ? 'pos' : '')
 const rowId = (a: string) => 'rachunek-' + a.replace(/[^\p{L}\p{N}]+/gu, '-')
 const unknownWhy = (r: AccountRow) => (r.gap.length ? 'wpłaty niepotwierdzone' : r.uncosted ? 'sprzedaż bez zakupu w historii' : 'wpłaty nieznane')
 /** Treść nawiasu pod wartością: wpłaty i zysk do wpłat albo powód ich braku. */

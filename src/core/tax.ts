@@ -353,6 +353,20 @@ export class TaxEngine {
     return [...m.values()]
   }
 
+  /**
+   * 14: o ile realizacja wszystkich strat niezrealizowanych obniży podatek roku. Jedno źródło dla kafelka na pulpicie i karty „Optymalizuj”:
+   * harvest = pit38(rok).taxTotal − pit38(rok, −L).taxTotal, gdzie L to suma strat pozycji z wyceną na rachunkach opodatkowanych
+   * (bez pozycji z raportu – nie mają partii zakupu). Różnica dwóch pełnych wyliczeń, więc uwzględnia zaokrąglenia zeznania
+   * i odliczenie strat z lat ubiegłych (A02).
+   */
+  harvest(year: number, holdings: { wrapper: string; gain: number | null; fromReport?: unknown }[]) {
+    const own = holdings.filter(h => TAXED.has(h.wrapper) && !h.fromReport)
+    const losing = own.filter(h => h.gain !== null && h.gain < 0)
+    const losses = -losing.reduce((s, h) => s + h.gain!, 0)
+    const taxBefore = this.pit38(year).taxTotal, taxAfter = losses > 0 ? this.pit38(year, -losses).taxTotal : taxBefore
+    return { losses, count: losing.length, unpriced: own.filter(h => h.gain === null).length, taxBefore, taxAfter, saving: Math.max(0, taxBefore - taxAfter) }
+  }
+
   /** Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot. */
   simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = new Date().toISOString()) {
     if (!Number.isFinite(qty) || qty <= 0) throw new RangeError('Ilość do sprzedaży musi być liczbą większą od zera.')
@@ -370,7 +384,9 @@ export class TaxEngine {
     const gain = revenue - cost
     const wrapper = this.wrapper(account)
     const year = +on.slice(0, 4)
-    const taxDelta = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal - this.pit38(year).taxTotal : 0
-    return { revenue, cost, gain, taxDelta, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr } }
+    // 14: podatek roku przed i po sprzedaży; zmiana = po − przed (co do grosza)
+    const taxBefore = this.pit38(year).taxTotal, taxAfter = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal : taxBefore
+    const taxDelta = taxAfter - taxBefore
+    return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr } }
   }
 }

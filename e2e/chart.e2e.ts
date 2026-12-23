@@ -26,6 +26,6 @@ for (const width of [320, 390, 768, 1440]) test(`${width} px: podpisy osi 11–1
   const overlaps = boxes.flatMap((a, i) => boxes.slice(i + 1).filter(b => a.x < b.r - 1 && b.x < a.r - 1 && a.y < b.b - 1 && b.y < a.b - 1).map(b => `${a.t} / ${b.t}`))
   expect(overlaps).toEqual([])
   // przyciski okresu nie rozciągają się do wysokości pola „od”
-  const max = page.locator('.card', { has: page.getByRole('heading', { name: 'Wartość portfela w czasie' }) }).getByRole('button', { name: 'Max' })
+  const max = page.locator('.hero').getByRole('button', { name: 'Max' })
   expect((await max.boundingBox())!.height).toBeLessThanOrEqual(46)
 })

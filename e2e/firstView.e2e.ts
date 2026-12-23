@@ -83,7 +83,7 @@ test('aktualne pozycje: kolumna „Zysk %” przy każdej pozycji i w wierszu Ra
   const cells = table.locator('td[data-col="zysk-pc"]')
   await head.click()
   const first = await cells.allInnerTexts()
-  expect([...first].sort()).toEqual(['+50,00%', '-10,00%'])
+  expect([...first].sort()).toEqual(['+50,00%', '−10,00%'])
   await head.click()
   await expect(cells).toHaveText([...first].reverse())
   await expect(table.locator('tfoot th').nth(8)).toHaveText('+20,00%')

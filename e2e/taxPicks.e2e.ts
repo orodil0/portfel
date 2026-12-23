@@ -42,5 +42,5 @@ test('identyczny podatek (obie sprzedaże ze stratą), ale inny koszt z wcześni
   await expect(box).toContainText('Wynik różni się od FIFO')
   await expect(box.locator('tbody tr').nth(0)).toContainText('100,00 zł')
   await expect(box.locator('tbody tr').nth(1)).toContainText('300,00 zł')
-  await expect(box.locator('tbody tr').nth(2)).toContainText('-200,00 zł')
+  await expect(box.locator('tbody tr').nth(2)).toContainText('−200,00 zł')
 })

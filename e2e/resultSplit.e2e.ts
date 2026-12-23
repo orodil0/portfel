@@ -23,7 +23,7 @@ for (const [w, h] of [[320, 700], [390, 800], [768, 900], [1440, 900]]) test(`${
   await expect(res.locator('.split-total')).toContainText('−25,00 zł')
   await expect(card.locator('details > .split-total')).toContainText('775,00 zł')
   // zgodność z kaflem wyniku
-  await expect(card.locator('.kpi.hl')).toContainText('-25,00 zł')
+  await expect(card.locator('.kpi.hl')).toContainText('−25,00 zł')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   // kolejność w kolumnach: lewa przed prawą (na wąskim ekranie jedna pod drugą)
   const a = await cap.locator('.split-cols > div').nth(0).boundingBox(), b = await cap.locator('.split-cols > div').nth(1).boundingBox()

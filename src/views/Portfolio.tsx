@@ -1,3 +1,5 @@
+import { withoutPrices } from '../core/dataGaps'
+import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
 import { AssetIdsCard } from '../ui/AssetIds'
 import { createPortal } from 'react-dom'
@@ -56,7 +58,7 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
-  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Trend portfela i benchmark'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
+  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
   ['open', 'Aktualne pozycje (zysk potencjalny)'], ['closed', 'Zamknięte pozycje (zysk zrealizowany)'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
@@ -165,7 +167,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       <div className="toolbar" role="toolbar" aria-label="Widok portfela">
         <label title="Dotyczy pulpitu, wyniku, struktury i pozycji. Podatek i IKE/IKZE liczą się zawsze dla wszystkich rachunków."><span className="lbl">Portfel</span>
           <select value={scope} onChange={e => setScope(e.target.value)}>{options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
-        <span className="num toolbar-value" title="Wartość wybranego portfela">{zl(p.endValue)}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
+        <span className="num toolbar-value" title={p.missingPrices > 0 ? 'Znana wartość wybranego portfela – bez pozycji, które nie mają ceny' : 'Wartość wybranego portfela'}>{zl(p.endValue)}{p.missingPrices > 0 && <span className="muted" data-partial> · {withoutPrices(p.missingPrices)}</span>}{(() => { const c = viewCurrency(m.accounts.values(), m.tx, keep), r = c ? rateNow(m, c) : null; return c && r ? <span className="muted"> · {inCcy(p.endValue / r, c)}</span> : null })()}</span>
         <span className="toolbar-actions"><button onClick={() => setEditing(!editing)} title="Które sekcje pulpitu widać i w jakiej kolejności" aria-label="Układ pulpitu">⚙<span className="txt"> Układ</span></button></span>
       </div>,
       topbar)}
@@ -482,7 +484,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
     <div className="card" id="wynik"><h3>Wynik od początku</h3>
       <div className="kpis">
         <div className="kpi"><span>Wpłaty netto</span><b>{zl(p.netInvested)}</b><span className="muted">wpłacono {zl(p.paidIn)} · wypłacono {zl(paidOut(p))}</span></div>
-        <div className="kpi"><span>Wartość portfela</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
+        <div className="kpi"><span data-result-value>{p.untracked > 0 ? MEASURES.trackedValue : MEASURES.value}</span><b>{zl(tracked)}</b><span className="muted">{ccy && ccyRate ? `= ${inCcy(tracked / ccyRate, ccy)} · ` : ''}{p.untracked > 0 ? 'bez rachunków z raportu' : `w tym gotówka ${zl(p.cashValue)}`}</span></div>
         {p.incomplete ? <div className="kpi hl"><span>Wynik</span><b>—</b><span className="muted">brak ceny {p.incomplete} poz.</span></div>
           : p.uncosted ? <div className="kpi hl" data-uncosted-kpi><span>Wynik</span><b>—</b><span className="muted"><a href="#sprzedaz-bez-zakupu">sprzedaż bez zakupu: {p.uncosted} ›</a></span></div>
           : <div className="kpi hl"><span>{p.result < 0 ? 'Wynik' : 'Zysk'}{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
