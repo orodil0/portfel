@@ -64,9 +64,3 @@ export function feedLookup(idx: FeedIndex): FeedLookup {
     return byLabel.get(name) ?? (gpwLike ? byTicker.get(name) : undefined) ?? null
   } }
 }
-
-export const FEED_BENCHMARKS = [
-  { id: 'SP500', label: 'S&P 500 (indeks cenowy, bez dywidend)', currency: 'USD' },
-  { id: 'WIG20', label: 'WIG20', currency: 'PLN' },
-  { id: 'WIG20TR', label: 'WIG20TR (z dywidendami)', currency: 'PLN' },
-] as const

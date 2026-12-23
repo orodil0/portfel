@@ -1,3 +1,4 @@
+import { ExpandRow } from '../ui/ExpandRow'
 import { csvFile } from '../core/csvOut'
 import { symLabel } from '../core/assetId'
 import { useState } from 'react'
@@ -78,12 +79,12 @@ export function TaxView({ m }: { m: Model }) {
       {(dv.length > 0 || issues.length > 0) && <div className="card"><h3>Dywidendy</h3>
         {issues.length > 0 && <div className="small warn"><b>⚠ Szacunek dywidend jest niepełny – {issues.length} do sprawdzenia.</b> Tych kwot nie doliczam do podatku, dopóki nie potwierdzisz źródła albo nie poprawisz wpisu w zakładce Transakcje:
           <ul>{issues.map((i, k) => <li key={k}>{i.symbol ?? 'bez symbolu'} <span className="muted">({i.label})</span>: {i.kind}{i.note && ` (${i.note})`}, {zl(i.amount)}</li>)}</ul></div>}
-        {dv.length > 0 && <div className="scroll"><table className="t small"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
-          <tbody>{dvSort.rows.map(d => <tr key={d.account + d.symbol}><td>{symLabel(d.symbol)}</td><td>{n2(d.gross)}</td><td>{n2(d.wht)}</td>
-            <td>{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
+        {dv.length > 0 && <div className="scroll"><table className="t small collapse"><thead><tr>{dvSort.th('symbol', 'Symbol')}{dvSort.th('brutto', 'Brutto')}{dvSort.th('pobrany', 'Pobrany')}<th>Źródło</th>{dvSort.th('doplata', 'Dopłata')}</tr></thead>
+          <tbody>{dvSort.rows.map(d => <ExpandRow key={d.account + d.symbol} name={symLabel(d.symbol)} summary={<>netto {zl(d.gross - d.wht)}</>}><td data-label="Brutto">{n2(d.gross)}</td><td data-label="Pobrany">{n2(d.wht)}</td>
+            <td data-label="Źródło">{d.symbol === '?' ? '—' : <select aria-label={`Źródło dywidendy ${symLabel(d.symbol)}`} value={divSource[d.symbol] ?? ''} onChange={e => setSource(d.symbol, e.target.value)}>
               <option value="">{d.source === null ? (d.basis === 'brak danych' ? 'do potwierdzenia' : `do potwierdzenia (${d.basis})`) : `${d.source === 'PL' ? 'Polska' : 'zagranica'} – propozycja (${d.basis})`}</option>
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
-            <td>{d.due === null ? '?' : n2(d.due)}</td></tr>)}</tbody></table></div>}
+            <td data-label="Dopłata">{d.due === null ? '?' : n2(d.due)}</td></ExpandRow>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],

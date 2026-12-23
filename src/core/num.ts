@@ -32,4 +32,3 @@ export function splitQtyPrice(tokens: string[], value: number, fxGuess = 1): { q
 
 export const iso = (d: Date | string) => (typeof d === 'string' ? d : d.toISOString())
 export const ymd = (d: Date | string) => iso(d).slice(0, 10)
-export const round2 = (x: number) => Math.round(x * 100) / 100

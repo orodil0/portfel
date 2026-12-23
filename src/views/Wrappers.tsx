@@ -1,3 +1,4 @@
+import { ExpandRow } from '../ui/ExpandRow'
 import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
 import { getMeta, setMeta } from '../db'
@@ -53,15 +54,15 @@ export function Wrappers({ m }: { m: Model }) {
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
-        <div className="scroll"><table className="t"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
-          <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <tr key={r.wrapper}><td>{r.wrapper}</td>
-            <td>{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
-            <td>{r.limit === null ? 'brak' : zl(r.limit)}</td>
-            <td className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td>
-            <td><input inputMode="decimal" aria-label={`Wpłaty ${r.wrapper} ${y}`} placeholder={r.manual !== undefined ? String(r.manual) : 'kwota w zł'} value={edit[k] ?? ''}
+        <div className="scroll"><table className="t collapse"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
+          <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <ExpandRow key={r.wrapper} name={r.wrapper} summary={<>{r.limit === null ? `wpłacono ${zl(r.paid)}` : r.over > 0 ? <span className="neg">przekroczono o {zl(r.over)}</span> : `zostało ${zl(r.left)}`}{r.limit ? <progress max={r.limit} value={Math.min(r.paid, r.limit)} aria-label={`Wykorzystanie limitu ${r.wrapper}`} /> : null}</>}>
+            <td data-label="Wpłacono">{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
+            <td data-label="Limit">{r.limit === null ? 'brak' : zl(r.limit)}</td>
+            <td data-label="Zostało" className={r.over > 0 ? 'neg' : ''}>{r.limit === null ? '—' : r.over > 0 ? `przekroczono o ${zl(r.over)}` : zl(r.left)}</td>
+            <td data-label={`Wpłaty w ${y} wpisane przez Ciebie`}><input inputMode="decimal" aria-label={`Wpłaty ${r.wrapper} ${y}`} placeholder={r.manual !== undefined ? String(r.manual) : 'kwota w zł'} value={edit[k] ?? ''}
               onChange={e => setEdit({ ...edit, [k]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') savePaid(r.wrapper, edit[k] ?? '') }} style={{ width: 110 }} />
               <button className="small" disabled={!(edit[k] ?? '').trim()} onClick={() => savePaid(r.wrapper, edit[k] ?? '')}>Zapisz</button>
-              {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></tr> })}</tbody></table></div>
+              {r.manual !== undefined && <button className="small" onClick={() => savePaid(r.wrapper, null)} title="Wróć do wpłat z historii operacji">Usuń</button>}</td></ExpandRow> })}</tbody></table></div>
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}
         {y >= OKI.from && <p className="small">OKI nie ma limitu wpłat. Zwolnienie obejmuje średnią roczną wartość do {zl(OKI.exemptAvg)} (w tym {zl(OKI.safeAvg)} w lokatach i obligacjach oszczędnościowych).
           Obecna wartość OKI: {zl(okiValue)}. Ponad limit podatek {String((OKI.assetTax[y] ?? OKI.assetTax[OKI.from]) * 100).replace('.', ',')}% wartości rocznie.</p>}

@@ -14,6 +14,9 @@ test('A07: .PL z pobranym 15% czeka na decyzję (podatek 0 zł, 1 do sprawdzenia
   const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Dywidendy' }) })
   await expect(card).toContainText('1 do sprawdzenia')
   await expect(card).toContainText('ZAGR.PL (Test 1): źródło do potwierdzenia (symbol GPW, pobrany podatek 15%)')
+  // na telefonie wiersze dywidend są zwinięte (16) – rozwijamy oba
+  const expand = async () => { for (const sym of ['ZAGR.PL', 'XYZ.US']) await card.getByRole('button', { name: new RegExp(sym.replace('.', '\\.')) }).click() }
+  await expand()
   const pl = card.getByLabel('Źródło dywidendy ZAGR.PL'), us = card.getByLabel('Źródło dywidendy XYZ.US')
   await expect(pl.locator('option').first()).toHaveText('do potwierdzenia (symbol GPW, pobrany podatek 15%)')
   await expect(us.locator('option').first()).toHaveText('zagranica – propozycja (giełda zagraniczna (.US))')
@@ -25,6 +28,7 @@ test('A07: .PL z pobranym 15% czeka na decyzję (podatek 0 zł, 1 do sprawdzenia
   await expect(due).toContainText('8,00 zł')
   expect(await meta(page, 'dividendSource')).toEqual({ 'ZAGR.PL': 'zagranica' })
   await page.reload(); await expect(page.locator('.app')).toBeVisible(); await tab(page, /Podatek/)
+  await expand()
   await expect(due).toContainText('8,00 zł')
   await expect(due).not.toContainText('do sprawdzenia')
   await expect(card.getByLabel('Źródło dywidendy ZAGR.PL')).toHaveValue('zagranica')
