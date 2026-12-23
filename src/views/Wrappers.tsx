@@ -54,7 +54,7 @@ export function Wrappers({ m }: { m: Model }) {
       </div>
       <div className="card"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
-        <div className="scroll"><table className="t collapse"><thead><tr><th>Opakowanie</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
+        <div className="scroll"><table className="t collapse"><thead><tr><th>Typ rachunku</th><th>Wpłacono</th><th>Limit</th><th>Zostało</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
           <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y); return <ExpandRow key={r.wrapper} name={r.wrapper} summary={<>{r.limit === null ? `wpłacono ${zl(r.paid)}` : r.over > 0 ? <span className="neg">przekroczono o {zl(r.over)}</span> : `zostało ${zl(r.left)}`}{r.limit ? <progress max={r.limit} value={Math.min(r.paid, r.limit)} aria-label={`Wykorzystanie limitu ${r.wrapper}`} /> : null}</>}>
             <td data-label="Wpłacono">{zl(r.paid)}<div className="small muted">{r.manual !== undefined ? `wpisane ręcznie · z historii ${zl(r.imported)}` : 'z historii operacji'}</div></td>
             <td data-label="Limit">{r.limit === null ? 'brak' : zl(r.limit)}</td>
@@ -110,7 +110,7 @@ function Calculator({ m, pitRate, jdg }: { m: Model; pitRate: number; jdg: boole
       <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
         <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
       {h && <p className="small">Przeniesienie wymaga sprzedaży: podatek teraz ok. {zl(exitTaxNow)}, bo papierów nie przeniesiesz w naturze.</p>}
-      <div className="scroll"><table className="t"><thead><tr><th>Opakowanie</th><th>Netto po {years} latach</th><th>vs zwykły</th></tr></thead>
+      <div className="scroll"><table className="t"><thead><tr><th>Typ rachunku</th><th>Netto po {years} latach</th><th>Różnica do zwykłego</th></tr></thead>
         <tbody>{rows.map(r => <tr key={r.wrapper}><td>{r.wrapper}<div className="muted small">{r.note}</div></td><td><b>{zl(r.net)}</b></td>
           <td className={sign(r.net - z)}>{r.wrapper === 'Zwykły' ? '—' : (r.net - z > 0 ? '+' : '') + zl(r.net - z)}</td></tr>)}</tbody></table></div>
       {over.length > 0 && <p className="small warn">Kwota przekracza roczny limit {over.join(' i ')} – w praktyce rozłożysz ją na kilka lat.</p>}

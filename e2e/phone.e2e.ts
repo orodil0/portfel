@@ -52,3 +52,17 @@ test('390 px: ręczny stan rachunku – pola jedno pod drugim, mieszczą się w 
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
+
+test('język i daty (#07): nagłówek to nazwa widoku, daty DD.MM.RRRR, źródło po polsku', async ({ page }) => {
+  await start(page, DATA)
+  for (const [t, h] of [[/Podatek/, 'Podatek'], [/Transakcje/, 'Transakcje'], [/Więcej/, 'Więcej']] as const) {
+    await tab(page, t)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(h)
+  }
+  await tab(page, /Transakcje/)
+  const list = page.locator('.card.list')
+  await expect(list).toContainText('10.03.2026')
+  await expect(list).toContainText('Ręcznie')
+  await expect(list).not.toContainText('manual')
+  await expect(list).not.toContainText('2026-03-10')
+})

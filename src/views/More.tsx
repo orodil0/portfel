@@ -235,7 +235,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
         <div className="three">
           <label>Numer (opcjonalnie)<input value={f.number} onChange={e => setF({ ...f, number: e.target.value })} placeholder="końcówka wystarczy" /></label>
           <label>Waluta<select value={f.currency} onChange={e => setF({ ...f, currency: e.target.value })}>{CURRENCIES.map(c => <option key={c}>{c}</option>)}</select></label>
-          <label>Opakowanie<select value={f.wrapper} onChange={e => setF({ ...f, wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select></label>
+          <label>Typ rachunku<select value={f.wrapper} onChange={e => setF({ ...f, wrapper: e.target.value as any })}>{WRAPPERS.map(w => <option key={w}>{w}</option>)}</select></label>
         </div>
         {err && <p className="small">⚠ {err}</p>}
         <button className="primary" onClick={add}>Zapisz rachunek</button>{' '}<button onClick={() => { setAdding(false); setErr(null) }}>Anuluj</button>
@@ -245,7 +245,7 @@ function AccountsCard({ accounts, m }: { accounts: Account[]; m: Model | null })
         {archived.map(a => <div key={a.key} className="row"><span>{a.label} · od {a.archived}</span><button onClick={() => db.accounts.update(a.key, { archived: undefined })}>Przywróć</button></div>)}
         <p className="muted">Historia rachunków z archiwum zostaje w podatku, wynikach i wykresach. Nie można dodawać na nich nowych operacji.</p>
       </details>}
-      <p className="small muted">Opakowanie decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
+      <p className="small muted">Typ rachunku decyduje o podatku: IKE/IKZE/OKI nie wchodzą do PIT-38.</p>
     </div>
   )
 }

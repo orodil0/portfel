@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
-import { zl, n2, date, sign } from '../fmt'
+import { zl, n2, date, isoDate, sign } from '../fmt'
 import { StaleRates } from '../ui/Prices'
 import { UncostedSales } from '../ui/Uncosted'
 import { LossCard } from '../ui/Losses'
@@ -89,7 +89,7 @@ export function TaxView({ m }: { m: Model }) {
           Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => download(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
         // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
-        sales.map(s => [date(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), s.missing ? '' : n2(s.cost), s.missing ? '' : n2(s.income), s.missing ?? '',
+        sales.map(s => [isoDate(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2(s.revenue), s.missing ? '' : n2(s.cost), s.missing ? '' : n2(s.income), s.missing ?? '',
           s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
   )
