@@ -1,3 +1,4 @@
+import { localDay } from './day'
 import type { Account, Snapshot, SnapshotPos } from './types'
 import { isAssetId, newAssetId } from './assetId'
 
@@ -18,7 +19,7 @@ export interface ManualRow {
 const slug = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/[^A-Z0-9.]+/g, '-').replace(/^-|-$/g, '').slice(0, 24)
 
 /** Sprawdza wiersze i buduje raport. Rzuca błąd z numerem wiersza. */
-export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], cash: number | null, previous?: Snapshot, today = new Date().toISOString().slice(0, 10), makeId: () => string = () => newAssetId()): Snapshot {
+export function buildManualReport(a: Account, asOf: string, rows: ManualRow[], cash: number | null, previous?: Snapshot, today = localDay(), makeId: () => string = () => newAssetId()): Snapshot {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error('Podaj datę stanu.')
   if (asOf > today) throw new Error('Data stanu nie może być z przyszłości.')
   if (cash !== null && !Number.isFinite(cash)) throw new Error('Wolne środki: podaj liczbę albo zostaw puste.')
