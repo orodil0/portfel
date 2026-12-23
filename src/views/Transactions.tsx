@@ -15,12 +15,15 @@ import { accountState } from '../core/accountState'
 import { waitUntil, maxTxId } from '../core/waitUntil'
 import { purchaseShortfall, type Shortfall } from '../core/purchaseCash'
 import { download } from './shared'
+import { sanitizeFilters } from '../core/viewState'
+import { readStore, writeStore } from '../ui/viewStore'
 import { buildIndex, search, NO_FILTERS, SOURCE_PL, type Filters } from '../core/txSearch'
 import { classify, type Cls } from '../core/classify'
 import { TxFilters, activeChips, clearFilters } from '../ui/TxFilters'
 
 /* ------------------------------------------------------------------ transakcje */
 const PAGE = 100
+const TX_KEY = 'portfel:tx'
 export const blank = (account: string): Tx => ({ account, date: new Date().toISOString(), type: 'BUY', symbol: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
 
 /** A08: usuwa operację i przez kilka sekund pozwala ją przywrócić (z tym samym identyfikatorem). */
@@ -165,11 +168,13 @@ const SAVED_MS = 8000, HIGHLIGHT_MS = 2000
 export function Transactions({ m }: { m: Model }) {
   const [edit, setEdit] = useState<Tx | null>(null)
   const [fixing, setFixing] = useState<ImportIssue | null>(null)
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  // #04: filtry i strona zostają w sesji (zmiana zakładki, przeładowanie)
+  const [stored] = useState(() => readStore('sessionStorage', TX_KEY))
+  const [filters, setFilters] = useState<Filters>(() => { const f = sanitizeFilters(stored, NO_FILTERS); return f.account && !m.accounts.has(f.account) ? { ...f, account: '' } : f })
   const set = (patch: Partial<Filters>) => { setFilters(f => ({ ...f, ...patch })); setPage(1) }
   const acc = filters.account
   // #02: pisanie filtruje po 150 ms; indeks buduje się raz na zmianę danych
-  const [typed, setTyped] = useState('')
+  const [typed, setTyped] = useState(filters.q)
   useEffect(() => { if (typed === filters.q) return; const t = setTimeout(() => set({ q: typed }), 150); return () => clearTimeout(t) }, [typed])
   const overrides = useLive(() => getMeta<Record<string, Partial<Cls>>>('classOverrides', {})) ?? {}
   const index = useMemo(() => buildIndex(m.tx, t => {
@@ -179,7 +184,8 @@ export function Transactions({ m }: { m: Model }) {
   }), [m, JSON.stringify(overrides)])
   const list = useMemo(() => search(index, filters), [index, filters])
   const classes = useMemo(() => [...new Set(index.map(x => x.cls))].sort((a, b) => a.localeCompare(b, 'pl')), [index])
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(() => Math.max(1, sanitizeFilters(stored, { page: 1 }).page || 1))
+  useEffect(() => writeStore('sessionStorage', TX_KEY, JSON.stringify({ ...filters, page })), [filters, page])
   const pages = Math.max(1, Math.ceil(list.length / PAGE))
   const current = Math.min(page, pages)
   const onPage = list.slice((current - 1) * PAGE, current * PAGE)

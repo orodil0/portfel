@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
 import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
@@ -26,6 +26,7 @@ import type { Performance } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
 import { GOTO_POSITION } from '../ui/ResultMap'
+import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
 import { ReportStates } from './More'
 
@@ -59,6 +60,8 @@ const SECTIONS: [string, string][] = [
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
+/** Cele odnośników, które leżą w sekcjach możliwych do ukrycia. */
+const ANCHOR_SECTION: Record<string, string> = { wynik: 'result', 'przelewy-bez-pary': 'result', 'wplaty-bez-historii': 'result', 'sprzedaz-bez-zakupu': 'result' }
 const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
 /** Zapisany układ + sekcje dodane w nowszej wersji (włączone, w miejscu z domyślnego układu). */
 export const mergeLayout = (saved: Layout | null): Layout => {
@@ -99,24 +102,33 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
   const layout = mergeLayout(useLive(() => getMeta<Layout | null>('layout', null)) ?? null)
   const [editing, setEditing] = useState(false)
   const setBonds = (together: boolean) => setMeta('bondsApart', !together)
-  // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela)
+  // #04: odnośnik do sekcji ukrytej w układzie pokazuje ją na żądanie, bez zmiany zapisanego układu
+  const [peek, setPeek] = useState<{ section: string; target: string } | null>(null)
+  useEffect(() => {
+    const show = (e: Event) => { const target = (e as CustomEvent<string>).detail, section = ANCHOR_SECTION[target]; if (section) setPeek({ section, target }) }
+    window.addEventListener(SHOW_EVENT, show)
+    return () => window.removeEventListener(SHOW_EVENT, show)
+  }, [])
+  const shown = peek && !layout.some(x => x.id === peek.section && x.on) ? peek : null
+  useEffect(() => { if (shown) (document.getElementById(shown.target) ?? document.getElementById('ukryta-sekcja'))?.scrollIntoView() }, [shown?.target])
+  const enable = () => { void setMeta('layout', layout.map(x => x.id === shown!.section ? { ...x, on: true } : x)); setPeek(null) }
+  // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela); ukryta sekcja pokazuje się jako podgląd
   const [goto, setGoto] = useState<{ name: string | null } | null>(null)
   useEffect(() => {
-    const on = (e: Event) => setGoto({ name: (e as CustomEvent<string | null>).detail })
+    const on = (e: Event) => { setGoto({ name: (e as CustomEvent<string | null>).detail }); setPeek({ section: 'open', target: 'pozycje' }) }
     window.addEventListener(GOTO_POSITION, on)
     return () => window.removeEventListener(GOTO_POSITION, on)
   }, [])
-  const openHidden = !layout.some(x => x.id === 'open' && x.on)
   useEffect(() => {
     if (!goto) return
     const rows = goto.name === null ? [] : [...document.querySelectorAll<HTMLElement>(`tr[data-walor="${CSS.escape(goto.name)}"]`)]
-    const el = rows[0] ?? document.getElementById(openHidden ? 'pozycje-ukryte' : 'pozycje')
+    const el = rows[0] ?? document.getElementById('pozycje')
     if (!el) return
-    el.scrollIntoView({ block: rows.length || openHidden ? 'center' : 'start' })
+    el.scrollIntoView({ block: rows.length ? 'center' : 'start' })
     for (const r of rows) r.classList.add('flash')
-    const t = setTimeout(() => { for (const r of rows) r.classList.remove('flash'); if (!openHidden) setGoto(null) }, 2500)
+    const t = setTimeout(() => { for (const r of rows) r.classList.remove('flash'); setGoto(null) }, 2500)
     return () => clearTimeout(t)
-  }, [goto, openHidden])
+  }, [goto, shown?.section])
   const capManual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})), capJdg = useLive(() => getMeta('jdg', false))
   const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital, m.capitalConfirmed)
   const hs = m.holdings.filter(h => keep(h.account))
@@ -126,7 +138,9 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
   const items = [...hv.map(h => ({ cls: h.assetClass, wrapper: h.wrapper, region: h.region, exposure: h.exposure, label: h.label, value: h.value! })),
     ...p.cash.filter(c => c.pln > 0).map(c => ({ cls: 'Gotówka', wrapper: m.engine.wrapper(c.account), region: 'Gotówka', exposure: c.currency, label: m.engine.label(c.account), value: c.pln }))]
   const equity = hv.filter(h => h.assetClass !== 'Obligacje skarbowe PL')
-  const extra = {
+  const extra: Record<string, ReactNode> = {
+    ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie pulpitu. Poniżej jej podgląd.</p>
+      <button className="primary" onClick={enable}>Włącz</button> <button onClick={() => setPeek(null)}>Zamknij podgląd</button></div>,
     result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
@@ -165,9 +179,7 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       <StaleRates rows={m.fx.staleSummary()} />
       <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
-        sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
-      {goto && openHidden && <div className="card warn" id="pozycje-ukryte" role="status"><p>Sekcja „Aktualne pozycje” jest ukryta w układzie pulpitu.</p>
-        <button className="primary" onClick={() => void setMeta('layout', layout.map(x => x.id === 'open' ? { ...x, on: true } : x))}>Włącz i pokaż</button> <button onClick={() => setGoto(null)}>Zamknij</button></div>}
+        sections={[...layout.filter(x => x.on).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
       <ReportStates m={m} keep={keep} perf={p} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
