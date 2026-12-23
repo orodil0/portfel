@@ -4,11 +4,12 @@
  * Odsetki od oszczędności rozlicza bank (podatek pobierany u źródła), więc nie wchodzą do PIT-38.
  */
 
+import { balanceProblems, dayDiff, fin, isDay, isObj, round2, type Balance } from './wealthCommon'
+import { loanProblems, type Loan } from './loans'
+
+export { isDay, type Balance }
 export const SAVING_TYPES = ['konto oszczędnościowe', 'lokata', 'konto osobiste', 'gotówka'] as const
 export type SavingType = typeof SAVING_TYPES[number]
-
-/** Saldo na dzień (RRRR-MM-DD), w walucie wpisu. */
-export interface Balance { date: string; amount: number }
 
 export interface Saving {
   id: string
@@ -24,24 +25,20 @@ export interface Saving {
   /** Dzień końca lokaty (RRRR-MM-DD). */
   until?: string
 }
-/** Kolejne etapy dopiszą tu kredyty i nieruchomości (pole `kind` rozróżnia rodzaj wpisu). */
-export type WealthItem = Saving
+/** Pole `kind` rozróżnia rodzaj wpisu; kolejny etap dopisze nieruchomości. */
+export type WealthItem = Saving | Loan
 
 /** Podatek od odsetek pobierany przez bank. */
 export const INTEREST_TAX = 0.19
 /** Po tylu dniach bez nowego salda aplikacja przypomina o aktualizacji. */
 export const STALE_DAYS = 31
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-export const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Number.isFinite(Date.parse(v + 'T00:00:00Z'))
-const round2 = (v: number) => Math.round(v * 100) / 100
-
 /** Kontrola wpisu przed zapisem i przy odtwarzaniu kopii. Pusta lista = wpis poprawny. */
 export function wealthProblems(w: unknown): string[] {
   if (!isObj(w)) return ['zły format']
   const out: string[] = []
   if (typeof w.id !== 'string' || !w.id) out.push('brak identyfikatora')
+  if (w.kind === 'loan') return [...out, ...loanProblems(w)]
   if (w.kind !== 'saving') return [...out, `nieznany rodzaj wpisu „${String(w.kind)}” (nowsza wersja aplikacji?)`]
   if (!SAVING_TYPES.includes(w.type as SavingType)) out.push('nieznany rodzaj oszczędności')
   if (typeof w.name !== 'string' || !w.name.trim()) out.push('brak nazwy')
@@ -49,19 +46,11 @@ export function wealthProblems(w: unknown): string[] {
   if (typeof w.currency !== 'string' || !/^[A-Z]{3}$/.test(w.currency)) out.push('błędna waluta')
   if (w.rate !== undefined && !(fin(w.rate) && w.rate >= 0 && w.rate <= 100)) out.push('oprocentowanie poza zakresem 0–100%')
   if (w.until !== undefined && !isDay(w.until)) out.push('błędna data końca lokaty')
-  if (!Array.isArray(w.balances)) out.push('brak historii sald')
-  else {
-    const seen = new Set<string>()
-    w.balances.forEach((b: unknown, i: number) => {
-      if (!isObj(b) || !isDay(b.date) || !fin(b.amount) || b.amount < 0) { out.push(`saldo nr ${i + 1}: błędna data albo kwota`); return }
-      if (seen.has(b.date)) out.push(`saldo nr ${i + 1}: drugi wpis z dnia ${b.date}`)
-      seen.add(b.date)
-    })
-  }
+  out.push(...balanceProblems(w.balances))
   return out
 }
 
-export const savings = (items: WealthItem[]): Saving[] => items.filter(w => w.kind === 'saving')
+export const savings = (items: WealthItem[]): Saving[] => items.filter((w): w is Saving => w.kind === 'saving')
 /** Historia sald od najstarszego. */
 export const history = (s: Saving): Balance[] => [...s.balances].sort((a, b) => a.date.localeCompare(b.date))
 /** Saldo obowiązujące w danym dniu: ostatni wpis nie późniejszy niż ten dzień. */
@@ -76,7 +65,6 @@ export const latest = (s: Saving): Balance | null => balanceAt(s, '9999-12-31')
 export const withBalance = (s: Saving, b: Balance): Saving => ({ ...s, balances: history({ ...s, balances: [...s.balances.filter(x => x.date !== b.date), b] }) })
 export const withoutBalance = (s: Saving, date: string): Saving => ({ ...s, balances: s.balances.filter(x => x.date !== date) })
 
-const dayDiff = (from: string, to: string) => Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86_400_000)
 /** Liczba dni od ostatniego wpisu salda; null, gdy salda jeszcze nie ma. */
 export function daysSinceUpdate(s: Saving, today: string): number | null {
   const b = latest(s)

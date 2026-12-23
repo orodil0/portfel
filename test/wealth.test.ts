@@ -77,7 +77,7 @@ describe('kontrola wpisu (zapis i kopia zapasowa)', () => {
   it('poprawny wpis przechodzi', () => { expect(wealthProblems(s({ bank: 'Bank', rate: 5.5, type: 'lokata', until: '2027-03-31' }))).toEqual([]) })
   it.each([
     ['brak identyfikatora', { id: '' }],
-    ['nieznany rodzaj wpisu', { kind: 'loan' }],
+    ['nieznany rodzaj wpisu', { kind: 'jacht' }],
     ['nieznany rodzaj oszczędności', { type: 'obligacje' }],
     ['brak nazwy', { name: '  ' }],
     ['błędna waluta', { currency: 'zł' }],
