@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
 import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
@@ -25,6 +25,7 @@ import { CLS_VERIFIED } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
+import { GOTO_POSITION } from '../ui/ResultMap'
 import { TxForm, blank, deleteTx } from './Transactions'
 import { ReportStates } from './More'
 
@@ -98,6 +99,24 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
   const layout = mergeLayout(useLive(() => getMeta<Layout | null>('layout', null)) ?? null)
   const [editing, setEditing] = useState(false)
   const setBonds = (together: boolean) => setMeta('bondsApart', !together)
+  // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela)
+  const [goto, setGoto] = useState<{ name: string | null } | null>(null)
+  useEffect(() => {
+    const on = (e: Event) => setGoto({ name: (e as CustomEvent<string | null>).detail })
+    window.addEventListener(GOTO_POSITION, on)
+    return () => window.removeEventListener(GOTO_POSITION, on)
+  }, [])
+  const openHidden = !layout.some(x => x.id === 'open' && x.on)
+  useEffect(() => {
+    if (!goto) return
+    const rows = goto.name === null ? [] : [...document.querySelectorAll<HTMLElement>(`tr[data-walor="${CSS.escape(goto.name)}"]`)]
+    const el = rows[0] ?? document.getElementById(openHidden ? 'pozycje-ukryte' : 'pozycje')
+    if (!el) return
+    el.scrollIntoView({ block: rows.length || openHidden ? 'center' : 'start' })
+    for (const r of rows) r.classList.add('flash')
+    const t = setTimeout(() => { for (const r of rows) r.classList.remove('flash'); if (!openHidden) setGoto(null) }, 2500)
+    return () => clearTimeout(t)
+  }, [goto, openHidden])
   const capManual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})), capJdg = useLive(() => getMeta('jdg', false))
   const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital, m.capitalConfirmed)
   const hs = m.holdings.filter(h => keep(h.account))
@@ -147,6 +166,8 @@ export function Portfolio({ m, topbar }: { m: Model; topbar: HTMLElement | null 
       <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
         sections={layout.filter(x => x.on).map(x => x.id)} extra={extra} />
+      {goto && openHidden && <div className="card warn" id="pozycje-ukryte" role="status"><p>Sekcja „Aktualne pozycje” jest ukryta w układzie pulpitu.</p>
+        <button className="primary" onClick={() => void setMeta('layout', layout.map(x => x.id === 'open' ? { ...x, on: true } : x))}>Włącz i pokaż</button> <button onClick={() => setGoto(null)}>Zamknij</button></div>}
       <ReportStates m={m} keep={keep} perf={p} />
       {m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
@@ -178,14 +199,14 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   const open = rows.find(a => a.key === editing)
   if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
   return (
-    <div className="card">
+    <div className="card" id="pozycje">
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk potencjalny (niezrealizowany)</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
       <div className="scroll"><table className="t">
         <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', 'Zysk potencjalny', 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', 'Dywidendy do kosztu zakupu', 'r', 'Licznik: dywidendy otrzymane od dnia najstarszego zakupu pozostającego w pozycji, po podatku zapisanym w operacjach. Mianownik: koszt zakupu akcji, które masz teraz. Po sprzedaży części akcji licznik może zawierać wypłaty od sprzedanych sztuk (aplikacja nie przypisuje dywidend do partii), więc to nie jest dowód odzyskania kosztu.')}</tr></thead>
         <tbody>
           {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
-            <tr key={a.key}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
+            <tr key={a.key} data-walor={a.name}><td><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
               <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></td>
               <td className="small l">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
