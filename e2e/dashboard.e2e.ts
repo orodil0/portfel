@@ -43,6 +43,9 @@ async function maxChart(page: import('@playwright/test').Page) {
   const card = trend(page)
   await page.locator('.hero').getByRole('button', { name: 'Max' }).click()
   await expect(card.locator('svg').first()).toBeVisible()
+  // karta gotowa: okres „Max” ustawiony i zdanie rozkładu policzone (po wczytaniu notowań)
+  await expect(card.locator('[data-period-label]')).toContainText('Okres: Max')
+  await expect(card.locator('[data-value-split]')).toContainText('Zmiana wartości')
   return { svg: await card.locator('svg').first().innerHTML(), text: await card.innerText() }
 }
 
