@@ -33,14 +33,14 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--link) }
 
 .issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; gap: 4px; }
 .issue .raw { font-size: 11px; white-space: pre-wrap; word-break: break-all; opacity: .8; }
-.chart { position: relative; --s1:#257de0; --s2:#f47230 } .chart svg { width: 100%; height: auto; display: block; touch-action: pan-y }
+.chart { position: relative; --s1:#257de0; --s2:#f47230 } .chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; overflow: hidden }
 @media (prefers-color-scheme: dark) { .chart { --s1:#338ced; --s2:#e76624 } }
 .chart .grid { stroke: var(--line); stroke-width: 1 } .chart .zero { stroke: var(--muted); stroke-width: 1 } .chart .cross { stroke: var(--muted); stroke-dasharray: 3 3 }
-.chart .ax { fill: var(--muted); font-size: 11px } .chart .end { fill: var(--text); font-size: 12px; font-weight: 600 }
+.chart .ax { fill: var(--muted); font-size: 12px } .chart .end { fill: var(--text); font-size: 12px; font-weight: 600 }
 .chart .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 4px; color: var(--muted) }
 .chart i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px }
-.chart .tip { position: absolute; top: 24px; left: 52px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; pointer-events: none }
-.seg { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--link); color: var(--link) }
+.chart .tip { position: absolute; top: 24px; left: 52px; max-width: calc(100% - 60px); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; pointer-events: none }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 6px 0 } .seg button { font-size: 13px; padding: 5px 10px } .seg button.on { border-color: var(--link); color: var(--link) }
 .staged { display: grid; gap: 6px; margin: 8px 0; }
 .staged .row { justify-content: space-between; align-items: center; }
 /* Pulpit B 2.0 */
