@@ -11,7 +11,7 @@ const { db, getMeta, setMeta, exportAll, importAll } = await import('../src/db')
 const { importFile, ImportNeedsAccount } = await import('../src/importer')
 const { buildModel, createOpening } = await import('../src/model')
 const { performance } = await import('../src/core/performance')
-const { importLinks, previewUndo, undoImportLink, UndoPlanChanged } = await import('../src/importLink')
+const { importLinks, previewUndo, undoImportLink, UndoPlanChanged, createBalance, BalanceChanged } = await import('../src/importLink')
 
 /**
  * #71 i #72, uwagi audytora z 22.12 (2/4 i 3/4): znacznik wyłącznego pochodzenia przy operacji, ręczne zaznaczanie niepewnych,
@@ -341,6 +341,20 @@ describe('#72: podgląd cofnięcia wskazuje „Utwórz bilans”, gdy rachunek m
     await setMeta('txEdits', { [buy.extId!]: { quantity: 3 } })
     const p = (await previewUndo('Fundusz|B', A.key))!
     expect(p.balance!.items).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Reszta', value: 9500 }), expect.objectContaining({ name: 'ABC', quantity: 2, value: 200 })]))
+  })
+
+  it('zmiana danych po podglądzie (druga karta): bilans z karty niczego nie zapisuje; z nowego podglądu zapisuje dokładnie pokazane wpisy', async () => {
+    await old()
+    const stale = (await previewUndo('Fundusz|B', A.key))!.balance!
+    const buy = (await db.tx.toArray()).find(t => t.type === 'BUY')!
+    await setMeta('txEdits', { [buy.extId!]: { quantity: 3 } })
+    const before = await dump()
+    await expect(createBalance(A.key, stale.print)).rejects.toBeInstanceOf(BalanceChanged)
+    expect(await dump()).toEqual(before)
+    const fresh = (await previewUndo('Fundusz|B', A.key))!.balance!
+    expect(await createBalance(A.key, fresh.print)).toBe(fresh.items.length)
+    expect(await total()).toBe(Math.round(fresh.after))
+    await expect(createBalance(A.key, fresh.print)).rejects.toBeInstanceOf(BalanceChanged) // drugi raz niczego nie dodaje
   })
 
   it('dopisanie z bilansem (nowe importy): podgląd nie proponuje bilansu', async () => {

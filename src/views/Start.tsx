@@ -1,8 +1,8 @@
 import { symLabel } from '../core/assetId'
 import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { setMeta } from '../db'
-import { createOpening, useLive } from '../model'
-import { importLinks, previewAccountChoice, previewUndo, undoImportLink, UndoPlanChanged, type ChoicePreview, type LinkRow, type UndoPreview } from '../importLink'
+import { useLive } from '../model'
+import { BalanceChanged, createBalance, importLinks, previewAccountChoice, previewUndo, undoImportLink, UndoPlanChanged, type ChoicePreview, type LinkRow, type UndoPreview } from '../importLink'
 import { TEMPLATE, UnknownCsvLayout } from '../core/parsers/csv'
 import { TX_PL, type TxType } from '../core/types'
 import { zl, date, qty } from '../fmt'
@@ -145,6 +145,9 @@ function ManualImport({ h }: { h: ManualHeld }) {
   )
 }
 
+/** #72: kierunek różnicy między wyceną dziś a wyceną po utworzeniu bilansu. */
+const balanceWord = (p: UndoPreview) => (p.balance!.after > p.now + 0.005 ? 'zaniżona' : p.balance!.after < p.now - 0.005 ? 'zawyżona' : 'różni się od ręcznego stanu')
+
 /** #71: pliki dopisane do innych rachunków – cofnięcie samego powiązania, z podglądem wartości przed potwierdzeniem. */
 function ImportLinks() {
   const links = useLive<LinkRow[]>(importLinks, [])
@@ -168,7 +171,7 @@ function ImportLinks() {
     setBusy(true)
     try {
       const r = await undoImportLink(l.from, l.to, a.p.pick, a.p.print)
-      setMsg(`✓ Cofnięto dopisanie ${l.fromLabel} do „${l.toLabel}”: usunięto ${r.removed} operacji z pliku${r.opening ? ` i bilans otwarcia utworzony przy dopisaniu (${r.opening})` : ''}.${r.left ? ` Na „${l.toLabel}” zostało ${r.left} operacji o niepewnym pochodzeniu – nadal liczą się na tym rachunku; import tego pliku na osobny rachunek zapyta o nie przed zapisem.` : ''}${a.p.balance && r.left ? ` Wycena rachunku nadal może być zaniżona: brakujące pozycje stanu przywraca „Utwórz bilans: ${l.toLabel}” w zakładce Portfel.` : ''} Ręczny stan i pozostałe wpisy bez zmian.`)
+      setMsg(`✓ Cofnięto dopisanie ${l.fromLabel} do „${l.toLabel}”: usunięto ${r.removed} operacji z pliku${r.opening ? ` i bilans otwarcia utworzony przy dopisaniu (${r.opening})` : ''}.${r.left ? ` Na „${l.toLabel}” zostało ${r.left} operacji o niepewnym pochodzeniu – nadal liczą się na tym rachunku; import tego pliku na osobny rachunek zapyta o nie przed zapisem.` : ''}${a.p.balance && r.left ? ` Wycena rachunku nadal może ${balanceWord(a.p) === 'różni się od ręcznego stanu' ? 'się różnić od ręcznego stanu' : `być ${balanceWord(a.p)}`}: brakujące pozycje stanu przywraca „Utwórz bilans: ${l.toLabel}” w zakładce Portfel.` : ''} Ręczny stan i pozostałe wpisy bez zmian.`)
       setAsk(null)
     } catch (e: any) {
       if (e instanceof UndoPlanChanged && !e.gone) await load(l.from, l.to, a.pick, a.p, 'Dane zmieniły się od wyświetlenia podglądu (np. w innej karcie). Nic nie zmieniono – poniżej nowy podgląd; sprawdź go i zdecyduj jeszcze raz.')
@@ -182,10 +185,13 @@ function ImportLinks() {
     if (!before?.balance) return
     setBusy(true)
     try {
-      const n = await createOpening([l.to])
+      const n = await createBalance(l.to, before.balance.print)
       setMsg(n ? `✓ Utworzono bilans otwarcia rachunku „${l.toLabel}” (wpisów: ${n}). Dopisanie ${l.fromLabel}, operacje z pliku i ich korekty bez zmian.` : `Bilans otwarcia rachunku „${l.toLabel}” nie wymagał zmian – nic nie zapisano.`)
       seq.current++; setAsk(null)
-    } catch (e: any) { setMsg(`⚠ Nie utworzono bilansu: ${String(e?.message ?? e)}`); seq.current++; setAsk(null) }
+    } catch (e: any) {
+      if (e instanceof BalanceChanged) await load(l.from, l.to, ask!.pick, before, 'Dane zmieniły się od wyświetlenia podglądu (np. w innej karcie). Bilansu nie utworzono – poniżej nowy podgląd; sprawdź go i zdecyduj jeszcze raz.')
+      else { setMsg(`⚠ Nie utworzono bilansu: ${String(e?.message ?? e)}`); seq.current++; setAsk(null) }
+    }
     setBusy(false)
   }
   return (
@@ -200,7 +206,7 @@ function ImportLinks() {
             {ask!.changed && <div className="small warn" role="alert" data-undo-changed>{ask!.changed.map((c, i) => <p key={i} className="small warn">{c}</p>)}</div>}
             {!p ? <p data-undo-preview>Liczę podgląd…</p> : <>
               {p.balance && <div className="small warn" data-undo-balance>
-                <p className="small"><b>Wycena rachunku „{l.toLabel}” jest zaniżona{p.after + 0.005 < p.balance.after ? ' i samo cofnięcie jej nie przywróci' : ''}.</b> Rachunek ma ręczny stan z {date(p.balance.asOf.slice(0, 10))} i operacje z pliku, ale nie ma bilansu otwarcia, więc pozycje stanu, których nie ma w historii, nie wchodzą do sumy. Przywraca je <b>„Utwórz bilans”</b> – bez cofania dopisania: operacje z pliku i ich korekty zostają.</p>
+                <p className="small"><b>Wycena rachunku „{l.toLabel}” {balanceWord(p) === 'różni się od ręcznego stanu' ? '' : 'jest '}{balanceWord(p)}{Math.abs(p.after - p.balance.after) > 0.005 ? ` i samo cofnięcie jej nie ${balanceWord(p) === 'zaniżona' ? 'przywróci' : 'naprawi'}` : ''}.</b> Rachunek ma ręczny stan z {date(p.balance.asOf.slice(0, 10))} i operacje z pliku, ale nie ma bilansu otwarcia, więc {balanceWord(p) === 'zaniżona' ? 'pozycje stanu, których nie ma w historii, nie wchodzą do sumy. Przywraca je' : 'suma liczona z samej historii nie zgadza się z ręcznym stanem. Wyrównuje ją'} <b>„Utwórz bilans”</b> – bez cofania dopisania: operacje z pliku i ich korekty zostają.</p>
                 <p className="small">Bilans doda różnicę między ręcznym stanem a historią na dzień stanu (po korektach wpisów):</p>
                 <ul>{p.balance.items.map((it, i) => <li key={i}>{it.name}{it.quantity !== undefined && Math.abs(it.quantity - 1) > 1e-9 ? ` × ${qty(it.quantity)}` : ''} – {it.currency === 'PLN' ? zl(it.value) : `${it.value.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${it.currency}`}</li>)}</ul>
                 <p className="small" data-undo-balance-preview>Wartość portfela: dziś {zl(p.now)}, po utworzeniu bilansu {zl(p.balance.after)}.</p>

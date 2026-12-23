@@ -140,8 +140,9 @@ export interface UndoPreview {
    * w starszej wersji) – pozycje stanu spoza historii nie wchodzą do sumy, a cofnięcie bez zaznaczania tego nie zmienia.
    * Wycenę przywraca „Utwórz bilans”: `items` – wpisy, które doda (różnice między stanem a historią na dzień stanu, po korektach),
    * `after` – wartość portfela po jego utworzeniu. Sam podgląd niczego nie zapisuje.
+   * `print` – odcisk tych wpisów: `createBalance` zapisuje tylko to, co pokazał podgląd.
    */
-  balance?: { asOf: string; after: number; items: BalanceItem[] }
+  balance?: { asOf: string; after: number; items: BalanceItem[]; print: string }
 }
 export interface BalanceItem { name: string; /** Liczba sztuk; brak dla wolnych środków. */ quantity?: number; value: number; currency: string }
 /** Wpisy, które dodałby „Utwórz bilans” na rachunku z ręcznym stanem i operacjami bez bilansu; null – nie dotyczy albo nic do dodania. */
@@ -154,6 +155,16 @@ export function missingOpening(account: string, tx: Tx[], snap: Snapshot | undef
   return { changes, items: changes.add.map(t => (t.type === 'BUY' ? { name: name(t.symbol), quantity: t.quantity, value: t.quantity * t.price, currency: t.currency }
     : { name: 'wolne środki', value: t.amount, currency: t.currency })) }
 }
+/** #72: „Utwórz bilans” z karty cofnięcia – w transakcji przelicza wpisy i przy różnicy względem podglądu (np. zmiana w drugiej karcie) niczego nie zapisuje. */
+export async function createBalance(account: string, print: string): Promise<number> {
+  return db.transaction('rw', db.tx, db.snapshots, db.meta, async () => {
+    const [tx, snaps, edits] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), getMeta<Edits>('txEdits', {})])
+    const miss = missingOpening(account, tx, snaps.find(s => s.account === account), edits)
+    if (!miss || JSON.stringify(miss.changes) !== print) throw new BalanceChanged()
+    return applyOpening(miss.changes)
+  })
+}
+export class BalanceChanged extends Error { constructor() { super('Dane zmieniły się od wyświetlenia podglądu bilansu.') } }
 const view = (link: ImportLink, p: UndoPlan, pick: number[], edits: Edits) => {
   const item = (t: Tx): UndoItem => ({ id: t.id!, text: opText(t), file: t.file })
   const unsure = new Set(p.uncertain.map(t => t.id!))
@@ -174,7 +185,7 @@ export async function previewUndo(from: string, to: string, pick: number[] = [])
   const settings = { ...data.settings, txEdits: Object.fromEntries(Object.entries(edits).filter(([id]) => !p.edits.includes(id))) }
   const snap = data.snapshots.find(x => x.account === to), miss = missingOpening(to, data.tx, snap, edits)
   return { now: await valueOf(data, today), after: await valueOf({ ...data, settings, tx: p.opening ? withOpening(tx, p.opening) : tx }, today), ...view(link, p, pick, edits),
-    ...(miss ? { balance: { asOf: snap!.asOf, after: await valueOf({ ...data, tx: withOpening(data.tx, miss.changes) }, today), items: miss.items } } : {}) }
+    ...(miss ? { balance: { asOf: snap!.asOf, after: await valueOf({ ...data, tx: withOpening(data.tx, miss.changes) }, today), items: miss.items, print: JSON.stringify(miss.changes) } } : {}) }
 }
 
 /** Dane zmieniły się od wyświetlenia podglądu: nic nie zapisano, potrzebny jest nowy podgląd i nowa decyzja. */
