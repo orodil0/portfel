@@ -585,3 +585,91 @@ test('#245: nieprzewidziany błąd w środku listy plików – import kończy si
   await expect(page.getByText(/Gotowe: 1 z 3/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Zamknij' })).toBeVisible()
 })
+
+/** #246: rejestr odrzuca zapis sprawy wskazanego pliku – komunikat nie może twierdzić, że wpis powstał. */
+const rejectIssue = (page: P, file: string) => page.evaluate(file => {
+  const orig = IDBObjectStore.prototype.add
+  IDBObjectStore.prototype.add = function (this: IDBObjectStore, ...a) {
+    if (this.name === 'issues' && a[0]?.file === file) throw new Error('wymuszona awaria')
+    return orig.apply(this, a)
+  }
+}, file)
+const NOT_SAVED = /błędu nie udało się zapisać w rejestrze – wczytaj ten plik jeszcze raz/
+const issueFiles = async (page: P) => (await read(page, 'issues')).map(i => i.file).sort()
+
+test('#246: nieudany zapis A – ostrzeżenie przy A, potwierdzenie przy B; ponowne A dopisuje wpis', async ({ page }) => {
+  await start(page)
+  await rejectIssue(page, 'a.csv')
+  await importFiles(page, [{ name: 'a.csv', text: BAD }, { name: 'b.csv', text: BAD_B }])
+  await expect(page.getByText(/a\.csv: nie zaimportowano/)).toContainText(NOT_SAVED)
+  await expect(page.getByText(/b\.csv: nie zaimportowano/)).toContainText('wpis w Transakcje › Do poprawy')
+  await expect(page.getByText(/Gotowe: 0 z 2/)).toContainText('szczegóły w Transakcje › Do poprawy')
+  await expect(page.locator('[data-row-fail]')).toHaveCount(2)
+  await page.reload()
+  expect(await issueFiles(page)).toEqual(['b.csv'])
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect(page.getByText(/a\.csv: nie zaimportowano/)).toContainText('wpis w Transakcje › Do poprawy')
+  expect(await issueFiles(page)).toEqual(['a.csv', 'b.csv'])
+})
+
+for (const f of [{ name: 'a.csv', text: BAD }, { name: 'zepsuty.pdf', text: 'to nie jest PDF' }]) {
+  test(`#246: tylko ${f.name}, zapis odrzucony – nic nie odsyła do pustego rejestru`, async ({ page }) => {
+    await start(page)
+    await rejectIssue(page, f.name)
+    await importFiles(page, [f])
+    await expect(page.getByText(NOT_SAVED)).toBeVisible()
+    await expect(page.getByText(/Gotowe: 0 z 1/)).not.toContainText('Do poprawy')
+    await expect(page.getByText(/wpis w Transakcje/)).toHaveCount(0)
+    await page.reload()
+    expect(await issueFiles(page)).toEqual([])
+  })
+}
+
+test('#246: „Pomiń plik” przy nieudanym zapisie ostrzega', async ({ page }) => {
+  await start(page)
+  await rejectIssue(page, 'nieznany.csv')
+  await importFiles(page, [{ name: 'nieznany.csv', text: 'x;y\n1;2\n' }])
+  await page.getByRole('button', { name: /Pomiń/ }).click()
+  await expect(page.getByText(/nieznany\.csv: pominięto/)).toContainText(NOT_SAVED)
+  await page.reload()
+  expect(await issueFiles(page)).toEqual([])
+})
+
+test('#246: po nieudanym zapisie poprawka C z karty importuje operacje i zdejmuje kartę', async ({ page }) => {
+  await start(page)
+  await rejectIssue(page, 'a.csv')
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect(cardA(page)).toHaveCount(1)
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  await settled(page, [], 0, 2)
+})
+
+test('#243: stary wpis bez historii, poprawka czeka na rachunek, sprawa otwarta ponownie – zostaje otwarta', async ({ page }) => {
+  await start(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await page.evaluate(() => new Promise<void>((res, rej) => {
+    const rq = indexedDB.open('portfel')
+    rq.onsuccess = () => {
+      const d = rq.result, t = d.transaction('issues', 'readwrite'), s = t.objectStore('issues'), all = s.getAll()
+      all.onsuccess = () => { for (const i of all.result) { delete i.history; s.put(i) } }
+      t.oncomplete = () => { d.close(); res() }; t.onerror = () => rej(t.error)
+    }
+  }))
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  const held = page.locator('.held')
+  await expect(held).toHaveCount(1)
+  await tab(page, /Transakcje/)
+  await page.locator('.issue', { hasText: 'a.csv' }).getByRole('button', { name: 'Pomiń' }).click()
+  await page.locator('.card', { hasText: 'Do poprawy' }).getByRole('combobox').first().selectOption('all')
+  await page.locator('.issue', { hasText: 'a.csv' }).getByRole('button', { name: 'Otwórz ponownie' }).click()
+  await expect.poll(() => wholeFile(page)).toEqual(['open'])
+  await tab(page, /Pulpit/)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect(page.getByText(/sprawa pliku a\.csv pozostała otwarta/)).toBeVisible()
+  await expect(cardA(page)).toHaveCount(1)
+  await page.reload()
+  expect(await wholeFile(page)).toEqual(['open'])
+  expect(await read(page, 'tx')).toHaveLength(2)
+})
