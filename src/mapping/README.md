@@ -20,7 +20,8 @@ Osobny moduł: gdy aplikacja nie rozpozna pliku, użytkownik sam wskazuje, w kt�
   a wszystkie jego zabezpieczenia działają dalej (powtórzenia, wybór rachunku, archiwum, zapis w jednej transakcji).
 - Z rdzenia moduł tylko czyta: typy operacji, `txProblems`, `signedAmount`, czas polski (`bookDay`), `norm`.
 - Baza: jeden klucz w tabeli `meta` (`manualMappings`) – zapamiętane mapowania dla plików o tych samych kolumnach.
-  Klucz nie należy do ustawień kopii zapasowej i nie wpływa na jej odcisk.
+  Klucz należy do ustawień kopii zapasowej: schematy wracają po przywróceniu, a kopia bez nich nie kasuje tych z urządzenia.
+  Schemat może zawierać wpisaną stałą (np. numer rachunku); w treści zgłoszenia dla autora nadal jej nie ma.
 - Pliki: CSV, TXT, TSV (separator i kodowanie wykrywane) oraz XLSX (czytnik przekazuje aplikacja). PDF nie jest obsługiwany.
 
 ## Pliki

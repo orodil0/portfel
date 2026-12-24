@@ -135,6 +135,8 @@ async function importFiles(picked: File[], from?: RowFail) {
   }
   // #243/#245: chwila otwarcia to odczyt pomocniczy – gdy się nie uda, import trwa, a sprawa zostaje niepotwierdzona
   const stamp = (file: string, print: string) => imp.openedStamp(file, print).catch(() => undefined)
+  // kilka plików naraz: kontrolę mBank z raportem robimy po wszystkich, bo kolejność lat nie może tworzyć różnic
+  const batch = files.length > 1 ? new imp.MbankBatch() : undefined
   for (const [i, f] of files.entries()) {
     // #245: nieprzewidziany błąd nie może zostawić ekranu w „Import w toku” – kończymy i wymieniamy pominięte pliki
     try {
@@ -147,7 +149,7 @@ async function importFiles(picked: File[], from?: RowFail) {
       const source = from && { ...from, opened: await stamp(from.file, from.print) }
       const chain = uniqFails([...(prev?.chain ?? []), ...(source ? [...source.chain, source] : [])]).filter(x => !sameFail(x, self))
       try {
-        out.push('✓ ' + (await imp.importFile(f)))
+        out.push('✓ ' + (await imp.importFile(f, { batch })))
         const r = await closeChain(imp, chain)
         importLog.settle([...r.done, self])
         r.open.forEach(importLog.restore) // karta, z której wskazano poprawkę, wraca, gdy jej sprawa zostaje otwarta
@@ -176,6 +178,8 @@ async function importFiles(picked: File[], from?: RowFail) {
       break
     }
   }
+  try { out.push(...((await batch?.finish()) ?? [])) }
+  catch { out.push('⚠ mBank: nie udało się sprawdzić zgodności historii z raportem – wczytaj historię transakcji jeszcze raz.') }
   const bad = out.filter(l => l.startsWith('⚠') || l.includes('do sprawdzenia')).length
   const held = out.filter(l => l.startsWith('⏸')).length
   const listed = out.some(l => l.includes(IN_REGISTER) || l.includes('do sprawdzenia'))

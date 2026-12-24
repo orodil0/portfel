@@ -1,4 +1,4 @@
-/** Zapamiętane mapowania (tylko na tym urządzeniu, w tabeli `meta`): kolejny plik o tych samych nagłówkach otwiera się z gotowym wyborem. */
+/** Zapamiętane mapowania (w tabeli `meta`, także w kopii zapasowej): kolejny plik o tych samych nagłówkach otwiera się z gotowym wyborem. */
 import { getMeta, setMeta } from '../db'
 import { norm } from '../core/parsers/columns'
 import type { Column } from './read'
