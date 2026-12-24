@@ -132,7 +132,7 @@ export async function openEncryptedBackup(file: EncryptedBackup, name: string): 
 function PasswordDialog() {
   const [, bump] = useState(0)
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [err, setErr] = useState<string | null>(null), [busy, setBusy] = useState(false), [show, setShow] = useState(false)
-  useEffect(() => { const f = () => { setPw(''); setPw2(''); setErr(null); setBusy(false); bump(n => n + 1) }; askListeners.add(f); return () => { askListeners.delete(f) } }, [])
+  useEffect(() => { const f = () => { setPw(''); setPw2(''); setErr(null); setBusy(false); setShow(false); bump(n => n + 1) }; askListeners.add(f); return () => { askListeners.delete(f) } }, [])
   const a = asking
   // Esc zamyka okno. „Wstecz” też: okno dokłada własny wpis historii, więc cofnięcie zamyka je zamiast zmieniać zakładkę pod spodem
   // (po zmianie zakładki podgląd przywracania nie miałby gdzie się pojawić).

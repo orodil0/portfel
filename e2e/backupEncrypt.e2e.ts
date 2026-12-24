@@ -247,3 +247,27 @@ test('odbiór: po przywróceniu zaszyfrowanej kopii na urządzeniu bez szyfrowan
   await expect(preview).toHaveCount(0)
   await expect(offer).toHaveCount(0)
 })
+
+test('#238: „pokaż hasło” dotyczy tylko bieżącego okna – następne okno hasła (po anulowaniu, po zapisie i przy odczycie) znów ukrywa wpisywany tekst', async ({ page }) => {
+  await start(page, { ...data(), meta: [{ key: 'backupEncrypt', value: true }] })
+  await tab(page, /Więcej/)
+  await saveMode(page, 'ok')
+  const dialog = page.locator('#haslo-kopii'), pw = dialog.locator('[data-backup-password]'), pw2 = dialog.locator('[data-backup-password2]'), show = dialog.getByLabel('pokaż hasło')
+  await page.getByRole('button', { name: 'Eksportuj dane' }).click()
+  await expect(pw).toHaveAttribute('type', 'password')
+  await show.check()
+  await expect(pw).toHaveAttribute('type', 'text'); await expect(pw2).toHaveAttribute('type', 'text')
+  await dialog.getByRole('button', { name: 'Anuluj' }).click()
+  // po anulowaniu
+  await page.getByRole('button', { name: 'Eksportuj dane' }).click()
+  await expect(show).not.toBeChecked()
+  await expect(pw).toHaveAttribute('type', 'password'); await expect(pw2).toHaveAttribute('type', 'password')
+  await show.check()
+  await pw.fill(PASS); await pw2.fill(PASS)
+  await dialog.locator('[data-backup-password-ok]').click()
+  const body = JSON.stringify(await written(page))
+  // po zapisie: okno odczytu
+  await restoreInput(page).setInputFiles(file('kopia.json', body))
+  await expect(show).not.toBeChecked()
+  await expect(pw).toHaveAttribute('type', 'password')
+})
