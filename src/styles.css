@@ -2,7 +2,7 @@
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; color: var(--text); background: var(--bg); -webkit-text-size-adjust:100% }
 @media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1e1e1e; --text:#efefef; --muted:#9c9c9c; --line:#2e2e2e; --accent:#338ced; --accent-bg:#1c64c8; --link:#8ab8ff; --pos:#3fbf6a; --neg:#ff6b5b; --warn:#2b2615; --warnline:#6b5a1f } }
 * { box-sizing: border-box } body { margin:0 }
-.app { max-width: 1100px; margin: 0 auto; padding: env(safe-area-inset-top) 12px calc(76px + env(safe-area-inset-bottom)) }
+.app { max-width: 1280px; margin: 0 auto; padding: env(safe-area-inset-top) 12px calc(76px + env(safe-area-inset-bottom)) }
 .app.center { display:flex; min-height:100vh; align-items:center; justify-content:center }
 header { display:flex; align-items:baseline; gap:12px } h1 { font-size: 26px; margin: 16px 0 8px } h3 { margin: 0 0 10px; font-size: 15px }
 .card { background: var(--card); border:1px solid var(--line); border-radius: 12px; padding: 14px; margin: 10px 0 }
@@ -29,7 +29,13 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--link) }
 .tabbar { position: fixed; left:0; right:0; bottom:0; display:flex; background: var(--card); border-top:1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); z-index: 10 }
 .tabbar button { flex:1; border:0; border-radius:0; background:none; padding: 8px 0 10px; font-size: 11px; color: var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px }
 .tabbar button.on { color: var(--link) } .ico { font-size: 18px; line-height: 1 }
-@media (min-width: 900px) { .tabbar { position: sticky; top: 0; max-width: 1100px; margin: 0 auto; border: 0; border-bottom: 1px solid var(--line) } .app { padding-bottom: 30px } }
+/* 17b: od 900 px pasek zakładek stoi na górze strony (w drzewie jest przed nagłówkiem), nad paskiem widoku */
+@media (min-width: 900px) {
+  .tabbar { position: sticky; bottom: auto; left: auto; right: auto; z-index: 22; height: var(--nav-h); margin: 0 -12px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: var(--bg); gap: 4px }
+  .tabbar button { flex: 0 0 auto; flex-direction: row; gap: 8px; padding: 0 14px; font-size: 14px; border-bottom: 2px solid transparent } .tabbar button.on { border-bottom-color: var(--link) }
+  .app { --nav-h: 48px; --bar-top: 0px; padding-bottom: 30px } .app.has-update { --bar-top: 40px }
+  .app .tabbar { top: var(--bar-top) } .app .toolbar { top: calc(var(--bar-top) + var(--nav-h)) }
+}
 
 .issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; gap: 4px; }
 .issue .raw { font-size: 11px; white-space: pre-wrap; word-break: break-all; opacity: .8; }
@@ -198,3 +204,17 @@ header .gear { margin-left: auto; align-self: center; min-width: 44px; min-heigh
 header .gear .ico { position: relative; font-size: 24px } header .gear.on { color: var(--link) }
 header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+/* 17b: lista i szczegóły obok siebie od 1024 px – szczegóły mają własne przewijanie i zostają na ekranie przy przewijaniu listy */
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 10px; align-items: start }
+.split-detail { --top: calc(var(--bar-top, 0px) + var(--nav-h, 48px) + 64px); position: sticky; top: var(--top); max-height: calc(100vh - var(--top) - 12px); overflow-y: auto; overscroll-behavior: contain; border-radius: 12px }
+.split-detail > .card:first-child { margin-top: 10px }
+.positions.compact :is(th, td):is(:nth-child(2), :nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7), :nth-child(10)) { display: none }
+.positions tr.sel td { background: color-mix(in srgb, var(--accent) 12%, transparent) }
+/* 17b: Historia – wyszukiwanie i filtry w kolumnie 240 px z lewej, lista z prawej */
+.hist, .hist-side, .hist-main { display: contents }
+@media (min-width: 1024px) {
+  .hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 14px; align-items: start } .hist-main { display: block }
+  .hist-side { --top: calc(var(--bar-top, 0px) + var(--nav-h, 48px)); display: block; position: sticky; top: var(--top); max-height: calc(100vh - var(--top)); overflow-y: auto; overscroll-behavior: contain }
+  .hist-side .card.row { flex-direction: column; align-items: stretch } .hist-side .card.row > * { width: 100% }
+  .hist-side #tx-filtry > summary { pointer-events: none; color: var(--text); font-weight: 600 } .hist-side #tx-filtry :is(.two, .three) { grid-template-columns: 1fr }
+}

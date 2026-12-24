@@ -29,6 +29,7 @@ import type { Performance, XirrReason } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
 import { ExpandRow } from '../ui/ExpandRow'
+import { useWide } from '../ui/useWide'
 import { GOTO_POSITION } from '../ui/ResultMap'
 import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
@@ -236,16 +237,21 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
     .sort((a, b) => a.date.localeCompare(b.date))
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
-  if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
+  // 17b: na szerokim ekranie szczegóły wybranej pozycji stoją obok listy (lista zwęża się do najważniejszych kolumn, strona się nie przewija);
+  // na wąskim zastępują listę. Wybór jest w stanie komponentu, więc zmiana szerokości i obrót go nie gubią.
+  const wide = useWide()
+  const detail = open ? <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} /> : null
+  if (detail && !wide) return detail
   return (
+    <div className={detail ? 'split' : undefined} data-split={detail ? '' : undefined}>
     <div className="card" id="pozycje">
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk niezrealizowany</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
-      <div className="scroll"><table className="t collapse positions">
+      <div className="scroll"><table className={'t collapse positions' + (detail ? ' compact' : '')}>
         <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', MEASURES.unrealized, 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', 'Dywidendy do kosztu zakupu', 'r', 'Licznik: dywidendy otrzymane od dnia najstarszego zakupu pozostającego w pozycji, po podatku zapisanym w operacjach. Mianownik: koszt zakupu akcji, które masz teraz. Po sprzedaży części akcji licznik może zawierać wypłaty od sprzedanych sztuk (aplikacja nie przypisuje dywidend do partii), więc to nie jest dowód odzyskania kosztu.')}</tr></thead>
         <tbody>
           {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
-            <ExpandRow key={a.key} data-walor={a.name} name={<>{a.name} · {zl(a.value)}</>}
+            <ExpandRow key={a.key} data-walor={a.name} className={a.key === editing ? 'sel' : undefined} name={<>{a.name} · {zl(a.value)}</>}
               summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
               desk={<><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
                 <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
@@ -287,6 +293,8 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       {unpriced > 0 && <p className="small warn" data-unpriced-note>{unpriced} {unpriced === 1 ? 'pozycja nie ma' : 'pozycji nie ma'} ceny: {unpriced === 1 ? 'jej' : 'ich'} wartość jest nieznana, więc udziały odnoszą się tylko do wycenionej części portfela, a zysk tych pozycji to „—”, nie strata. Koszt zakupu w wierszu „Razem” obejmuje także te pozycje. <a href="#brakujace-ceny">Uzupełnij ceny</a>.</p>}
       <p className="small muted" data-note="dyw-pokrycie">Kwoty dywidend mogą się pokrywać. Nie sumuj ich. Podział według dnia wypłaty jest przybliżony.</p>
       <p className="small muted">Zysk niezrealizowany = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk niezrealizowany ÷ koszt. Zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku portfela, a do PIT-38 trafia dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+    </div>
+    {detail && <aside className="split-detail" aria-label="Szczegóły pozycji">{detail}</aside>}
     </div>)
 }
 
