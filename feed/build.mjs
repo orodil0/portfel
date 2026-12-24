@@ -2,7 +2,7 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir, appendFile } from 'node:fs/promises'
-import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
+import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, dropSpikes, keepStored, flatRun, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
@@ -20,9 +20,11 @@ await mkdir(OUT, { recursive: true })
 const existing = {}
 for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f !== 'index.json') {
   const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8'))
-  const all = (j.p ?? []).map(([date, value]) => ({ date, value })), points = all.filter(validPoint)
+  const all = (j.p ?? []).map(([date, value]) => ({ date, value })), splits = (j.splits ?? []).map(([date, ratio]) => ({ date, ratio }))
+  // błędne wyskoki i zamrożone kursy zdarzają się w Yahoo; archiwum GPW i FRED to dane u źródła, ich nie poprawiamy
+  const points = String(j.source).includes('Yahoo') ? dropSpikes(all.filter(validPoint), splits) : all.filter(validPoint)
   // kopia z niepoprawnymi punktami (np. null po dawnej błędnej odpowiedzi źródła): punkty odpadają, a plik zostanie zapisany na nowo
-  existing[f.slice(0, -5)] = { ...j, points, dirty: points.length !== all.length, splits: (j.splits ?? []).map(([date, ratio]) => ({ date, ratio })) }
+  existing[f.slice(0, -5)] = { ...j, points, dirty: points.length !== all.length, splits }
 }
 
 // 1) GPW: akcje (type=10) i indeksy (type=1). Pełna historia tylko przy pierwszym uruchomieniu, potem ostatnie dni.
@@ -98,6 +100,7 @@ for (const ins of [...cfg.extra, ...listed.filter(e => !seen.has(e.id))]) {
 
 // 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
 const index = []
+const flat = [], FLAT_WARN = 10
 // wpis indeksu dla serii wziętej z zapisanej kopii – z aliasem tickera brokera odtworzonym z konfiguracji (archiwum GPW mogło być niedostępne)
 const kept = prev => ({ id: prev.id, label: prev.label, kind: prev.kind, currency: prev.currency,
   ...(prev.kind === 'akcja' && String(prev.id).endsWith('.WA') && aliasOf[prev.label] ? { ticker: aliasOf[prev.label] } : {}), last: prev.points.at(-1) })
@@ -110,15 +113,20 @@ for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   if (s.rebuild && !s.points.length) { if (prev.points.length) { await repair(prev); index.push(kept(prev)) } continue }
   // żadne źródło nie odpowiedziało: plik serii zostaje nietknięty (własne źródło i data ostatniej udanej aktualizacji), w indeksie wpis z kopii
   if (!s.points.length && prev?.points?.length) { await repair(prev); index.push(kept(prev)); continue }
-  const points = s.rebuild ? s.points : mergeSeries(s.points, prev?.points)
-  if (!points.length) continue
   const splits = mergeSplits(s.splits, s.rebuild ? [] : prev?.splits)
+  const yahoo = !!s.sources?.includes('Yahoo')
+  const merged = s.rebuild ? s.points : mergeSeries(yahoo ? keepStored(s.points, prev?.points) : s.points, prev?.points)
+  const points = yahoo ? dropSpikes(merged, splits) : merged
+  if (!points.length) continue
+  if (points.length < merged.length) log(`${s.id}: odrzucono ${merged.length - points.length} kurs(y) odbiegające co najmniej dwukrotnie od sąsiednich`)
+  if (yahoo && flatRun(points) >= FLAT_WARN) flat.push(s.id)
   // archiwum GPW i FRED podają kurs zamknięcia bez korekt, więc od początku są zgodne z bieżącą metodą
   const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, method: PRICE_METHOD,
     ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), points: points.map(p => [p.date, p.value]) }
   await writeFile(`${OUT}/${slug(s.id)}.json`, JSON.stringify({ ...doc, points: undefined, p: doc.points }))
   index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, ...(s.ticker ? { ticker: s.ticker } : {}), last: points.at(-1) })
 }
+if (flat.length) console.log(`::warning title=Kurs stoi w miejscu::Od co najmniej ${FLAT_WARN} sesji bez zmian: ${flat.join(', ')}`)
 const have = new Set(index.map(i => slug(i.id)))
 for (const [k, prev] of Object.entries(existing)) if (!have.has(k) && prev.points.length) { await repair(prev); index.push(kept(prev)) }
 // Jakość źródeł w tym przebiegu: aplikacja i log pokazują, że zestaw jest częściowy (np. bez nowych kursów GPW)
