@@ -35,3 +35,13 @@ test('zmiana od początku roku i wykres liczą się tylko od dnia, od którego z
   await seed(page, { wealth: [saving('b', 'Nowe konto', 1000, { balances: [{ date: localIso(0), amount: 1000 }] })] })
   await expect(history).toContainText('z co najmniej dwóch dni')
 })
+
+test('sam majątek, bez rachunku: karta na pulpicie, przypomnienie o kopii i ekran startowy pod spodem', async ({ page }) => {
+  await start(page, { accounts: [], tx: [] })
+  await expect(page.locator('#przypomnienie-kopia')).toHaveCount(0)
+  await seed(page, { wealth: [saving('a', 'Poduszka', 25000)] })
+  await expect(page.locator('[data-networth-total]')).toHaveText('25 000,00 zł')
+  await expect(page.locator('[data-available] b')).toHaveText('25 000,00 zł')
+  await expect(page.locator('#przypomnienie-kopia')).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Pulpit')
+})
