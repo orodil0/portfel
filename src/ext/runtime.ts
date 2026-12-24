@@ -45,7 +45,7 @@ export function moduleProblem(mod: unknown): string | null {
 /** Czy któraś ze wspieranych wersji interfejsu spełnia wymaganie modułu. */
 export const compatible = (requires: string) => SUPPORTED_VERSIONS.some(v => satisfies(v, requires))
 
-export interface RuntimeDeps extends Pick<HostDeps, 'setting' | 'series'> {
+export interface RuntimeDeps extends Pick<HostDeps, 'setting' | 'series' | 'price' | 'wealth'> {
   /** Wartość przełącznika deweloperskiego. */
   devSwitch(): string | null
   /** Adres strony – podstawa adresów względnych i kontrola domeny. */
@@ -73,6 +73,11 @@ export function createRuntime(deps: RuntimeDeps) {
     console.error('Moduł dodatkowy wyłączony po błędzie:', e)
   }
 
+  function notify() {
+    if (state.status !== 'ready') return
+    for (const l of [...changeListeners]) { try { l() } catch (e) { fail(e); return } }
+  }
+
   async function start() {
     const url = devModuleUrl(deps.devSwitch(), deps.base())
     if (!url) return
@@ -84,7 +89,7 @@ export function createRuntime(deps: RuntimeDeps) {
       const { manifest, activate } = mod as ExtModule
       if (!compatible(manifest.requires)) { set({ status: 'incompatible', name: manifest.name, requires: manifest.requires }); return }
       const host: HostApi = createHost({
-        model: () => model!, setting: deps.setting, series: deps.series, storage: moduleStorage(manifest.id),
+        model: () => model!, setting: deps.setting, series: deps.series, price: deps.price, wealth: deps.wealth, storage: moduleStorage(manifest.id),
         onChange: l => { changeListeners.add(l); return () => { changeListeners.delete(l) } },
         openView: () => { wantView = true; for (const l of [...viewListeners]) l() },
       })
@@ -101,9 +106,10 @@ export function createRuntime(deps: RuntimeDeps) {
     setModel(m: Model) {
       model = m
       if (!started) { started = true; void start(); return }
-      if (state.status !== 'ready') return
-      for (const l of [...changeListeners]) { try { l() } catch (e) { fail(e); return } }
+      notify()
     },
+    /** Zmiana danych poza modelem (majątek poza rachunkami): moduł dostaje to samo powiadomienie co po przeliczeniu. */
+    notify,
     fail,
     /** Nasłuch prośby modułu o otwarcie jego widoku. */
     onOpenView(l: () => void) { viewListeners.add(l); return () => { viewListeners.delete(l) } },

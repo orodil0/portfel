@@ -41,6 +41,8 @@ export const test = base.extend<{ net: Net; errors: string[] }>({
 export async function open(page: Page) {
   await page.goto('./')
   await expect(page.locator('.app')).toBeVisible()
+  // karta „Do zrobienia” pokazuje domyślnie tylko najpilniejszą sprawę; testy pojedynczych spraw widzą wszystkie (zwijanie sprawdza todo.e2e.ts)
+  await page.evaluate(() => { if (!sessionStorage.getItem('portfel:todo')) sessionStorage.setItem('portfel:todo', 'all') })
 }
 
 /** Wpisuje wiersze wprost do IndexedDB i otwiera aplikację od nowa (jak ponowne uruchomienie). */
@@ -105,9 +107,12 @@ export async function tab(page: Page, name: RegExp) {
     return
   }
   // Pozycje mają dwie części: /Pozycje/ otwiera inwestycje, /Majątek/ – oszczędności, nieruchomości i zobowiązania
-  if (name.test('Majątek') || name.test('Pozycje')) {
+  // /Mapa/ otwiera inwestycje w części „Mapa” (mapa rachunków i mapa wyników), /Pozycje/ zostawia wybraną część (domyślnie „Lista”)
+  if (name.test('Majątek') || name.test('Pozycje') || name.test('Mapa')) {
     await bar.getByRole('button', { name: 'Pozycje' }).click()
-    return page.locator('[data-pos-parts]').getByRole('button', { name: name.test('Majątek') ? 'Majątek' : 'Inwestycje', exact: true }).click()
+    await page.locator('[data-pos-parts]').getByRole('button', { name: name.test('Majątek') ? 'Majątek' : 'Inwestycje', exact: true }).click()
+    if (name.test('Mapa')) await page.locator('[data-pos-mode]').getByRole('button', { name: 'Mapa', exact: true }).click()
+    return
   }
   const legacy = name.test('Portfel') ? /Pulpit/ : name.test('Transakcje') ? /Historia/ : name
   return bar.getByRole('button', { name: legacy }).click()

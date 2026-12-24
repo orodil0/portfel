@@ -1,14 +1,30 @@
 /** Spięcie modułu dodatkowego z widokami aplikacji: jeden haczyk w App i sloty w widokach. Bez modułu sloty niczego nie rysują. */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
-import { getMeta } from '../db'
+import { liveQuery } from 'dexie'
+import { db, getMeta } from '../db'
+import { loadPriceIndex } from '../ui/propertyIndex'
+import { loadRates } from '../ui/wealthRates'
 import { seriesFor } from '../feedData'
 import type { Model } from '../model'
 import type { SlotName } from './api-v1'
+import type { PriceIndex } from './host'
 import { API_VERSION, DEV_KEY, createRuntime } from './runtime'
+
+let priceIndex: Promise<PriceIndex | null> | null = null
+/** Majątek poza rachunkami: wpisy, kursy ich walut i (tylko gdy są nieruchomości) plik cen mieszkań, pobierany raz na sesję. */
+async function readWealth() {
+  const items = await db.wealth.toArray()
+  const rates = await loadRates(items.flatMap(w => ('currency' in w ? [w.currency] : [])))
+  let index: PriceIndex | null = null
+  if (items.some(w => w.kind === 'property')) { index = await (priceIndex ??= loadPriceIndex()); if (!index) priceIndex = null }
+  return { items, rates, index }
+}
 
 const runtime = createRuntime({
   setting: getMeta,
   series: seriesFor,
+  price: async symbol => (await db.prices.get(symbol)) ?? null,
+  wealth: readWealth,
   devSwitch: () => { try { return localStorage.getItem(DEV_KEY) } catch { return null } },
   base: () => location.href,
   load: url => import(/* @vite-ignore */ url),
@@ -22,6 +38,14 @@ export function useExtHost(model: Model | null, openView: () => void) {
   const open = useRef(openView)
   open.current = openView
   useEffect(() => runtime.onOpenView(() => open.current()), [])
+  // majątek poza rachunkami nie wchodzi do modelu – działający moduł dostaje osobne powiadomienie o jego zmianie
+  const ready = useExt().status === 'ready'
+  useEffect(() => {
+    if (!ready) return
+    let first = true
+    const sub = liveQuery(() => db.wealth.toArray()).subscribe({ next: () => { if (first) first = false; else runtime.notify() }, error: () => {} })
+    return () => sub.unsubscribe()
+  }, [ready])
 }
 
 /**

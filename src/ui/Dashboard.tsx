@@ -374,7 +374,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <span><button className="primary" onClick={() => db.tx.add(splitTx(h))}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
             <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
       </div>}
-      {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
+      {/* szeroki ekran: wykres wartości i największe pozycje obok siebie (8 + 4 z 12 kolumn), gdy sąsiadują w układzie; węziej jedno pod drugim */}
+      {sections.map((id, i) => {
+        const one = (x: string) => x in parts ? parts[x] : extra[x], pair = (a: string, b: string) => (a === 'value' && b === 'top') || (a === 'top' && b === 'value')
+        if (i > 0 && pair(sections[i - 1], id)) return null
+        if (i + 1 < sections.length && pair(id, sections[i + 1])) return <div key="duo" className="duo" data-duo><div className="duo-main">{one('value')}</div><div className="duo-side">{one('top')}</div></div>
+        return <Fragment key={id}>{one(id)}</Fragment>
+      })}
     </>
   )
 }

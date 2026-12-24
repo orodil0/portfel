@@ -160,7 +160,7 @@ test('mapa rachunków: kafelek „Pozostałe” leży w prawym dolnym rogu mapy'
     tx: [tx('Test|1', '2025-01-10', 'DEPOSIT', { amount: 60_000 }), tx('Test|2', '2025-01-10', 'DEPOSIT', { amount: 38_000 }),
       tx('Test|3', '2025-01-10', 'DEPOSIT', { amount: 1200 }), tx('Test|4', '2025-01-10', 'DEPOSIT', { amount: 800 })],
   })
-  await tab(page, /Pozycje/)
+  await tab(page, /Mapa/)
   const rest = page.locator('#mapa-pozostale')
   await expect(rest).toContainText('Pozostałe (2)')
   // położenie z układu mapy (w % pola mapy): prawa i dolna krawędź kafelka na krawędziach mapy
