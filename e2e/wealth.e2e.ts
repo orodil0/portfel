@@ -6,7 +6,7 @@ const saving = (id: string, name: string, extra: Record<string, unknown> = {}) =
 
 test('dodanie oszczędności, nowe saldo i lokata: sumy dostępnych środków i lokat', async ({ page }) => {
   await start(page)
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#oszczednosci')
   await expect(card).toContainText('Brak wpisów')
   await card.getByRole('button', { name: '+ Dodaj oszczędności' }).click()
@@ -58,17 +58,18 @@ test('dodanie oszczędności, nowe saldo i lokata: sumy dostępnych środków i 
 
 test('przypomnienie o saldzie starszym niż 31 dni; waluta bez kursu zostaje poza sumą', async ({ page }) => {
   await start(page, { wealth: [saving('a', 'Stare konto', { balances: [{ date: iso(40), amount: 1000 }] }), saving('b', 'Świeże konto'), saving('c', 'Euro', { currency: 'EUR', balances: [{ date: iso(1), amount: 500 }] })] })
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#oszczednosci')
   await expect(card.locator('[data-saving="Stare konto"] [data-stale]')).toContainText('Saldo sprzed 40 dni')
   await expect(card.locator('[data-saving="Świeże konto"] [data-stale]')).toHaveCount(0)
   // sieć w teście jest odcięta: kursu EUR nie ma, więc wpis nie wchodzi do sumy w złotych
   await expect(card.locator('[data-unconverted]')).toContainText('Euro (500,00 EUR)')
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('26 000,00 zł')
-  // kurs zapasowy z zakładki Więcej wystarcza do przeliczenia
+  // kurs zapasowy z „Dane i ustawienia” wystarcza do przeliczenia
+  await tab(page, /Dane i ustawienia/)
   await page.getByLabel('EUR/PLN').fill('4')
   await page.reload()
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('28 000,00 zł')
   await expect(card.locator('[data-unconverted]')).toHaveCount(0)
 })
@@ -77,7 +78,7 @@ test('kopia zapasowa zawiera oszczędności; starsza kopia bez tej sekcji zostaw
   const A = acc(1, 'Rachunek testowy')
   const data = { accounts: [A], tx: [{ id: 1, ...tx(A.key, '2026-12-10', 'DEPOSIT', { amount: 300 }) }] }
   await start(page, { ...data, wealth: [saving('a', 'Poduszka')] })
-  await tab(page, /Więcej/)
+  await tab(page, /Dane i ustawienia/)
   await saveMode(page, 'ok')
   await page.getByRole('button', { name: 'Eksportuj dane' }).click()
   const file = await written(page)
@@ -91,5 +92,6 @@ test('kopia zapasowa zawiera oszczędności; starsza kopia bez tej sekcji zostaw
   await page.getByRole('button', { name: 'Przywróć', exact: true }).click()
   await expect(page.locator('#kopia-przywrocona')).toBeVisible()
   expect(await read(page, 'wealth')).toHaveLength(1)
+  await tab(page, /Majątek/)
   await expect(page.locator('#oszczednosci [data-saving="Poduszka"]')).toBeVisible()
 })

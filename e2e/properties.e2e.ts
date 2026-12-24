@@ -19,7 +19,7 @@ test('nieruchomość: szacunek z cen NBP, wycena ręczna wygrywa, najem z rycza�
   const bought = iso(500)
   await serve(page, index(quarterOf(bought)))
   await start(page)
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#nieruchomosci')
   await card.getByRole('button', { name: '+ Dodaj nieruchomość' }).click()
   const form = card.locator('[data-property-form]')
@@ -82,7 +82,7 @@ test('nieruchomość: szacunek z cen NBP, wycena ręczna wygrywa, najem z rycza�
 test('bez pliku cen nieruchomość jest pokazana w cenie zakupu, z wyjaśnieniem', async ({ page }) => {
   await serve(page, null)
   await start(page, { wealth: [{ id: 'n', kind: 'property', name: 'Mieszkanie', city: 'Kraków', price: 400000, bought: iso(800), costs: 0, share: 50, valuations: [], rent: [], rentTax: { mode: 'ryczałt' } }] })
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#nieruchomosci')
   await expect(card.locator('[data-no-index]')).toBeVisible()
   await expect(card.locator('[data-kpi=nieruchomosci]')).toContainText('200 000,00 zł') // udział 50%
@@ -94,7 +94,7 @@ test('#216: najem wpisany przed zakupem – karta ostrzega, liczy od zakupu, a s
   await page.clock.setFixedTime(new Date('2026-12-23T12:00:00+01:00'))
   const a = { id: 'a', kind: 'property', name: 'Lokal A', city: 'Kraków', price: 200000, bought: '2026-07-01', costs: 0, share: 100, valuations: [], rent: [{ from: '2025-01-01', income: 1000, costs: 0 }], rentTax: { mode: 'stawka', rate: 0 } }
   await start(page, { wealth: [a] })
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#nieruchomosci'), line = card.locator('[data-property="Lokal A"]')
   await expect(line.locator('[data-date-conflict]')).toContainText('Najem jest wpisany od 01.01.2025, a zakup ma datę 01.07.2026. Najem liczę od 07.2026')
   await expect(line).toContainText('wynik: 6000,00 zł')

@@ -18,7 +18,6 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
-import { WealthSection } from './Wealth'
 import { localDay } from '../core/day'
 
 /* ------------------------------------------------------------------ więcej */
@@ -68,7 +67,6 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       <VersionCard next={newVersion} />
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
-      <WealthSection />
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}

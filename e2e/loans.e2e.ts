@@ -5,7 +5,7 @@ const iso = localIso
 
 test('kredyt: wpis, najbliższa rata i harmonogram, nadpłata obniża saldo, saldo z banku wygrywa', async ({ page }) => {
   await start(page)
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#zobowiazania')
   await expect(card).toContainText('Brak wpisów')
   await card.getByRole('button', { name: '+ Dodaj zobowiązanie' }).click()

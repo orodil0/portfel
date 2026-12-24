@@ -18,6 +18,7 @@ import { Wrappers } from './views/Wrappers'
 import { Transactions } from './views/Transactions'
 import { More, SettingsCheckBanner } from './views/More'
 import { downloadBackup } from './views/shared'
+import { WealthSection } from './views/Wealth'
 import { useExtHost } from './ext'
 
 /** 06: pięć miejsc w pasku; „Dane i ustawienia” (import, kopia, rachunki) otwiera ⚙ w nagłówku. */
@@ -30,10 +31,15 @@ const PORTFOLIO_VIEWS: readonly Tab[] = ['pulpit', 'pozycje', 'analizy'] satisfi
 type TaxPart = 'pit' | 'sprzedaz' | 'ike'
 const TAX_PARTS: [TaxPart, string][] = [['pit', 'PIT-38'], ['sprzedaz', 'Co jeśli sprzedam'], ['ike', 'IKE/IKZE/OKI']]
 const TAX_PART_KEY = 'portfel:podatki'
+/** Części zakładki „Pozycje”: inwestycje (rachunki) oraz majątek poza nimi – oszczędności, nieruchomości, zobowiązania. */
+type PosPart = 'inwestycje' | 'majatek'
+const POS_PARTS: [PosPart, string][] = [['inwestycje', 'Inwestycje'], ['majatek', 'Majątek']]
+const POS_PART_KEY = 'portfel:pozycje'
 /** Cele odnośników, które leżą w innym widoku niż odnośnik: kliknięcie przełącza widok i przewija do celu. */
-const ANCHOR_VIEW: Record<string, [Tab, TaxPart?]> = {
+const ANCHOR_VIEW: Record<string, [Tab, (TaxPart | PosPart)?]> = {
   'brakujace-ceny': ['pulpit'], 'brakujacy-koszt': ['pulpit'], 'ceny-do-sprawdzenia': ['pulpit'], 'niejednoznaczne-ceny': ['pulpit'], 'kursy-nieaktualne': ['pulpit'],
-  pozycje: ['pozycje'], 'wolne-srodki': ['pozycje'],
+  pozycje: ['pozycje', 'inwestycje'], 'wolne-srodki': ['pozycje', 'inwestycje'],
+  oszczednosci: ['pozycje', 'majatek'], nieruchomosci: ['pozycje', 'majatek'], zobowiazania: ['pozycje', 'majatek'],
   wynik: ['analizy'], 'przelewy-bez-pary': ['analizy'], 'wplaty-bez-historii': ['analizy'], 'sprzedaz-bez-zakupu': ['analizy'],
   straty: ['podatki', 'pit'], oplaty: ['podatki', 'pit'], 'przelewy-ike': ['podatki', 'ike'],
   rachunki: ['dane'],
@@ -70,13 +76,17 @@ export default function App() {
   const [tab, setTab] = useTabHistory<Tab>('pulpit', ALL_TABS)
   const [taxPart, setTaxPartState] = useState<TaxPart>(() => { const v = readStore('sessionStorage', TAX_PART_KEY) as TaxPart | null; return v && TAX_PARTS.some(p => p[0] === v) ? v : 'pit' })
   const setTaxPart = (p: TaxPart) => { writeStore('sessionStorage', TAX_PART_KEY, p); setTaxPartState(p) }
+  const [posPart, setPosPartState] = useState<PosPart>(() => readStore('sessionStorage', POS_PART_KEY) === 'majatek' ? 'majatek' : 'inwestycje')
+  const setPosPart = (p: PosPart) => { writeStore('sessionStorage', POS_PART_KEY, p); setPosPartState(p) }
+  const wealth = tab === 'pozycje' && posPart === 'majatek'
   // odnośnik do celu w innym widoku: przełączamy widok, a po ustawieniu jego pozycji strony przewijamy do celu
   const [anchor, setAnchor] = useState<{ id: string } | null>(null)
   useEffect(() => {
     const show = (e: Event) => {
       const id = (e as CustomEvent<string>).detail, to = ANCHOR_VIEW[id]
       if (!to) return
-      if (to[1]) setTaxPart(to[1])
+      if (to[0] === 'podatki' && to[1]) setTaxPart(to[1] as TaxPart)
+      if (to[0] === 'pozycje' && to[1]) setPosPart(to[1] as PosPart)
       setTab(to[0]); setAnchor({ id })
     }
     window.addEventListener(SHOW_EVENT, show)
@@ -138,6 +148,7 @@ export default function App() {
         <button className={'gear' + (tab === 'dane' ? ' on' : '')} aria-label="Dane i ustawienia" aria-current={tab === 'dane' ? 'page' : undefined} onClick={() => setTab('dane')}
           title={newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : 'Dane i ustawienia: import, kopia zapasowa, rachunki'}>
           <span className="ico" aria-hidden="true">⚙{newVersion && <i className="badge" />}</span>{newVersion && <span className="sr">nowa wersja aplikacji</span>}</button></header>
+      {tab === 'pozycje' && <div className="seg" role="group" aria-label="Część pozycji" data-pos-parts>{POS_PARTS.map(([k, label]) => <button key={k} className={posPart === k ? 'on' : ''} aria-pressed={posPart === k} onClick={() => setPosPart(k)}>{label}</button>)}</div>}
       {!empty && tab === 'podatki' && <div className="seg" role="group" aria-label="Część podatków" data-tax-parts>{TAX_PARTS.map(([k, label]) => <button key={k} className={taxPart === k ? 'on' : ''} aria-pressed={taxPart === k} onClick={() => setTaxPart(k)}>{label}</button>)}</div>}
       {!empty && tab === 'podatki' && SCOPE[taxPart] && <p className="small muted" data-scope>{SCOPE[taxPart]}</p>}
       {err && <div className="card warn">{err}{err.includes('Brak kursu') && <p className="small">Nie udało się pobrać kursów NBP. Sprawdź internet albo ustaw kursy zapasowe w „Dane i ustawienia” (⚙).</p>}
@@ -150,7 +161,9 @@ export default function App() {
         {model && <UnpricedCard m={model} />}
         {/* #03: stan startowy jest w jednym stałym miejscu, więc kreator i podgląd kopii nie znikają, gdy pojawi się pierwszy rachunek */}
         {tab === 'pulpit' && <Begin empty={!!empty} />}
-        {tab === 'dane' || (empty && tab === 'pulpit') ? null : empty ? <div className="card"><p>Najpierw dodaj dane.</p><button className="primary" onClick={() => setTab('pulpit')}>Zacznij</button></div>
+        {/* majątek poza rachunkami nie zależy od modelu inwestycji: dostępny także bez żadnego rachunku */}
+        {wealth && <WealthSection />}
+        {tab === 'dane' || wealth || (empty && tab === 'pulpit') ? null : empty ? <div className="card"><p>Najpierw dodaj dane.</p><button className="primary" onClick={() => setTab('pulpit')}>Zacznij</button></div>
           : !model ? <p className="muted">Wczytuję…</p> : tab === 'pulpit' && model.tx.length === 0 && model.snapshots.length === 0 && model.unpriced.length === 0 ? <NoOperations onAdd={() => setTab('historia')} onState={() => setTab('dane')} /> : (
           <>
             {/* jedna instancja dla trzech widoków: wybrany portfel, okres i układ nie giną przy przejściu Pulpit ↔ Pozycje ↔ Analizy */}
