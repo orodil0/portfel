@@ -13,7 +13,9 @@ export interface ValuePoint { date: string; value: number; flow: number
   /** Pojedyncze przepływy z datą operacji (zł) – do przeliczenia na inną walutę po kursie z dnia operacji (#65). */
   flows?: { date: string; amount: number }[]
   /** Część wartości (zł) wyceniona po koszcie partii albo szacunkiem liniowym – brak notowania w tym dniu (#63). */
-  atCost?: number }
+  atCost?: number
+  /** 13b: wartość papierów w zł według waloru (suma rachunków widoku) – tylko w pierwszym i ostatnim punkcie serii. */
+  bySymbol?: Record<string, number> }
 
 const day = (s: string) => s.slice(0, 10)
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
@@ -138,10 +140,13 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
       }
     }
     let value = 0, est = 0
+    const edge = d === dates[0] || d === dates[dates.length - 1]
+    const bySymbol: Record<string, number> = {}
+    const put = (s: string, v: number) => { value += v; if (edge) bySymbol[s] = (bySymbol[s] ?? 0) + v }
     for (const [key, lots] of book) {
       if (!lots.length) continue
       const cut = key.indexOf('§'), s = key.slice(cut + 1), account = key.slice(0, cut), p = priceAt(s, d, account)
-      if (p) { value += lots.reduce((q, l) => q + l.qty, 0) * p.value * rate(p.currency, d); continue }
+      if (p) { put(s, lots.reduce((q, l) => q + l.qty, 0) * p.value * rate(p.currency, d)); continue }
       // bez notowania: każda pozostała partia po swoim koszcie; gdy znamy cenę dzisiejszą – liniowo od kosztu partii (w dniu jej zakupu) do tej ceny
       const model = modelled?.(s, account) ?? false
       if (!model) atCost.add(s)
@@ -153,13 +158,63 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
           const now = l.qty * k.value * rate(k.currency, k.date)
           v = c + (now - c) * Math.min(1, (Date.parse(d) - Date.parse(l.date)) / (Date.parse(k.date) - Date.parse(l.date)))
         }
-        value += v; if (!model) est += v
+        put(s, v); if (!model) est += v
       }
     }
     for (const [c, v] of cash) if (Math.abs(v) > 0.005) value += v * rate(c, d)
-    out.push({ date: d, value, flow, flows, ...(est ? { atCost: est } : {}) })
+    out.push({ date: d, value, flow, flows, ...(est ? { atCost: est } : {}), ...(edge ? { bySymbol } : {}) })
   }
   return { points: out, atCost: [...atCost] }
+}
+
+/** 13b: wpływ jednego waloru na wynik okresu, w zł. */
+export interface Impact {
+  symbol: string
+  /** Wartość pozycji na początku i na końcu okresu (0, gdy pozycji wtedy nie było). */
+  start: number; end: number
+  /** Zakupy w okresie (z prowizją; także papiery wniesione bilansem otwarcia), sprzedaże (po prowizji), dywidendy netto (po podatku u źródła). */
+  bought: number; sold: number; income: number
+  /** end − start − bought + sold + income. */
+  impact: number
+  /** Pozycja powstała w okresie / została w nim sprzedana w całości. */
+  opened: boolean; closed: boolean
+}
+
+/**
+ * 13b: wpływ walorów na wynik okresu, liczony z operacji okresu – nie z mnożenia dziś posiadanej kwoty przez historyczną stopę.
+ * Dla każdego waloru: wartość na końcu − wartość na początku − zakupy + sprzedaże + dywidendy netto, na tych samych partiach,
+ * notowaniach i kursach co `valueSeries` (pierwszy i ostatni punkt serii niosą wartości według waloru).
+ * Suma wpływów + `other` (opłaty, odsetki i inne operacje gotówkowe bez waloru) + `fxCash` (zmiana kursu gotówki w walutach) = `total`,
+ * czyli wynik okresu tej serii (`periodGain`). `fxCash` jest resztą tej tożsamości; dla danych w samych złotych wynosi 0.
+ * @param tx te same operacje i ten sam filtr rachunków co w `valueSeries` @param points wynik `valueSeries` (co najmniej dwa punkty)
+ */
+export function positionImpacts(tx: Tx[], keep: (a: string) => boolean, fx: FX, points: ValuePoint[]): { rows: Impact[]; other: number; fxCash: number; total: number } {
+  if (points.length < 2) return { rows: [], other: 0, fxCash: 0, total: 0 }
+  const first = points[0], last = points[points.length - 1]
+  const rows = new Map<string, Impact>()
+  const row = (symbol: string) => { let r = rows.get(symbol); if (!r) { r = { symbol, start: 0, end: 0, bought: 0, sold: 0, income: 0, impact: 0, opened: false, closed: false }; rows.set(symbol, r) } return r }
+  for (const [s, v] of Object.entries(first.bySymbol ?? {})) row(s).start = v
+  for (const [s, v] of Object.entries(last.bySymbol ?? {})) row(s).end = v
+  let other = 0
+  for (const t of tx) {
+    const d = day(t.date)
+    if (!keep(t.account) || d <= first.date || d > last.date) continue
+    const r = fx.rate(t.currency, d, false)
+    if (t.type === 'BUY') row(t.symbol ?? '?').bought += (t.quantity * t.price + t.fee) * r
+    else if (t.type === 'SELL') row(t.symbol ?? '?').sold += (t.quantity * t.price - t.fee) * r
+    else if (t.type === 'SPLIT' || t.type === 'DEPOSIT' || t.type === 'WITHDRAWAL' || t.type === 'TRANSFER') continue
+    else if ((t.type === 'DIVIDEND' || t.type === 'WHT') && t.symbol) row(t.symbol).income += t.amount * r
+    else other += t.amount * r
+  }
+  let sum = 0
+  for (const r of rows.values()) {
+    r.impact = r.end - r.start - r.bought + r.sold + r.income
+    r.opened = r.start < 0.005 && r.bought > 0
+    r.closed = r.end < 0.005 && (r.start >= 0.005 || r.bought > 0)
+    sum += r.impact
+  }
+  const total = periodGain(points)
+  return { rows: [...rows.values()].sort((a, b) => b.impact - a.impact), other, fxCash: total - sum - other, total }
 }
 
 /**

@@ -10,7 +10,7 @@ import { db, getMeta, setMeta } from '../db'
 import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
+import { addSeries, confirmedSeries, flowDays, positionReturn, positionImpacts, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
 import { ResultMap } from './ResultMap'
 import { sanitizeView, validFrom, VIEW_VERSION } from '../core/viewState'
 import { readStore, writeStore } from './viewStore'
@@ -77,6 +77,7 @@ function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
 
 const VIEW_KEY = 'portfel:view'
 let rememberedFrom: string | null = null
+const RANK_KEY = 'portfel:ranking'
 const VIEW_ALLOWED = { periods: PERIODS.map(p => p[0]), benchmarks: BENCH.map(b => b.id), currencies: ['auto', ...VAL_CCY] as readonly string[], defaults: { period: '3M' as PeriodId, bench: 'SP500' as BenchId, ccy: 'auto', mapMode: 'buy' as 'buy' | 'period' } }
 
 /**
@@ -101,6 +102,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
   // wybrany przycisk okresu przewinięty do widoku (na telefonie wiersz przewija się w bok)
   const periodRow = useRef<HTMLDivElement>(null)
+  /** 13b: miara rankingu – stopa zwrotu albo wpływ na wynik w zł; zostaje na tym urządzeniu. */
+  const [rank, setRankRaw] = useState<'rate' | 'impact'>(() => (readStore('localStorage', RANK_KEY) === 'impact' ? 'impact' : 'rate'))
+  const setRank = (r: 'rate' | 'impact') => { writeStore('localStorage', RANK_KEY, r); setRankRaw(r) }
   useEffect(() => { const row = periodRow.current, on = row?.querySelector<HTMLElement>('.on'); if (row && on) row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2) }, [period, customFrom])
   const [, setFxTick] = useState(0)
   const { data, err } = useMarket(m, bench, keep)
@@ -130,6 +134,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   /** Rachunki z raportów, których obligacje weszły do wyniku według nazwy serii (zakup i koszt z nazwy, nie z historii). */
   const bondNames: string[] = []
   let hasResult = false
+  /** 13b: wpływ walorów na wynik okresu (z operacji okresu). */
+  let impacts: ReturnType<typeof positionImpacts> | null = null
   /** Błąd obliczeń okresu (np. brak kursu waluty) – pokazujemy przyczynę zamiast pustego wykresu. */
   let failed = ''
   const valuations = useLive(() => db.valuations.toArray())
@@ -188,6 +194,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         // obligacja detaliczna nie ma notowań z natury – także ta z historii albo bilansu otwarcia
         (sym, account) => bondKeys.has(ck(account, sym)) || !!bondInfo(sym))
       atCost = vs.atCost
+      impacts = positionImpacts(seriesTx, keep, m.fx, vs.points)
       // #63: największy udział wartości wycenionej po koszcie albo szacunkiem w okresie – powyżej progu stopa zwrotu nie jest rynkowa
       estShare = Math.max(0, ...vs.points.map(p => p.atCost && p.value > 0 ? p.atCost / p.value : 0))
       // wykres wartości obejmuje też rachunki znane tylko z raportów brokera – według dziennych wycen z raportów i ostatniego stanu
@@ -318,6 +325,14 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     {clamp && <p className="small warn">⚠ {clamp}</p>}
     {unquotedFrom && unquotedFrom > from && <p className="small" data-unquoted={unquotedFrom}>Od {dayPl(unquotedFrom)} w portfelu są papiery bez notowań historycznych ({[...held.symbols].slice(0, 5).map(symLabel).join(', ')}{held.symbols.size > 5 ? '…' : ''}). Wcześniejsze wartości są pełne (gotówka i wyceny z raportów); od tego dnia wartość tych papierów to szacunek – od kosztu zakupu do dzisiejszej ceny, a bez tej ceny po koszcie – nigdy zero.</p>}</>)
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
+  // 13b: ranking wpływu na wynik w zł – walory z notowaniami; liczone szacunkiem (bez notowań) tylko w sumie pod listą
+  const nameOf = (sym: string) => m.holdings.find(h => h.symbol === sym)?.name ?? m.tx.find(t => t.symbol === sym && t.name)?.name ?? symLabel(sym)
+  const impQuoted = (impacts?.rows ?? []).filter(r => !atCost.includes(r.symbol)), impEst = (impacts?.rows ?? []).filter(r => atCost.includes(r.symbol))
+  const impRows = impQuoted.length > 6 ? [...impQuoted.slice(0, 3), ...impQuoted.slice(-3)] : impQuoted
+  const sumOf = (a: { impact: number }[]) => a.reduce((x, r) => x + r.impact, 0)
+  /** Rozliczenie rankingu z wynikiem okresu z karty głównej; części zerowe pomijamy. */
+  const impParts = impacts ? ([['walory z notowaniami', sumOf(impQuoted)], [`walory bez notowań (szacunek, ${impEst.length})`, sumOf(impEst)], ['opłaty, odsetki i inne operacje gotówkowe', impacts.other],
+    ['różnice kursowe gotówki', impacts.fxCash], ['rachunki z potwierdzonymi wpłatami, bez historii operacji', gain - impacts.total]] as [string, number][]).filter(([, v]) => zero(v) !== 0) : []
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
         <section className="kpi"><span>{MEASURES.gain}{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
@@ -373,7 +388,21 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         </div>
         <ResultMap key={mapMode} tiles={tiles} rects={rects} cap={cap} mapMode={mapMode} periodLabel={periodLabel} zl={zl} pc={pc} />
         <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}. Najedź albo dotknij kafelek, żeby zobaczyć szczegóły; kliknij (na telefonie drugi raz), żeby przejść do pozycji.</p></div>}</Fragment>),
-    leaders: rows.length > 1 && (<div key="leaders" className="card"><h3>Największe wzrosty i spadki</h3><div className="list">
+    leaders: (rows.length > 1 || impRows.length > 0) && (<div key="leaders" className="card" id="ranking"><h3>Największe wzrosty i spadki</h3>
+        <div className="seg" role="group" aria-label="Miara rankingu">
+          <button className={rank === 'rate' ? 'on' : ''} aria-pressed={rank === 'rate'} onClick={() => setRank('rate')}>Stopa zwrotu</button>
+          <button className={rank === 'impact' ? 'on' : ''} aria-pressed={rank === 'impact'} onClick={() => setRank('impact')}>Wpływ na wynik (zł)</button></div>
+        {rank === 'impact' ? <>
+          <p className="small muted">Okres: {periodFull}. Wpływ waloru = wartość na końcu − wartość na początku − zakupy + sprzedaże + dywidendy netto, z operacji tego okresu.</p>
+          <div className="list" data-impact-list>{impRows.map(r => (
+            <div key={r.symbol} className="row" data-impact={r.symbol}><div style={{ flex: 1, minWidth: 0 }}><b>{nameOf(r.symbol)}</b>
+              <div className="small muted">{r.opened && r.closed ? 'kupione i sprzedane w okresie' : r.closed ? 'sprzedane w całości w okresie' : r.opened ? 'kupione w okresie (od kosztu zakupu)' : `wartość ${zl(r.start)} → ${zl(r.end)}`}
+                {[r.bought > 0 && ` · zakupy ${zl(r.bought)}`, r.sold > 0 && ` · sprzedaże ${zl(r.sold)}`, zero(r.income) !== 0 && ` · dywidendy netto ${zl(r.income)}`].filter(Boolean)}</div></div>
+              <b className={'num ' + cls(r.impact)} style={{ textAlign: 'right' }}>{zlSigned(r.impact)}</b></div>))}</div>
+          {impRows.length === 0 && <p className="small muted">Brak walorów z notowaniami w tym okresie.</p>}
+          {impEst.length > 0 && <p className="small muted" data-impact-estimated>Poza rankingiem: {impEst.length} {impEst.length === 1 ? 'walor' : 'walorów'} bez notowań w okresie ({impEst.slice(0, 5).map(r => symLabel(r.symbol)).join(', ')}{impEst.length > 5 ? '…' : ''}) – ich wpływ to szacunek i jest tylko w sumie poniżej.</p>}
+          {impParts.length > 0 && <p className="small num" data-impact-sum>{impParts.map(([n, v], i) => <Fragment key={n}>{i > 0 && ' + '}{n} {zlSigned(v)}</Fragment>)} = {MEASURES.periodResult.toLowerCase()} <b className={cls(gain)}>{zlSigned(gain)}</b></p>}
+        </> : <div className="list" data-rate-list>
         {rows.map(r => { const rel = bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}
@@ -381,7 +410,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel, true)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
-      </div></div>),
+      </div>}
+</div>),
   }
   let ccyRate: number | null = null
   if (ccy) try { ccyRate = m.fx.rate(ccy, today, false) } catch { ccyRate = null }
