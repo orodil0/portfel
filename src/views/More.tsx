@@ -18,7 +18,6 @@ import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
-import { WealthSection } from './Wealth'
 import { localDay } from '../core/day'
 
 /* ------------------------------------------------------------------ więcej */
@@ -58,6 +57,22 @@ function ClassCard({ m }: { m: Model }) {
     </details></div>)
 }
 
+/** 18: „Twoje dane” – gdzie są dane i ile ich jest. Te liczby porównuje się z drugim urządzeniem po przeniesieniu kopii. */
+function DataCard({ m, accounts }: { m: Model | null; accounts: Account[] }) {
+  const last = m?.tx.reduce((d, t) => t.date > d ? t.date : d, '')
+  const active = accounts.filter(a => !a.archived).length
+  return (
+    <div className="card" id="twoje-dane"><h3>Twoje dane</h3>
+      <p className="small muted">Dane są zapisane tylko w tej przeglądarce na tym urządzeniu. Nie ma konta ani serwera – kopia zapasowa to jedyny sposób przeniesienia ich gdzie indziej.</p>
+      <div className="kpis">
+        <div className="kpi" data-count="rachunki"><span>Rachunki</span><b className="num">{accounts.length}</b>{accounts.length > active && <span>w tym {accounts.length - active} w archiwum</span>}</div>
+        <div className="kpi" data-count="operacje"><span>Operacje</span><b className="num">{m ? m.tx.length : '…'}</b></div>
+        <div className="kpi" data-count="ostatnia"><span>Ostatnia operacja</span><b className="num">{m ? (last ? date(last) : '—') : '…'}</b></div>
+      </div>
+      <p className="small muted">Po przywróceniu kopii na drugim urządzeniu te trzy liczby powinny być takie same. Stan kopii i trwałego przechowywania jest w karcie poniżej.</p>
+    </div>)
+}
+
 export function More({ m, newVersion }: { m: Model | null; newVersion: string | null }) {
   const accounts = useLive(() => db.accounts.toArray()) ?? []
   const prices = useLive(() => db.prices.toArray()) ?? []
@@ -68,7 +83,6 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       <VersionCard next={newVersion} />
       <ImportBox />
       <AccountsCard accounts={accounts} m={m} />
-      <WealthSection />
       <div className="card"><h3>Ceny</h3>
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
@@ -84,6 +98,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       {restored && <div className="card" id="kopia-przywrocona" role="status"><b>Kopia przywrócona.</b> Przed zapisem została odtworzona i przeliczona na osobnych danych.
         {restored.length > 0 && <><p className="small">Uwagi, które nie są wadą pliku:</p><ul className="small">{restored.map((n, i) => <li key={i}>{n}</li>)}</ul></>}
         <button className="small" onClick={() => setRestored(null)}>Zamknij</button></div>}
+      <DataCard m={m} accounts={accounts} />
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />

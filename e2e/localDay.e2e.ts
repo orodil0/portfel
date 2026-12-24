@@ -14,7 +14,7 @@ for (const c of CASES) {
   test(`oszczędności ${c.name}: nowe saldo z datą domyślną nie zastępuje wczorajszego`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(c.utc))
     await start(page, { wealth: [saving(c.yesterday)] })
-    await tab(page, /Więcej/)
+    await tab(page, /Majątek/)
     const line = page.locator('#oszczednosci [data-saving="Konto"]')
     await line.getByRole('button', { name: 'Aktualizuj saldo' }).click()
     const day = line.getByLabel('Stan na dzień')
@@ -32,7 +32,7 @@ for (const c of CASES) {
     expect((await read(page, 'wealth'))[0].balances).toEqual(want)
     // po ponownym otwarciu oba dni zostają; celowa korekta tego samego dnia nadal zastępuje wpis
     await page.reload()
-    await tab(page, /Więcej/)
+    await tab(page, /Majątek/)
     await line.getByRole('button', { name: 'Aktualizuj saldo' }).click()
     await line.getByLabel(/Nowe saldo/).fill('160')
     await line.getByRole('button', { name: 'Zapisz saldo' }).click()
@@ -45,7 +45,7 @@ test('nowa oszczędność, zobowiązanie i ręczny stan rachunku po północy: b
   const c = CASES[0]
   await page.clock.setFixedTime(new Date(c.utc))
   await start(page, { accounts: [acc(1, 'Rachunek testowy')] })
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   // oszczędności: nowy wpis
   const sav = page.locator('#oszczednosci')
   await sav.getByRole('button', { name: '+ Dodaj oszczędności' }).click()
@@ -67,6 +67,7 @@ test('nowa oszczędność, zobowiązanie i ręczny stan rachunku po północy: b
   await expect(loans.locator('[data-kpi=dlug]')).toContainText('1200,00 zł')
   expect((await read(page, 'wealth')).find(w => w.kind === 'loan')!.start).toBe(c.today)
   // ręczny stan rachunku: data domyślna
+  await tab(page, /Dane i ustawienia/)
   await page.locator('#rachunki').getByRole('button', { name: 'Stan na dzień' }).click()
   await expect(page.locator('#rachunki input[type=date]').first()).toHaveValue(c.today)
 })

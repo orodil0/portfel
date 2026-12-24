@@ -91,6 +91,7 @@ const TAX_PARTS = { 'Podatek': 'PIT-38', 'Optymalizuj': 'Co jeśli sprzedam', 'I
  * Przejście do widoku. Pasek ma pięć zakładek (Pulpit, Pozycje, Analizy, Podatki, Historia), „Dane i ustawienia” otwiera ⚙ w nagłówku.
  * Nazwy sprzed zmiany nawigacji (06) nadal działają i prowadzą tam, gdzie przeniesiono ich treść:
  * Portfel → Pulpit, Podatek / Optymalizuj / IKE/IKZE → część zakładki Podatki, Transakcje → Historia, Więcej → ⚙.
+ * Oszczędności, nieruchomości i zobowiązania: /Majątek/ (część widoku Pozycje).
  * Sekcje dawnego „Portfela” są teraz w trzech widokach – po pozycje i mapę wejdź w /Pozycje/, po wynik, dywidendy i strukturę w /Analizy/.
  */
 export async function tab(page: Page, name: RegExp) {
@@ -102,6 +103,11 @@ export async function tab(page: Page, name: RegExp) {
     const sw = page.locator('[data-tax-parts]').getByRole('button', { name: part, exact: true })
     if (await sw.count()) await sw.click()
     return
+  }
+  // Pozycje mają dwie części: /Pozycje/ otwiera inwestycje, /Majątek/ – oszczędności, nieruchomości i zobowiązania
+  if (name.test('Majątek') || name.test('Pozycje')) {
+    await bar.getByRole('button', { name: 'Pozycje' }).click()
+    return page.locator('[data-pos-parts]').getByRole('button', { name: name.test('Majątek') ? 'Majątek' : 'Inwestycje', exact: true }).click()
   }
   const legacy = name.test('Portfel') ? /Pulpit/ : name.test('Transakcje') ? /Historia/ : name
   return bar.getByRole('button', { name: legacy }).click()

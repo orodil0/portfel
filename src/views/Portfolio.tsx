@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
 import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
@@ -29,6 +29,8 @@ import type { Performance, XirrReason } from '../core/performance'
 import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
 import { ExpandRow } from '../ui/ExpandRow'
+import { useWide } from '../ui/useWide'
+import { topPositions } from '../core/topPositions'
 import { GOTO_POSITION } from '../ui/ResultMap'
 import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
@@ -67,14 +69,14 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
-  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['map', 'Mapa wyników'],
+  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['top', 'Największe pozycje'], ['map', 'Mapa wyników'],
   ['open', 'Aktualne pozycje (zysk niezrealizowany)'], ['closed', 'Sprzedaże i wynik zrealizowany'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
 /** 06: sekcje dawnej zakładki „Portfel” rozdzielone na trzy widoki; zapisany układ (kolejność, ukrycie) jest wspólny i bez zmian. */
 export type PortfolioView = 'pulpit' | 'pozycje' | 'analizy'
-const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', trend: 'pulpit', value: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
+const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', trend: 'pulpit', value: 'pulpit', top: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
   dividends: 'analizy', result: 'analizy', leaders: 'analizy', stocks: 'analizy', fx: 'analizy', structure: 'analizy' }
 const VIEW_LABEL: Record<PortfolioView, string> = { pulpit: 'Pulpit', pozycje: 'Pozycje', analizy: 'Analizy' }
 /** Cele odnośników, które leżą w sekcjach możliwych do ukrycia. */
@@ -164,6 +166,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
     ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie widoku. Poniżej jej podgląd.</p>
       <button className="primary" onClick={enable}>Włącz</button> <button onClick={() => setPeek(null)}>Zamknij podgląd</button></div>,
     result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
+    top: <TopPositionsCard hs={hs} bondsApart={bondsApart} />,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
     closed: <ClosedPositions m={m} keep={keep} hs={hs} />,
     dividends: <Dividends m={m} keep={keep} />,
@@ -212,6 +215,24 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
 /** Procent bez znaku, z jednym miejscem po przecinku (udział, nie zmiana). */
 const pc1 = (v: number) => v.toFixed(1).replace('.', ',') + '%'
 
+/** 18: pięć największych pozycji i „Pozostałe” – karta Pulpitu o stałej wysokości niezależnie od liczby pozycji. Pełna lista jest w Pozycjach. */
+function TopPositionsCard({ hs, bondsApart }: { hs: Model['holdings']; bondsApart: boolean }) {
+  const t = useMemo(() => topPositions(assets(hs, !bondsApart)), [hs, bondsApart])
+  if (!hs.length) return null
+  const share = (cents: number) => t.totalCents > 0 ? pc1((cents / t.totalCents) * 100) : '—'
+  return (
+    <div className="card" id="najwieksze-pozycje">
+      <div className="row"><h3>Największe pozycje</h3><a className="small" href="#pozycje">Wszystkie pozycje ({t.top.length + (t.rest?.count ?? 0) + t.unpriced}) ›</a></div>
+      <div className="list">
+        {t.top.map(a => <div key={a.name} className="row" data-top={a.name}><b className="bl">{a.name}</b><span className="num right">{zl(a.cents / 100)} <span className="muted small">· {share(a.cents)}</span></span></div>)}
+        {t.rest && <div className="row" data-top-rest><span>Pozostałe ({t.rest.count})</span><span className="num right">{zl(t.rest.cents / 100)} <span className="muted small">· {share(t.rest.cents)}</span></span></div>}
+        <div className="row" data-top-total><b>Razem pozycje</b><b className="num">{zl(t.totalCents / 100)}</b></div>
+      </div>
+      {t.unpriced > 0 && <p className="small muted" data-top-unpriced>Bez {t.unpriced} poz. bez ceny – ich wartość jest nieznana. <a href="#brakujace-ceny">Uzupełnij ceny</a></p>}
+      <p className="small muted">Udział liczony w wartości wycenionych pozycji, bez wolnych środków.</p>
+    </div>)
+}
+
 function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Model['holdings']; cash: Performance['cash']; bondsApart: boolean; setBonds: (together: boolean) => void }) {
   const rows = assets(hs, !bondsApart, true)
   // zwrot kosztu w dywidendach: dywidendy netto od zakupu ÷ koszt; liczone raz na model i układ wierszy
@@ -236,19 +257,38 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
     .sort((a, b) => a.date.localeCompare(b.date))
   const [editing, setEditing] = useState<string | null>(null)
   const open = rows.find(a => a.key === editing)
-  if (open) return <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} />
+  // 18: przy wielu pozycjach – wyszukiwanie po nazwie i symbolu; sumy w stopce zawsze dotyczą wszystkich pozycji
+  const [find, setFind] = useState('')
+  const needle = find.trim().toLocaleLowerCase('pl')
+  const match = (a: typeof rows[number]) => !needle || a.name.toLocaleLowerCase('pl').includes(needle) || a.symbols.some(s => s.toLocaleLowerCase('pl').includes(needle)) || a.parts.some(h => (h.name ?? '').toLocaleLowerCase('pl').includes(needle))
+  const shownRows = srt.rows.filter(match)
+  // 17b: na szerokim ekranie szczegóły wybranej pozycji stoją obok listy (lista zwęża się do najważniejszych kolumn, strona się nie przewija);
+  // na wąskim zastępują listę. Wybór jest w stanie komponentu, więc zmiana szerokości i obrót go nie gubią.
+  const wide = useWide()
+  // otwarcie szczegółów zwęża listę (nagłówek karty i wiersze zmieniają wysokość) – kliknięty wiersz zostaje w tym samym miejscu ekranu
+  const held = useRef<{ row: HTMLElement; top: number } | null>(null)
+  const pick = (key: string, e: { currentTarget: HTMLElement }) => { const row = e.currentTarget.closest('tr'); held.current = row ? { row, top: row.getBoundingClientRect().top } : null; setEditing(key) }
+  useLayoutEffect(() => {
+    const h = held.current; held.current = null
+    if (h && wide && h.row.isConnected) window.scrollBy({ top: h.row.getBoundingClientRect().top - h.top, behavior: 'instant' })
+  }, [editing, wide])
+  const detail = open ? <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} /> : null
+  if (detail && !wide) return detail
   return (
+    <div className={detail ? 'split' : undefined} data-split={detail ? '' : undefined}>
     <div className="card" id="pozycje">
       <div className="row"><h3>Aktualne pozycje <span className="muted small">– zysk niezrealizowany</span></h3>
         <label className="check small"><input type="checkbox" checked={bondsApart} onChange={e => setBonds(!e.target.checked)} /> obligacje skarbowe osobno</label></div>
-      <div className="scroll"><table className="t collapse positions">
+      {rows.length > 5 && <div className="row" data-find><input type="search" aria-label="Szukaj waloru" placeholder="Szukaj waloru: nazwa albo symbol" value={find} onChange={e => setFind(e.target.value)} style={{ flex: '1 1 220px' }} />
+        {needle && <span className="small muted" role="status">Pokazano {shownRows.length} z {rows.length}{shownRows.length === 0 ? ' – brak waloru o takiej nazwie' : ''}. Wiersz „Razem” dotyczy wszystkich pozycji.</span>}</div>}
+      <div className="scroll"><table className={'t collapse positions' + (detail ? ' compact' : '')}>
         <thead><tr>{srt.th('walor', 'Walor')}{srt.th('rachunek', 'Rachunek', 'l')}{srt.th('ilosc', 'Ilość', 'r')}{srt.th('kurs', 'Kurs', 'r')}{srt.th('koszt', 'Koszt', 'r')}{srt.th('wartosc', 'Wartość', 'r')}{srt.th('udzial', 'Udział w portfelu', 'r', 'Wartość pozycji ÷ wartość wybranego portfela z wolnymi środkami')}{srt.th('zysk', MEASURES.unrealized, 'r')}{srt.th('zyskpc', 'Zysk %', 'r')}{srt.th('dywidendy', 'Dywidendy do kosztu zakupu', 'r', 'Licznik: dywidendy otrzymane od dnia najstarszego zakupu pozostającego w pozycji, po podatku zapisanym w operacjach. Mianownik: koszt zakupu akcji, które masz teraz. Po sprzedaży części akcji licznik może zawierać wypłaty od sprzedanych sztuk (aplikacja nie przypisuje dywidend do partii), więc to nie jest dowód odzyskania kosztu.')}</tr></thead>
         <tbody>
-          {srt.rows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
-            <ExpandRow key={a.key} data-walor={a.name} name={<>{a.name} · {zl(a.value)}</>}
+          {shownRows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
+            <ExpandRow key={a.key} data-walor={a.name} className={a.key === editing ? 'sel' : undefined} name={<>{a.name} · {zl(a.value)}</>}
               summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
               desk={<><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
-                <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
+                <div><button className="small" onClick={e => pick(a.key, e)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
               <td className="small l" data-label="Rachunek">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r" data-label="Ilość">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r" data-label="Kurs">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
@@ -261,7 +301,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="phone-only small">
                 <div>Źródło ceny: {a.parts.length === 1 ? source(h) : [...new Set(a.parts.map(source))].join(', ')}</div>
                 {lots(a.parts).length > 0 && <div>Partie zakupu:{lots(a.parts).map((l, i) => <div key={i} className="muted">{date(l.date)} · {qty(l.qty)} szt.{l.label && ` · ${l.label}`}</div>)}</div>}
-                <button className="small" onClick={() => setEditing(a.key)}>Popraw</button></td>
+                <button className="small" onClick={e => pick(a.key, e)}>Popraw</button></td>
             </ExpandRow>) })}
           {cash.length > 0 && <ExpandRow id="wolne-srodki" name={<>Wolne środki · {zl(cashTotal)}</>} summary={share(cashTotal)}
             desk={<><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</>}>
@@ -287,6 +327,8 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
       {unpriced > 0 && <p className="small warn" data-unpriced-note>{unpriced} {unpriced === 1 ? 'pozycja nie ma' : 'pozycji nie ma'} ceny: {unpriced === 1 ? 'jej' : 'ich'} wartość jest nieznana, więc udziały odnoszą się tylko do wycenionej części portfela, a zysk tych pozycji to „—”, nie strata. Koszt zakupu w wierszu „Razem” obejmuje także te pozycje. <a href="#brakujace-ceny">Uzupełnij ceny</a>.</p>}
       <p className="small muted" data-note="dyw-pokrycie">Kwoty dywidend mogą się pokrywać. Nie sumuj ich. Podział według dnia wypłaty jest przybliżony.</p>
       <p className="small muted">Zysk niezrealizowany = wartość dziś − koszt zakupu z prowizją (w zł, kurs NBP z dnia przed zakupem); Zysk % = zysk niezrealizowany ÷ koszt. Zmiana wyceny niesprzedanych pozycji już wchodzi do wyniku portfela, a do PIT-38 trafia dopiero po sprzedaży. Udział w portfelu = wartość pozycji ÷ wartość wybranego portfela razem z wolnymi środkami. Suma zysku bez pozycji o nieznanym koszcie. Wolne środki (gotówka na rachunkach) to ostatni wiersz tabeli: wchodzą do wartości, bez kosztu i zysku. „Dywidendy do kosztu zakupu” = dywidendy faktycznie otrzymane od najstarszego zakupu pozostającego w pozycji (licznik) ÷ koszt zakupu akcji, które masz teraz (mianownik); pod procentem kwota w zł. Po sprzedaży części akcji w liczniku zostają wypłaty od sprzedanych sztuk – wtedy pod procentem jest o tym adnotacja, a wskaźnik nie oznacza zwrotu kosztu. Odejmowany jest tylko podatek zapisany w operacjach – na IKE, IKZE i OKI wypłata brutto jest wypłatą netto. Podatek od przyszłej sprzedaży nadal liczy się od pełnego kosztu. Kliknięcie nagłówka kolumny sortuje pozycje.</p>
+    </div>
+    {detail && <aside className="split-detail" aria-label="Szczegóły pozycji">{detail}</aside>}
     </div>)
 }
 
