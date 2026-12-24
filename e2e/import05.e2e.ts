@@ -263,3 +263,31 @@ test('#240: poprawka, która sama ma błąd, a potem dobra – zamknięte są ob
   await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
   await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed'])
 })
+
+test('#240: trzy kolejne błędne poprawki, obok niezależny błędny plik – udana poprawka zamyka tylko swój łańcuch', async ({ page }) => {
+  await start(page, {})
+  // niezależna sprawa: inny błędny plik pod tą samą nazwą, którego nikt nie poprawia
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD_B }])
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD }])
+  const cards = page.locator('[data-row-fail]')
+  await expect(cards).toHaveCount(2)
+  const bad = (n: number) => HEAD + `2026-03-0${n};D;A;BUY;ABC;;10;PLN;;100;;;\n2026-03-1${n};D;A;BUY;ABC;x;10;PLN;;100;;;\n`
+  // karta pliku A ma dwa błędy; każda kolejna poprawka też ma dwa, pod tą samą nazwą co niezależny plik
+  let chain = cards.filter({ has: page.locator('[data-row-error]').nth(1) })
+  for (const n of [5, 6, 7]) {
+    await expect(chain).toHaveCount(1)
+    await chain.locator('[data-fixed-file]').setInputFiles({ name: 'eksport.csv', mimeType: 'text/csv', buffer: Buffer.from(bad(n), 'utf8') })
+    await expect(chain.locator('[data-row-error]').first()).toHaveText(new RegExp(`Wiersz 2 ·`))
+    await expect.poll(async () => (await wholeFile(page)).length).toBe(n - 2)
+  }
+  expect(await wholeFile(page)).toEqual(['open', 'open', 'open', 'open', 'open'])
+  await expect(cards).toHaveCount(2)
+  await chain.locator('[data-fixed-file]').setInputFiles({ name: 'eksport.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  // zamknięte: A i trzy błędne poprawki; niezależny plik (pierwszy wpis) zostaje otwarty i ma swoją kartę
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed', 'fixed', 'fixed', 'fixed'])
+  await expect(cards).toHaveCount(1)
+  await expect(cards.locator('[data-row-error]')).toHaveCount(1)
+  await page.reload()
+  expect(await wholeFile(page)).toEqual(['open', 'fixed', 'fixed', 'fixed', 'fixed'])
+})

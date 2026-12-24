@@ -17,7 +17,8 @@ const BAD = row('2024-03-10;COŚ;100', '2024-03-10')
 const Y2024 = { from: '2024-01-01', to: '2024-12-31' }, Y2025 = { from: '2025-01-01', to: '2025-12-31' }
 const all = () => db.issues.toArray()
 const statuses = async () => (await all()).map(i => i.status)
-const file = (name: string) => ({ name, size: 2048, lastModified: Date.parse('2026-01-01') }) as File
+/** Atrapa pliku z treścią: odcisk liczy się z zawartości, tak jak w aplikacji (#240). */
+const file = (name: string, text = 'data;typ\n2026-01-01;???\n') => ({ name, size: text.length, lastModified: Date.parse('2026-01-01'), arrayBuffer: async () => new TextEncoder().encode(text).buffer }) as unknown as File
 
 beforeEach(async () => { await db.issues.clear() })
 
@@ -209,5 +210,37 @@ describe('#240: dwa różne błędne pliki o tej samej nazwie', () => {
     expect(checkRows(data)).toEqual([])
     // w kopii jest tylko skrót, bez treści pliku
     expect(JSON.stringify(data.issues)).not.toContain('błąd w wierszu 2')
+  })
+})
+
+describe('#240: kopia starsza (bez odcisku) i nowa (z odciskiem) po przywróceniu', () => {
+  const blob = (text: string, name = FILE) => ({ name, size: text.length, lastModified: 0, arrayBuffer: async () => new TextEncoder().encode(text).buffer }) as unknown as File
+  const A = 'plik A: błąd w wierszu 2'
+  const whole = async () => (await all()).filter(i => i.account === undefined).map(i => [i.status, typeof i.print])
+
+  it('nowa kopia: po przywróceniu ten sam plik trafia w tę samą sprawę i zachowuje decyzję „Pomiń”', async () => {
+    const { restoreBackup } = await import('../src/restore')
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    const [i] = await all()
+    await db.issues.update(i.id!, { status: 'ignored', history: [...i.history!, { at: 'x', status: 'ignored', why: 'pominięte przez Ciebie' }] })
+    const copy = JSON.parse(JSON.stringify(await exportAll()))
+    await db.issues.clear()
+    await restoreBackup(copy)
+    expect(await whole()).toEqual([['ignored', 'string']])
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    expect(await whole()).toEqual([['ignored', 'string']])
+  })
+  it('starsza kopia: wpis bez odcisku zostaje z dawną decyzją, ten sam plik otwiera jedną nową sprawę – i tylko jedną', async () => {
+    const { restoreBackup } = await import('../src/restore')
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    const copy = JSON.parse(JSON.stringify(await exportAll()))
+    // tak wyglądał wpis przed #240: klucz bez odcisku, bez pola print, sprawa pominięta
+    copy.issues = copy.issues.map((x: any) => { const { print: _p, ...rest } = x; return { ...rest, key: x.key.replace(`:${x.print}`, ''), status: 'ignored' } })
+    await db.issues.clear()
+    await restoreBackup(copy)
+    expect(await whole()).toEqual([['ignored', 'undefined']])
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    expect(await whole()).toEqual([['ignored', 'undefined'], ['open', 'string']])
   })
 })
