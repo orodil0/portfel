@@ -297,7 +297,7 @@ type P = import('@playwright/test').Page
 const fixFrom = (page: P, card: string, name: string, text: string) =>
   page.locator(`[data-row-fail="${card}"] [data-fixed-file]`).setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(text, 'utf8') })
 /** A (a.csv) błędny, poprawka B (b.csv) też błędna: dwie otwarte sprawy, jedna karta (B). */
-async function aThenB(page: P, seed: Record<string, unknown[]> = {}) {
+async function aThenB(page: P, seed: Parameters<typeof start>[1] = {}) {
   await start(page, seed)
   await importFiles(page, [{ name: 'a.csv', text: BAD }])
   await fixFrom(page, 'a.csv', 'b.csv', BAD_B)
