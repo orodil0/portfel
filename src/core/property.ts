@@ -1,5 +1,5 @@
 /**
- * Nieruchomości inwestycyjne (etap M3). Czysta logika bez bazy i sieci.
+ * Nieruchomości (etap M3): własne mieszkanie i pod wynajem. Czysta logika bez bazy i sieci.
  * Wycena domyślna idzie za zmianą średnich cen transakcyjnych m² rynku wtórnego z bazy NBP (kwartalnie, 17 miast):
  * cena zakupu × (średnia w ostatnim kwartale ÷ średnia w kwartale zakupu). To szacunek według średnich – struktura sprzedawanych
  * mieszkań też przesuwa średnią – dlatego wycena wpisana ręcznie zawsze wygrywa.
@@ -76,6 +76,8 @@ export interface Property {
   valuations: Balance[]
   rent: RentEntry[]
   rentTax: RentTax
+  /** Mieszkanie „do życia”: formularz i karta nie pytają o najem. Brak pola (starsze wpisy) = pod wynajem. */
+  home?: boolean
 }
 
 export function propertyProblems(w: Record<string, unknown>): string[] {
@@ -97,6 +99,7 @@ export function propertyProblems(w: Record<string, unknown>): string[] {
       seen.add(r.from)
     })
   }
+  if (w.home !== undefined && typeof w.home !== 'boolean') out.push('błędne przeznaczenie')
   const t = w.rentTax
   if (!isObj(t) || !(t.mode === 'ryczałt' || (t.mode === 'stawka' && fin(t.rate) && t.rate >= 0 && t.rate <= 100))) out.push('błędna forma opodatkowania najmu')
   return out
