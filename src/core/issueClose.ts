@@ -54,8 +54,10 @@ export function resolvedByReimport(all: ImportIssue[], file: string, seen: Reado
 /** #240: błędny plik wskazany nazwą i odciskiem zawartości. #243: `opened` = chwila otwarcia sprawy, której dotyczy wskazana poprawka. */
 export interface FailedFile { file: string; print: string; opened?: string }
 
+/** #243: oznaczenie otwarcia sprawy bez zapisanej historii (starszy wpis); sortuje się przed każdą datą. */
+export const NO_HISTORY = '0'
 /** #243: od kiedy sprawa jest otwarta – czas ostatniego otwarcia z historii; ponowne wykrycie otwartej sprawy go nie zmienia. */
-export const openedAt = (i: Pick<ImportIssue, 'history'>) => i.history?.filter(h => h.status === 'open').at(-1)?.at
+export const openedAt = (i: Pick<ImportIssue, 'history'>) => i.history?.filter(h => h.status === 'open').at(-1)?.at ?? NO_HISTORY
 
 /** Odcisk zawartości pliku: długość i skrót FNV-1a bajtów. W rejestrze i w kopii jest tylko ten skrót, bez treści pliku. */
 export function contentPrint(bytes: Uint8Array): string {

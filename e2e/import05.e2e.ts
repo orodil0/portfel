@@ -494,3 +494,94 @@ test('#243: poprawka wstrzymana przed ponownym błędem A, zatwierdzona po nim �
   await expect.poll(async () => (await read(page, 'tx')).length).toBe(1)
   await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed'])
 })
+
+/** #243: sprawa A pominięta w chwili wskazania poprawki, a potem otwarta ponownie – poprawka B jej nie zamyka. */
+for (const held of [false, true]) {
+  test(`#243: A pominięta przed wskazaniem poprawki B${held ? ', potem D czeka na rachunek' : ''}, otwarta ponownie – zostaje otwarta z kartą`, async ({ page }) => {
+    // rachunek zgodny z plikiem: import nie pyta o rachunek; inny: poprawka D czeka na wybór
+    await start(page, { accounts: [held ? acc(1, 'Pierwszy') : acc(1, 'Pierwszy', { key: 'D|A', broker: 'D' })] })
+    await importFiles(page, [{ name: 'a.csv', text: BAD }])
+    await tab(page, /Transakcje/)
+    await page.locator('.issue', { hasText: 'a.csv' }).getByRole('button', { name: 'Pomiń' }).click()
+    await expect.poll(() => wholeFile(page)).toEqual(['ignored'])
+    await tab(page, /Pulpit/)
+    await fixFrom(page, 'a.csv', 'b.csv', BAD_B)
+    await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+    const reopen = async () => {
+      await tab(page, /Transakcje/)
+      await page.locator('.card', { hasText: 'Do poprawy' }).getByRole('combobox').first().selectOption('all')
+      await page.locator('.issue', { hasText: 'a.csv' }).getByRole('button', { name: 'Otwórz ponownie' }).click()
+      await expect.poll(() => wholeFile(page)).toEqual(['open', 'open'])
+      await tab(page, /Pulpit/)
+    }
+    if (!held) await reopen()
+    await fixFrom(page, 'b.csv', 'd.csv', GOOD_D)
+    if (held) {
+      await expect(page.locator('.held')).toHaveCount(1)
+      await reopen()
+      await page.locator('.held select').selectOption('Test|1')
+      await page.locator('.held').getByRole('button', { name: 'Zaimportuj' }).click()
+    }
+    await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed'])
+    await expect(page.getByText(/sprawa pliku a\.csv pozostała otwarta/)).toBeVisible()
+  })
+}
+
+test('#243: stary wpis bez historii nadal zamyka się poprawką z jego karty', async ({ page }) => {
+  await start(page)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await page.evaluate(() => new Promise<void>((res, rej) => {
+    const rq = indexedDB.open('portfel')
+    rq.onsuccess = () => {
+      const d = rq.result, t = d.transaction('issues', 'readwrite'), s = t.objectStore('issues'), all = s.getAll()
+      all.onsuccess = () => { for (const i of all.result) { delete i.history; s.put(i) } }
+      t.oncomplete = () => { d.close(); res() }; t.onerror = () => rej(t.error)
+    }
+  }))
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  await settled(page, ['fixed'], 0, 2)
+})
+
+test('#245: nieudany odczyt przy wskazaniu poprawki – import kończy się, sprawa i karta zostają, druga próba zamyka', async ({ page }) => {
+  await start(page)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect(cardA(page)).toHaveCount(1)
+  // jeden nieudany odczyt rejestru: pierwszy po wskazaniu poprawki to chwila otwarcia sprawy
+  await page.evaluate(() => {
+    const orig = IDBObjectStore.prototype.openCursor
+    IDBObjectStore.prototype.openCursor = function (this: IDBObjectStore, ...a) {
+      if (this.name === 'issues' && this.transaction.mode === 'readonly') { IDBObjectStore.prototype.openCursor = orig; throw new Error('wymuszona awaria') }
+      return orig.apply(this, a)
+    }
+  })
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  await expect(page.getByText(/sprawa pliku a\.csv pozostała otwarta/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Zamknij' })).toBeVisible()
+  await expect(cardA(page)).toHaveCount(1)
+  expect(await wholeFile(page)).toEqual(['open'])
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  await settled(page, ['fixed'], 0, 2)
+})
+
+test('#245: nieprzewidziany błąd w środku listy plików – import kończy się i wymienia pominięte', async ({ page }) => {
+  await start(page)
+  await page.locator('input[type=file][multiple]').first().setInputFiles([{ name: 'c.csv', text: GOOD }, { name: 'boom.csv', text: GOOD }, { name: 'd.csv', text: GOOD_D }]
+    .map(f => ({ name: f.name, mimeType: 'text/csv', buffer: Buffer.from(f.text, 'utf8') })))
+  await expect(page.locator('.staged button.primary')).toBeEnabled()
+  // awaria dopiero po wstępnym przejrzeniu plików, w trakcie samego importu
+  await page.evaluate(() => {
+    for (const k of ['text', 'arrayBuffer', 'slice'] as const) {
+      const orig = File.prototype[k] as (...a: unknown[]) => unknown
+      ;(File.prototype as any)[k] = function (this: File, ...a: unknown[]) {
+        if (this.name !== 'boom.csv') return orig.apply(this, a)
+        const e = { get message(): string { throw new Error('boom') } }
+        if (k === 'slice') throw e
+        return Promise.reject(e)
+      }
+    }
+  })
+  await page.locator('.staged button.primary').click()
+  await expect(page.getByText(/boom\.csv: import przerwany nieoczekiwanym błędem\. Pominięte pliki: d\.csv\./)).toBeVisible()
+  await expect(page.getByText(/Gotowe: 1 z 3/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Zamknij' })).toBeVisible()
+})
