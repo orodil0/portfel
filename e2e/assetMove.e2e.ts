@@ -12,7 +12,7 @@ test.beforeEach(async ({ page }) => { await page.route('**/data/nieruchomosci.js
 test('podgląd skutku, rezygnacja bez zmian, przeniesienie i cofnięcie przez poprzedni stan rachunku', async ({ page }) => {
   await start(page, data())
   await expect(page.locator('.hero')).toContainText('300 500,00 zł')
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const card = page.locator('#nieruchomosci'), row = card.locator('[data-account-asset="Mieszkanie w stanie rachunku"]')
   await expect(row).toContainText('rachunek Rachunek ręczny')
   await expect(row).toContainText('300 000,00 zł')
@@ -58,12 +58,13 @@ test('podgląd skutku, rezygnacja bez zmian, przeniesienie i cofnięcie przez po
   await page.locator('#rachunki').getByRole('button', { name: /Stan/ }).first().click()
   await page.getByRole('button', { name: /Przywróć poprzedni/ }).click()
   await expect.poll(async () => (await read(page, 'snapshots'))[0].positions.length).toBe(2)
+  await tab(page, /Majątek/)
   await expect(page.locator('#nieruchomosci [data-account-asset="Mieszkanie w stanie rachunku"]')).toBeVisible()
 })
 
 test('pozycja z operacjami pod identyfikatorem jest pokazana z powodem i bez przycisku; papier w sztukach nie jest proponowany', async ({ page }) => {
   await start(page, data({ tx: [{ id: 1, ...tx(A.key, '2026-12-01', 'BUY', { symbol: ID, quantity: 1, price: 300000, source: 'opening', extId: `opening:${A.key}:${ID}` }) }] }))
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   const rows = page.locator('#nieruchomosci [data-account-asset]')
   await expect(rows).toHaveCount(1)
   await expect(rows).toContainText('Nie da się przenieść: pod tym aktywem są operacje albo bilans otwarcia')
@@ -72,7 +73,7 @@ test('pozycja z operacjami pod identyfikatorem jest pokazana z powodem i bez prz
 
 test('bez aktywów wycenianych kwotą karta nie pokazuje sekcji przeniesienia', async ({ page }) => {
   await start(page, { accounts: [A], snapshots: [snap([paper])] })
-  await tab(page, /Więcej/)
+  await tab(page, /Majątek/)
   await expect(page.locator('#nieruchomosci')).toContainText('Brak wpisów')
   await expect(page.locator('#nieruchomosci [data-account-assets]')).toHaveCount(0)
 })
