@@ -107,6 +107,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   /** Błąd obliczeń okresu (np. brak kursu waluty) – pokazujemy przyczynę zamiast pustego wykresu. */
   let failed = ''
   const valuations = useLive(() => db.valuations.toArray())
+  const seriesCache = useRef<{ deps: unknown[]; x: ReturnType<typeof investmentSeries>; impacts: ReturnType<typeof positionImpacts> } | null>(null)
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = '', estShare = 0
   /** Porównanie ważone pieniądzem: wartość wobec tych samych wpłat rosnących z benchmarkiem, każda od swojej daty. */
   let real: RealResult | null = null
@@ -140,11 +141,15 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const repDays = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))]
     const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays, ...repDays])
     try {
-      const x = investmentSeries({ m, keep, summary, prices: data.prices, views, valuations, bonds, seriesTx, dates, from, today })
+      // A09: serie wartości i wpływy walorów zależą tylko od danych i okresu – przełączniki kart (mapa, ranking, tryb wykresu) ich nie przeliczają
+      const deps = [m, keep, summary, data.prices, views, valuations, bonds, seriesTx, from, today, dates.length]
+      const hit = seriesCache.current && seriesCache.current.deps.every((d, i) => d === deps[i]) ? seriesCache.current : null
+      const x = hit?.x ?? investmentSeries({ m, keep, summary, prices: data.prices, views, valuations, bonds, seriesTx, dates, from, today })
       atCost = x.atCost; estShare = x.estShare; trackedPts = x.tracked; repPts = x.reported; vsPts = x.all
       reportedNames.push(...x.reportedNames); bondNames.push(...x.bondNames); hasResult = x.hasResult
       splitNote.push(...x.splitNote); oldMethod.push(...x.oldMethod)
-      impacts = positionImpacts(seriesTx, keep, m.fx, x.own)
+      impacts = hit?.impacts ?? positionImpacts(seriesTx, keep, m.fx, x.own)
+      if (!hit) seriesCache.current = { deps, x, impacts }
       if (hasResult) { mine = twr(trackedPts); gain = periodGain(trackedPts) }
     } catch (e: any) { failed = String(e?.message ?? e) }
     const b = data.bench

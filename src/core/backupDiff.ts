@@ -21,8 +21,18 @@ const day = (s: unknown) => String(s ?? '').slice(0, 10)
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 /** Klucz operacji: identyfikator z importu albo skrót rachunek|data|typ|symbol|ilość|kwota. */
 export const diffKey = (t: DiffTx) => t.extId ? `x:${t.extId}` : `h:${t.account}|${day(t.date)}|${t.type}|${t.symbol ?? ''}|${num(t.quantity)}|${num(t.amount)}`
-/** Treść operacji do porównania: wszystko poza numerem wiersza w bazie. */
-const body = (t: DiffTx) => { const { id: _id, ...rest } = t as DiffTx & { id?: unknown }; return JSON.stringify(Object.keys(rest).sort().map(k => [k, (rest as Record<string, unknown>)[k]])) }
+/** Ta sama treść operacji: wszystkie pola poza numerem wiersza w bazie, bez względu na kolejność pól. */
+function sameBody(a: DiffTx, b: DiffTx) {
+  let n = 0
+  for (const k in a) {
+    if (k === 'id' || a[k] === undefined) continue
+    n++
+    const x = a[k], y = b[k]
+    if (x !== y && (typeof x !== 'object' || typeof y !== 'object' || JSON.stringify(x) !== JSON.stringify(y))) return false
+  }
+  for (const k in b) if (k !== 'id' && b[k] !== undefined) n--
+  return n === 0
+}
 const sample = (t: DiffTx): DiffSample => ({ account: t.account, date: day(t.date), type: t.type, ...(t.symbol ? { symbol: t.symbol } : {}), quantity: num(t.quantity), amount: num(t.amount), price: num(t.price), currency: t.currency ?? 'PLN' })
 const range = (tx: DiffTx[]): [string, string] | null => {
   if (!tx.length) return null
@@ -37,30 +47,26 @@ const range = (tx: DiffTx[]): [string, string] | null => {
  */
 export function diffBackup(local: { tx: DiffTx[]; accounts?: { key: string }[] }, backup: { tx?: DiffTx[]; accounts?: { key: string }[] }): BackupDiff {
   const theirs = backup.tx ?? []
-  const byKey = new Map<string, { local: DiffTx[]; bodies: Map<string, number> }>()
-  for (const t of local.tx) {
-    const k = diffKey(t); let g = byKey.get(k)
-    if (!g) { g = { local: [], bodies: new Map() }; byKey.set(k, g) }
-    g.local.push(t); const b = body(t); g.bodies.set(b, (g.bodies.get(b) ?? 0) + 1)
-  }
+  // pod jednym kluczem zwykle jest jeden wpis; wpisy lokalne bez pary zostają na liście
+  const byKey = new Map<string, DiffTx[]>()
+  for (const t of local.tx) { const k = diffKey(t), g = byKey.get(k); if (g) g.push(t); else byKey.set(k, [t]) }
   const out: BackupDiff = { added: 0, same: 0, conflicts: 0, localOnly: 0, samples: { added: [], conflicts: [], localOnly: [] }, range: { local: range(local.tx), backup: range(theirs) }, accounts: { onlyBackup: [], onlyLocal: [] }, older: false }
   const push = (list: DiffSample[], t: DiffTx) => { if (list.length < DIFF_SAMPLES) list.push(sample(t)) }
-  // 1. identyczne; 2. pozostałe z kopii czekają na parę o tym samym kluczu
+  // 1. identyczne schodzą z listy lokalnych; pozostałe z kopii czekają na parę o tym samym kluczu
   const waiting = new Map<string, DiffTx[]>()
   for (const t of theirs) {
-    const k = diffKey(t), g = byKey.get(k), b = body(t), n = g?.bodies.get(b) ?? 0
-    if (g && n > 0) { g.bodies.set(b, n - 1); out.same++; continue }
+    const k = diffKey(t), g = byKey.get(k), i = g ? g.findIndex(x => sameBody(x, t)) : -1
+    if (i >= 0) { g!.splice(i, 1); out.same++; continue }
     const w = waiting.get(k); if (w) w.push(t); else waiting.set(k, [t])
   }
-  for (const [k, g] of byKey) {
-    // lokalne wpisy, których treść nie znalazła pary w kopii
-    const left: DiffTx[] = []
-    for (const t of g.local) { const b = body(t), n = g.bodies.get(b) ?? 0; if (n > 0) { g.bodies.set(b, n - 1); left.push(t) } }
+  // 2. ten sam klucz, inna treść = różniące się; reszta to tylko lokalne albo dodane
+  for (const [k, left] of byKey) {
+    if (!left.length) continue
     const w = waiting.get(k) ?? [], pairs = Math.min(left.length, w.length)
     out.conflicts += pairs
     for (let i = 0; i < pairs; i++) push(out.samples.conflicts, w[i])
-    for (const t of left.slice(pairs)) { out.localOnly++; push(out.samples.localOnly, t) }
-    for (const t of w.slice(pairs)) { out.added++; push(out.samples.added, t) }
+    for (let i = pairs; i < left.length; i++) { out.localOnly++; push(out.samples.localOnly, left[i]) }
+    for (let i = pairs; i < w.length; i++) { out.added++; push(out.samples.added, w[i]) }
     waiting.delete(k)
   }
   for (const w of waiting.values()) for (const t of w) { out.added++; push(out.samples.added, t) }
