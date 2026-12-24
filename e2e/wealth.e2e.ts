@@ -1,5 +1,5 @@
 /** Majątek netto M1: oszczędności w przeglądarce – wpis, saldo z datą, lokata, przypomnienie, kopia zapasowa. Dane fikcyjne. */
-import { test, expect, start, read, tab, localIso, saveMode, written, acc, tx } from './helpers'
+import { test, expect, start, read, meta, tab, localIso, saveMode, written, acc, tx } from './helpers'
 
 const iso = localIso
 const saving = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, kind: 'saving', type: 'konto oszczędnościowe', name, currency: 'PLN', balances: [{ date: iso(3), amount: 25000 }], ...extra })
@@ -68,6 +68,7 @@ test('przypomnienie o saldzie starszym niż 31 dni; waluta bez kursu zostaje poz
   // kurs zapasowy z „Dane i ustawienia” wystarcza do przeliczenia
   await tab(page, /Dane i ustawienia/)
   await page.getByLabel('EUR/PLN').fill('4'); await page.getByLabel('EUR/PLN').press('Enter') // #229: zapis po Enter albo wyjściu z pola
+  await expect.poll(() => meta(page, 'fxFallback')).toEqual({ EUR: 4 }) // zapis jest asynchroniczny – przeładowanie dopiero po nim
   await page.reload()
   await tab(page, /Majątek/)
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('28 000,00 zł')
