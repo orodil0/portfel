@@ -25,17 +25,37 @@ export function manualClose(i: ImportIssue, reason: string, at = new Date().toIS
   return { status: 'fixed', manual: true, history: [...(i.history ?? []), { at, status: 'fixed', why: `${MANUAL_FIXED}: ${why}` }] }
 }
 
-/**
- * Wpisy, które ponowny import tego samego pliku zamyka: otwarte błędy wierszy (wiersz nie został zaimportowany) z pliku o tej nazwie
- * i z tego samego rachunku, których ten import już nie zgłosił. Ostrzeżenia zostają: dotyczą wierszy już zapisanych, a import
- * zgłasza je tylko przy pierwszym zapisie, więc ich brak przy powtórce niczego nie dowodzi. Niezgodności z raportem zamyka uzgodnienie.
- */
-export function resolvedByReimport(all: ImportIssue[], file: string, seen: ReadonlySet<string>, account: string): ImportIssue[] {
-  return all.filter(i => i.file === file && i.status === 'open' && i.level === 'error' && i.account === account && !seen.has(i.key))
+/** Zakres dat (RRRR-MM-DD) operacji i problemów w pliku; null, gdy plik nie ma żadnej daty. */
+export interface Cover { from: string; to: string }
+export function coverOf(dates: (string | undefined)[]): Cover | null {
+  let from = '', to = ''
+  for (const d of dates) { const x = d?.slice(0, 10); if (!x) continue; if (!from || x < from) from = x; if (!to || x > to) to = x }
+  return from ? { from, to } : null
 }
 
-/** Wpisy „cały plik” (plik nie dał się wczytać), które zamyka udany import pliku o tej samej nazwie. */
+/**
+ * Wpisy, które ponowny import zamyka: otwarte błędy wierszy (wiersz nie został zaimportowany) z pliku o tej nazwie
+ * i z tego samego rachunku, których ten import już nie zgłosił – ale tylko gdy nowy plik obejmuje datę tego wiersza (#230).
+ * Eksporty z banków mają często stałą nazwę: plik z innego okresu niczego nie dowodzi, więc sprawa zostaje otwarta,
+ * tak samo jak wiersz bez daty. Ostrzeżenia zostają: dotyczą wierszy już zapisanych, a import zgłasza je tylko przy pierwszym zapisie.
+ * Niezgodności z raportem zamyka uzgodnienie.
+ */
+export function resolvedByReimport(all: ImportIssue[], file: string, seen: ReadonlySet<string>, account: string, cover: Cover | null): ImportIssue[] {
+  if (!cover) return []
+  return all.filter(i => {
+    const day = i.date?.slice(0, 10)
+    return i.file === file && i.status === 'open' && i.level === 'error' && i.account === account && !seen.has(i.key) && !!day && day >= cover.from && day <= cover.to
+  })
+}
+
+/**
+ * Wpisy „cały plik” (plik nie dał się wczytać) o tej nazwie. Zamykane tylko wtedy, gdy użytkownik sam wskazał poprawioną wersję
+ * („Wybierz poprawiony plik”); zwykły import pliku o tej samej nazwie ich nie zamyka, bo może to być inny plik (#230).
+ */
 export const resolvedWholeFile = (all: ImportIssue[], file: string) => all.filter(i => i.file === file && i.status === 'open' && i.level === 'error' && i.account === undefined)
+
+/** #230: sprawa zamknięta samoczynnie przez import (nie przez użytkownika) – wraca do otwartych, gdy ten sam błąd pojawi się ponownie. */
+export const closedByReimport = (i: Pick<ImportIssue, 'status' | 'manual' | 'history'>) => i.status === 'fixed' && !i.manual && !!i.history?.at(-1)?.why.startsWith(REIMPORT_FIXED)
 
 /** Zmiana wpisu zamykanego przez ponowny import. */
 export const reimportClose = (i: ImportIssue, at: string): Patch => ({ status: 'fixed', history: [...(i.history ?? []), { at, status: 'fixed', why: REIMPORT_FIXED }] })

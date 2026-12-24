@@ -80,7 +80,7 @@ async function importFiles(picked: File[], replaces?: string) {
   }
   for (const [i, f] of files.entries()) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
-    try { out.push('✓ ' + (await imp.importFile(f))); if (replaces && replaces !== f.name) await imp.closeWholeFile(replaces).catch(() => {}) } catch (e: any) {
+    try { out.push('✓ ' + (await imp.importFile(f))); if (replaces) await imp.closeWholeFile(replaces).catch(() => {}) } catch (e: any) {
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }

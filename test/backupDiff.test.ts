@@ -1,7 +1,7 @@
 /** 05: różnice kopii i zamykanie wpisów rejestru. Dane fikcyjne. */
 import { describe, it, expect } from 'vitest'
 import { diffBackup, type DiffTx } from '../src/core/backupDiff'
-import { canCloseManually, manualClose, resolvedByReimport, resolvedWholeFile, reimportClose, REIMPORT_FIXED } from '../src/core/issueClose'
+import { canCloseManually, manualClose, resolvedByReimport, resolvedWholeFile, reimportClose, coverOf, closedByReimport, REIMPORT_FIXED } from '../src/core/issueClose'
 import type { ImportIssue } from '../src/core/types'
 
 const t = (date: string, amount: number, extra: Partial<DiffTx> = {}): DiffTx => ({ account: 'A|1', date: date + 'T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, fee: 0, amount, currency: 'PLN', source: 'manual', ...extra })
@@ -80,12 +80,25 @@ describe('05: zamykanie wpisów rejestru', () => {
     const a = issue({ key: 'k1' }), b = issue({ key: 'k2' }), whole = issue({ key: 'k3', account: undefined, broker: '?' })
     const other = issue({ key: 'k4', account: 'B|2' }), mism = issue({ key: 'k5', level: 'mismatch' }), elsewhere = issue({ key: 'k6', file: 'inny.csv' }), ignored = issue({ key: 'k7', status: 'ignored' }), warn = issue({ key: 'k8', level: 'warning' })
     const all = [a, b, whole, other, mism, elsewhere, ignored, warn]
-    expect(resolvedByReimport(all, 'plik.csv', new Set(['k2']), 'A|1').map(i => i.key)).toEqual(['k1'])
+    const march = { from: '2026-03-01', to: '2026-03-31' }
+    a.date = '2026-03-10T00:00:00.000Z'; b.date = '2026-03-11'; warn.date = '2026-03-12'
+    expect(resolvedByReimport(all, 'plik.csv', new Set(['k2']), 'A|1', march).map(i => i.key)).toEqual(['k1'])
+    // #230: plik o tej samej nazwie z innego okresu, plik bez dat i wiersz bez daty niczego nie zamykają
+    expect(resolvedByReimport(all, 'plik.csv', new Set(), 'A|1', { from: '2026-04-01', to: '2026-04-30' })).toEqual([])
+    expect(resolvedByReimport(all, 'plik.csv', new Set(), 'A|1', null)).toEqual([])
+    expect(resolvedByReimport([issue({ key: 'k9' })], 'plik.csv', new Set(), 'A|1', march)).toEqual([])
+    expect(coverOf(['2026-03-05T10:00:00.000Z', undefined, '2026-01-02', '2026-04-01'])).toEqual({ from: '2026-01-02', to: '2026-04-01' })
+    expect(coverOf([undefined])).toBeNull()
     expect(resolvedWholeFile(all, 'plik.csv').map(i => i.key)).toEqual(['k3'])
     expect(resolvedWholeFile(all, 'inny.csv')).toEqual([])
     const p = reimportClose(a, '2026-03-01T00:00:00.000Z')
     expect(p.status).toBe('fixed')
     expect(p.history.at(-1)!.why).toBe(REIMPORT_FIXED)
     expect((p as { manual?: boolean }).manual).toBeUndefined()
+    // #230: zamknięcie przez import odróżnia się od decyzji użytkownika po ostatnim wpisie historii – także w starszych wpisach i kopiach
+    expect(closedByReimport({ ...a, ...p })).toBe(true)
+    expect(closedByReimport({ ...a, ...manualClose(a, 'poprawione u brokera')! })).toBe(false)
+    expect(closedByReimport({ ...a, status: 'ignored', history: [...p.history, { at: '', status: 'ignored', why: 'pominięte przez Ciebie' }] })).toBe(false)
+    expect(closedByReimport(a)).toBe(false)
   })
 })

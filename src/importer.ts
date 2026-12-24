@@ -17,7 +17,7 @@ import { openingChanges } from './core/opening'
 import { undoneOf, type UndoneMap } from './core/undone'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
-import { resolvedByReimport, resolvedWholeFile, reimportClose } from './core/issueClose'
+import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, type Cover } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -48,7 +48,7 @@ async function assertNotArchived(account: string, fresh: number) {
 export interface MismatchScope { account: string; positions: boolean; cash: boolean }
 const AUTO_FIXED = 'uzgodnione z raportem'
 
-export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope) {
+export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null) {
   const at = new Date().toISOString()
   const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}`
   await db.transaction('rw', db.issues, async () => {
@@ -58,14 +58,15 @@ export async function recordIssues(file: string, broker: string, account: string
       const old = await db.issues.where('key').equals(k).first()
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
       // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
-      const autoClosed = old?.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)
+      // #230: to samo dotyczy błędu wiersza albo całego pliku zamkniętego samoczynnie przez ponowny import
+      const autoClosed = !!old && ((old.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)) || closedByReimport(old))
       const status = old && !changed && !autoClosed ? old.status : 'open'
       const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
       const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
-    // 05: błąd wiersza, którego ponowny import tego samego pliku na tym rachunku już nie zgłasza, zamyka się sam, z powodem w historii
-    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account)) await db.issues.update(i.id!, reimportClose(i, at))
+    // 05/#230: błąd wiersza, którego ponowny import pliku o tej nazwie na tym rachunku już nie zgłasza, zamyka się sam – o ile plik obejmuje datę wiersza
+    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account, cover)) await db.issues.update(i.id!, reimportClose(i, at))
     // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
     if (mismatchScope) {
       const inScope = (i: ImportIssue) => i.symbol ? mismatchScope.positions : mismatchScope.cash
@@ -316,7 +317,7 @@ const zoneUnsure = (t: Tx) => t.source === 'csv' && t.clock !== 'pl'
 /** Czy `t` może być tym samym wierszem zapisanym w innej strefie: różnica godzin do 14 h, wielokrotność kwadransa. */
 const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.parse(t.date) - Date.parse(date)); return d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0 }
 
-/** 05: zamyka otwarte wpisy „cały plik” o tej nazwie – poprawiony plik został wczytany. */
+/** 05/#230: zamyka otwarte wpisy „cały plik” o tej nazwie – wywoływane tylko, gdy użytkownik wskazał poprawiony plik z komunikatu o błędzie. */
 export async function closeWholeFile(name: string) {
   const at = new Date().toISOString()
   await db.transaction('rw', db.issues, async () => {
@@ -324,15 +325,7 @@ export async function closeWholeFile(name: string) {
   })
 }
 
-/** Import pliku; po udanym wczytaniu zamyka wpisy „cały plik” o tej samej nazwie (05: poprawiony plik wczytany ponownie). */
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
-  const note = await importOne(file, opt)
-  // operacje są już zapisane: błąd zamknięcia starego wpisu rejestru nie może zamienić udanego importu w nieudany
-  await closeWholeFile(file.name).catch(() => {})
-  return note
-}
-
-async function importOne(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
@@ -417,7 +410,7 @@ async function importOne(file: File, opt: ImportOptions = {}): Promise<string> {
     // Starszy plik uzupełnia operacje i ceny, ale nie rozstrzyga o obecnej różnicy (ani jej nie nadpisuje).
     const kept = await db.snapshots.get(account)
     superseded = kept && kept.asOf > l.asOf ? kept.asOf : null
-    n = await recordIssues(file.name, 'XTB', account, superseded ? l.unknown : [...l.unknown, ...mism], superseded ? undefined : { account, positions: l.positionsChecked, cash: r.cashDiff !== null })
+    n = await recordIssues(file.name, 'XTB', account, superseded ? l.unknown : [...l.unknown, ...mism], superseded ? undefined : { account, positions: l.positionsChecked, cash: r.cashDiff !== null }, coverOf([...l.tx.map(t => t.date), ...l.unknown.map(p => p.date)]))
     })
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
@@ -841,7 +834,7 @@ async function importPkoOrders(text: string, file: File, decided: AccountAliases
     if (account === fileKey) await ensureAccount('PKO', fileKey.slice(4))
     await db.tx.bulkAdd(fresh)
     added = fresh.length
-    n = await recordIssues(file.name, 'PKO', account, f.problems)
+    n = await recordIssues(file.name, 'PKO', account, f.problems, undefined, coverOf([...f.tx.map(t => t.date), ...f.problems.map(p => p.date)]))
     // #72: uzupełnienie reszty rachunku bilansem otwarcia – razem z operacjami albo wcale
     if (opening.includes(account)) opened = (await openingInTx([account])).changed
   })
@@ -869,7 +862,7 @@ async function importMbank(text: string, fileName: string): Promise<string> {
   // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
   ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
   mism = ran ? await mbankMismatches(account) : []
-  n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined)
+  n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined, coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]))
   })
   const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
   const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
