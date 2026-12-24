@@ -1,7 +1,7 @@
 /** 05: różnice kopii i zamykanie wpisów rejestru. Dane fikcyjne. */
 import { describe, it, expect } from 'vitest'
 import { diffBackup, type DiffTx } from '../src/core/backupDiff'
-import { canCloseManually, manualClose, resolvedByReimport, resolvedWholeFile, reimportClose, coverOf, closedByReimport, REIMPORT_FIXED } from '../src/core/issueClose'
+import { canCloseManually, manualClose, resolvedByReimport, resolvedWholeFile, reimportClose, coverOf, closedByReimport, contentPrint, REIMPORT_FIXED } from '../src/core/issueClose'
 import type { ImportIssue } from '../src/core/types'
 
 const t = (date: string, amount: number, extra: Partial<DiffTx> = {}): DiffTx => ({ account: 'A|1', date: date + 'T10:00:00.000Z', type: 'DEPOSIT', quantity: 0, price: 0, fee: 0, amount, currency: 'PLN', source: 'manual', ...extra })
@@ -89,8 +89,15 @@ describe('05: zamykanie wpisów rejestru', () => {
     expect(resolvedByReimport([issue({ key: 'k9' })], 'plik.csv', new Set(), 'A|1', march)).toEqual([])
     expect(coverOf(['2026-03-05T10:00:00.000Z', undefined, '2026-01-02', '2026-04-01'])).toEqual({ from: '2026-01-02', to: '2026-04-01' })
     expect(coverOf([undefined])).toBeNull()
-    expect(resolvedWholeFile(all, 'plik.csv').map(i => i.key)).toEqual(['k3'])
-    expect(resolvedWholeFile(all, 'inny.csv')).toEqual([])
+    // #240: sprawę całego pliku zamyka tylko naprawa pliku o tej samej nazwie i tej samej zawartości; starszy wpis bez odcisku zostaje
+    whole.print = '10-abc'
+    expect(resolvedWholeFile(all, { file: 'plik.csv', print: '10-abc' }).map(i => i.key)).toEqual(['k3'])
+    expect(resolvedWholeFile(all, { file: 'plik.csv', print: '11-xyz' })).toEqual([])
+    expect(resolvedWholeFile(all, { file: 'inny.csv', print: '10-abc' })).toEqual([])
+    expect(resolvedWholeFile([issue({ key: 'k10', account: undefined })], { file: 'plik.csv', print: '10-abc' })).toEqual([])
+    expect(contentPrint(new TextEncoder().encode('abc'))).toBe(contentPrint(new TextEncoder().encode('abc')))
+    expect(contentPrint(new TextEncoder().encode('abc'))).not.toBe(contentPrint(new TextEncoder().encode('abd')))
+    expect(contentPrint(new TextEncoder().encode('abc'))).toMatch(/^3-[0-9a-z]+$/)
     const p = reimportClose(a, '2026-03-01T00:00:00.000Z')
     expect(p.status).toBe('fixed')
     expect(p.history.at(-1)!.why).toBe(REIMPORT_FIXED)

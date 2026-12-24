@@ -113,6 +113,8 @@ export interface ImportProblem {
   level: 'error' | 'warning' | 'mismatch'
   /** #230: rodzaj pliku u brokera, który ma kilka eksportów o wspólnej nazwie (mBank: 'transakcje' | 'finanse'). Błąd wiersza zamyka się sam tylko po imporcie pliku tego samego rodzaju. */
   kind?: string
+  /** #240: odcisk zawartości pliku (długość i skrót, bez treści) przy sprawie „cały plik” – dwa różne pliki o tej samej nazwie mają osobne sprawy. Starsze wpisy go nie mają. */
+  print?: string
   /** Operacja dodana warunkowo (dla level = 'warning'). */
   extId?: string
   /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */
