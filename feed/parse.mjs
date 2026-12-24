@@ -79,6 +79,42 @@ export function mergeSeries(...lists) {
   return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([date, value]) => ({ date, value }))
 }
 
+/** Tyle razy kurs musi odbiec od sąsiadów, żeby uznać go za błąd źródła (np. kurs w innej walucie podany jako złotowy, ok. 4×). */
+export const SPIKE = 2
+const far = (v, ref) => ref > 0 && v > 0 && (v / ref >= SPIKE ? 1 : v / ref <= 1 / SPIKE ? -1 : 0)
+/**
+ * Odrzuca pojedyncze wyskoki: punkt co najmniej SPIKE razy wyższy (albo niższy) od obu sąsiadów. Ostatni punkt ma tylko jednego
+ * sąsiada, więc po takim skoku czeka na potwierdzenie następnym – prawdziwy ruch wejdzie wtedy z kolejnym pobraniem.
+ * Punkt przy zgłoszonym podziale akcji zostaje; prawdziwy podział to zresztą trwała zmiana poziomu, nie wyskok.
+ */
+export function dropSpikes(points, splits = []) {
+  const out = []
+  points.forEach((p, i) => {
+    const prev = out.at(-1), next = points[i + 1]
+    const a = prev && !splits.some(s => s.date > prev.date && s.date <= (next ?? p).date) && far(p.value, prev.value)
+    if (!a || (next && far(p.value, next.value) !== a)) out.push(p)
+  })
+  return out
+}
+
+/**
+ * Źródło potrafi przy ponownym pobraniu podać za wiele dni jeden i ten sam, dawno nieaktualny kurs. Gdy nowa wartość to taka
+ * powtarzana stała (co najmniej FROZEN razy wśród ostatnich zapisanych sesji), a na ten dzień mamy zapisany inny kurs – zostaje zapisany.
+ */
+export const FROZEN = 5
+export function keepStored(fresh, stored = []) {
+  const old = new Map(stored.map(p => [p.date, p.value])), seen = new Map()
+  for (const p of stored.slice(-60)) seen.set(p.value, (seen.get(p.value) ?? 0) + 1)
+  return fresh.map(p => old.has(p.date) && old.get(p.date) !== p.value && seen.get(p.value) >= FROZEN ? { date: p.date, value: old.get(p.date) } : p)
+}
+
+/** Od ilu sesji z rzędu kurs stoi w miejscu (liczone od końca serii). */
+export function flatRun(points) {
+  let n = 0
+  while (n < points.length && points[points.length - 1 - n].value === points.at(-1).value) n++
+  return n
+}
+
 /** Dni robocze (pn–pt) od `from` do `to` włącznie. */
 export function weekdays(from, to) {
   const out = [], d = new Date(from + 'T12:00:00Z'), end = new Date(to + 'T12:00:00Z')
