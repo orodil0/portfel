@@ -226,3 +226,13 @@ header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; he
   .hist-side .card.row { flex-direction: column; align-items: stretch } .hist-side .card.row > * { width: 100% }
   .hist-side #tx-filtry > summary { pointer-events: none; color: var(--text); font-weight: 600 } .hist-side #tx-filtry :is(.two, .three) { grid-template-columns: 1fr }
 }
+
+/* Pulpit: „Do zrobienia” – nagłówek z licznikiem nad najpilniejszą sprawą */
+.todo-head { margin: 10px 0 -4px; align-items: center } .todo-head h3 { margin: 0 }
+
+/* Pulpit na szerokim ekranie: wykres wartości 8 kolumn + największe pozycje 4 kolumny; pusta kolumna oddaje miejsce wykresowi */
+@media (min-width: 1024px) {
+  .duo { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 10px; align-items: start }
+  .duo-side:empty { display: none } .duo-main:has(+ .duo-side:empty), .duo-side:has(+ .duo-main:empty) { grid-column: 1 / -1 } .duo-main:empty { display: none }
+  .duo-side:only-child, .duo-main:only-child { grid-column: 1 / -1 }
+}
