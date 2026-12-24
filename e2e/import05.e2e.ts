@@ -1,4 +1,5 @@
 /** 05: zamykanie wpisów rejestru, podgląd różnic kopii, strefa ryzyka, błędy wierszy CSV. Dane fikcyjne. */
+import { strToU8, zipSync } from 'fflate'
 import { test, expect, start, tab, read, acc, tx, importFiles, saveMode, written } from './helpers'
 
 const HEAD = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin;nazwa;notatka\n'
@@ -594,7 +595,9 @@ const rejectIssue = (page: P, file: string) => page.evaluate(file => {
     return orig.apply(this, a)
   }
 }, file)
+/** Gdy nic na pewno nie zapisano – od razu ponów; przy niepewnym wyniku najpierw historia transakcji. */
 const NOT_SAVED = /błędu nie udało się zapisać w rejestrze – wczytaj ten plik jeszcze raz/
+const CHECK_FIRST = /błędu nie udało się zapisać w rejestrze – sprawdź w historii transakcji/
 const issueFiles = async (page: P) => (await read(page, 'issues')).map(i => i.file).sort()
 
 test('#246: nieudany zapis A – ostrzeżenie przy A, potwierdzenie przy B; ponowne A dopisuje wpis', async ({ page }) => {
@@ -617,7 +620,7 @@ for (const f of [{ name: 'a.csv', text: BAD }, { name: 'zepsuty.pdf', text: 'to 
     await start(page)
     await rejectIssue(page, f.name)
     await importFiles(page, [f])
-    await expect(page.getByText(NOT_SAVED)).toBeVisible()
+    await expect(page.getByText(f.name.endsWith('.pdf') ? CHECK_FIRST : NOT_SAVED)).toBeVisible()
     await expect(page.getByText(/Gotowe: 0 z 1/)).not.toContainText('Do poprawy')
     await expect(page.getByText(/wpis w Transakcje/)).toHaveCount(0)
     await page.reload()
@@ -625,7 +628,7 @@ for (const f of [{ name: 'a.csv', text: BAD }, { name: 'zepsuty.pdf', text: 'to 
   })
 }
 
-test('#246: „Pomiń plik” przy nieudanym zapisie ostrzega', async ({ page }) => {
+test('#246: „Pomiń plik” w ręcznym mapowaniu przy nieudanym zapisie ostrzega', async ({ page }) => {
   await start(page)
   await rejectIssue(page, 'nieznany.csv')
   await importFiles(page, [{ name: 'nieznany.csv', text: 'x;y\n1;2\n' }])
@@ -672,4 +675,47 @@ test('#243: stary wpis bez historii, poprawka czeka na rachunek, sprawa otwarta 
   await page.reload()
   expect(await wholeFile(page)).toEqual(['open'])
   expect(await read(page, 'tx')).toHaveLength(2)
+})
+
+/** Najmniejszy skoroszyt XLSX z jednym arkuszem bez operacji – aplikacja pyta o układ kolumn. */
+const unknownXlsx = () => Buffer.from(zipSync(Object.fromEntries(Object.entries({
+  '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>',
+  '_rels/.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+  'xl/workbook.xml': '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Arkusz1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+  'xl/_rels/workbook.xml.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  'xl/worksheets/sheet1.xml': '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>cokolwiek</t></is></c></row></sheetData></worksheet>',
+}).map(([name, xml]) => [name, strToU8(xml)]))))
+
+test('#246: „Pomiń plik” przy mapowaniu kolumn XLSX i nieudanym zapisie ostrzega', async ({ page }) => {
+  await start(page)
+  await rejectIssue(page, 'inny.xlsx')
+  await page.locator('input[type=file][multiple]').first().setInputFiles({ name: 'inny.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: unknownXlsx() })
+  await page.locator('.staged button.primary').click()
+  await page.getByRole('button', { name: 'Pomiń plik' }).click()
+  await expect(page.getByText(/inny\.xlsx: pominięto/)).toContainText(NOT_SAVED)
+  await page.reload()
+  expect(await issueFiles(page)).toEqual([])
+})
+
+test('#246: błąd po wyborze rachunku i nieudany zapis – najpierw historia transakcji', async ({ page }) => {
+  await start(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'c.csv', text: GOOD }])
+  const held = page.locator('.held')
+  await expect(held).toHaveCount(1)
+  await rejectIssue(page, 'c.csv')
+  await page.evaluate(() => {
+    for (const k of ['add', 'put'] as const) {
+      const orig = IDBObjectStore.prototype[k]
+      IDBObjectStore.prototype[k] = function (this: IDBObjectStore, ...a: [any, IDBValidKey?]) {
+        if (this.name === 'tx') throw new Error('wymuszona awaria zapisu')
+        return orig.apply(this, a)
+      }
+    }
+  })
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect(page.getByText(/c\.csv: nie zaimportowano/)).toContainText(CHECK_FIRST)
+  await page.reload()
+  expect(await issueFiles(page)).toEqual([])
+  expect(await read(page, 'tx')).toHaveLength(0)
 })

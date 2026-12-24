@@ -61,9 +61,11 @@ async function closeChain(imp: typeof import('../importer'), chain: FailedFile[]
   }
   return { done, open }
 }
-/** #246: dopisek „wpis w rejestrze” wolno dać tylko po udanym zapisie – po tej frazie podsumowanie poznaje też, że w rejestrze coś jest. */
+/** #246: dopisek „wpis w rejestrze” wolno dać tylko po udanym zapisie – po tej frazie podsumowanie poznaje też, że w rejestrze coś jest.
+ *  `nothingSaved` = wiadomo, że operacje z pliku nie zostały zapisane; tylko wtedy radzimy od razu wczytać plik ponownie. */
 const IN_REGISTER = 'wpis w Transakcje › Do poprawy'
-const registerNote = (saved: Promise<unknown>) => saved.then(() => IN_REGISTER, () => 'błędu nie udało się zapisać w rejestrze – wczytaj ten plik jeszcze raz')
+const registerNote = (saved: Promise<unknown>, nothingSaved: boolean) => saved.then(() => IN_REGISTER, () => 'błędu nie udało się zapisać w rejestrze – ' + (nothingSaved
+  ? 'wczytaj ten plik jeszcze raz' : 'sprawdź w historii transakcji, czy operacje z pliku się zapisały, a jeśli nie, wczytaj go jeszcze raz'))
 const stillOpenLine = (open: FailedFile[]) => `ℹ Poprawka zapisana, ale sprawa pliku ${open.map(x => x.file).join(', ')} pozostała otwarta (Transakcje › Do poprawy).`
 const failKey = (f: FailedFile) => `${f.print}\n${f.file}`
 /** Powiązanie wstrzymanego importu z błędnymi próbami, które ma poprawić; `card` = błędny plik, z którego karty wskazano poprawkę (#242: karta wraca po „Anuluj” albo błędzie, jeśli jego sprawa nadal czeka). */
@@ -159,7 +161,7 @@ async function importFiles(picked: File[], from?: RowFail) {
         const msg = String(e?.message ?? e)
         // plik tabelaryczny o nieznanym układzie: zamiast samego błędu – propozycja ręcznego mapowania
         if (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))) { importLog.hold({ file: f, reason: 'nieznany układ kolumn' }); out.push(`⏸ ${f.name}: nie rozpoznano układu pliku – możesz wskazać kolumny ręcznie (poniżej), nic nie zmieniono`); continue }
-        const note = await registerNote(imp.recordFileFailure(f, msg, print))
+        const note = await registerNote(imp.recordFileFailure(f, msg, print), e instanceof CsvRowErrors)
         // poprawka, która sama ma błąd: jej karta pamięta wcześniejsze próby, żeby udany import zamknął wszystkie
         if (e instanceof CsvRowErrors) { importLog.fail({ file: f.name, print, opened: await stamp(f.name, print), rows: e.rows, chain }); out.push(`⚠ ${f.name}: nie zaimportowano, nic nie zapisano – ${e.rows.length === 1 ? '1 wiersz' : `${e.rows.length} wierszy`} do poprawy (poniżej; ${note})`); continue }
         // poprawka nie dała się wczytać z innego powodu: karta błędnego pliku wraca
@@ -212,7 +214,7 @@ function MappingImport({ h }: { h: MappingHeld }) {
   }
   const skip = async () => {
     const imp = await import('../importer')
-    const note = await registerNote(imp.recordFileFailure(h.file, h.need.recognized ? 'nietypowy układ kolumn – pominięty przez użytkownika' : 'nierozpoznany format pliku'))
+    const note = await registerNote(imp.recordFileFailure(h.file, h.need.recognized ? 'nietypowy układ kolumn – pominięty przez użytkownika' : 'nierozpoznany format pliku'), true)
     importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (${note})`)
   }
   return <ColumnMappingCard h={h} onSubmit={submit} onSkip={skip} onManual={() => importLog.hold({ file: h.file, reason: 'nieznany format' })} />
@@ -226,7 +228,7 @@ function ManualImport({ h }: { h: ManualHeld }) {
     if (msg) return importLog.release(h, `✓ ${h.file.name}: ${msg}`)
     if (handed) return importLog.release(h, `⏸ ${h.file.name}: mapowanie przyjęte, import czeka na wybór rachunku`)
     const imp = await import('../importer')
-    const note = await registerNote(imp.recordFileFailure(h.file, 'nierozpoznany układ pliku – ręczne mapowanie pominięte'))
+    const note = await registerNote(imp.recordFileFailure(h.file, 'nierozpoznany układ pliku – ręczne mapowanie pominięte'), true)
     importLog.release(h, `✗ ${h.file.name}: pominięto, dane bez zmian (${note})`)
   }
   return (
@@ -393,7 +395,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     catch (e: any) {
       if (e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: rachunki zmieniły się od wyświetlenia pytania – wybierz jeszcze raz`); importLog.hold(e); return }
       const msg = String(e?.message ?? e)
-      const note = await registerNote(imp.recordFileFailure(h.file, msg))
+      const note = await registerNote(imp.recordFileFailure(h.file, msg), false)
       importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${msg} (${note})`)
     }
   }
