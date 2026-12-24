@@ -17,7 +17,7 @@ import { openingChanges } from './core/opening'
 import { undoneOf, type UndoneMap } from './core/undone'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
-import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, type Cover } from './core/issueClose'
+import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, contentPrint, fallbackPrint, type Cover, type FailedFile } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -50,7 +50,8 @@ const AUTO_FIXED = 'uzgodnione z raportem'
 
 export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null, kind?: string) {
   const at = new Date().toISOString()
-  const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}`
+  // #240: sprawa „cały plik” ma w kluczu odcisk zawartości – inny błędny plik o tej samej nazwie to osobna sprawa z własną decyzją
+  const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}${p.print ? `:${p.print}` : ''}`
   await db.transaction('rw', db.issues, async () => {
     const keys = new Set<string>()
     for (const p of probs) {
@@ -77,9 +78,17 @@ export async function recordIssues(file: string, broker: string, account: string
   return probs.length
 }
 
-/** Plik, którego nie udało się wczytać w całości. */
-export const recordFileFailure = (file: File, reason: string) =>
-  recordIssues(file.name, '?', undefined, [{ where: `cały plik (${Math.round(file.size / 1024)} kB, zmieniony ${new Date(file.lastModified).toISOString().slice(0, 10)})`, raw: file.name, reason, level: 'error' }])
+/** #240: odcisk zawartości pliku; gdy pliku nie da się odczytać – wartość zastępcza z rozmiaru i daty zmiany. */
+export async function filePrint(file: File): Promise<string> {
+  try { return contentPrint(new Uint8Array(await file.arrayBuffer())) } catch { return fallbackPrint(file.size, file.lastModified) }
+}
+
+/** Plik, którego nie udało się wczytać w całości. Zwraca odcisk zawartości, pod którym zapisano sprawę. */
+export async function recordFileFailure(file: File, reason: string, print?: string): Promise<string> {
+  print ??= await filePrint(file)
+  await recordIssues(file.name, '?', undefined, [{ where: `cały plik (${Math.round(file.size / 1024)} kB, zmieniony ${new Date(file.lastModified).toISOString().slice(0, 10)})`, raw: file.name, reason, level: 'error', print }])
+  return print
+}
 
 const issuesNote = (n: number) => n ? `; ⚠ ${n} do sprawdzenia → Transakcje › Do poprawy` : ''
 
@@ -317,11 +326,11 @@ const zoneUnsure = (t: Tx) => t.source === 'csv' && t.clock !== 'pl'
 /** Czy `t` może być tym samym wierszem zapisanym w innej strefie: różnica godzin do 14 h, wielokrotność kwadransa. */
 const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.parse(t.date) - Date.parse(date)); return d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0 }
 
-/** 05/#230: zamyka otwarte wpisy „cały plik” o tej nazwie – wywoływane tylko, gdy użytkownik wskazał poprawiony plik z komunikatu o błędzie. */
-export async function closeWholeFile(name: string) {
+/** 05/#230/#240: zamyka otwartą sprawę „cały plik” tego błędnego pliku (nazwa i odcisk zawartości) – wywoływane tylko, gdy użytkownik wskazał poprawiony plik z komunikatu o błędzie. */
+export async function closeWholeFile(failed: FailedFile) {
   const at = new Date().toISOString()
   await db.transaction('rw', db.issues, async () => {
-    for (const i of resolvedWholeFile(await db.issues.filter(x => x.file === name).toArray(), name)) await db.issues.update(i.id!, reimportClose(i, at))
+    for (const i of resolvedWholeFile(await db.issues.filter(x => x.file === failed.file).toArray(), failed)) await db.issues.update(i.id!, reimportClose(i, at))
   })
 }
 

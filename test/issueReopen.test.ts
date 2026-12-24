@@ -68,7 +68,7 @@ describe('#230: cały plik', () => {
   it('błędny → wskazany poprawiony → błędny: otwarty → poprawiony → otwarty, bez duplikatu', async () => {
     await recordFileFailure(file(FILE), 'popraw 2 wierszy')
     expect(await statuses()).toEqual(['open'])
-    await closeWholeFile(FILE)
+    await closeWholeFile({ file: FILE, print: (await all())[0].print! })
     expect(await statuses()).toEqual(['fixed'])
     await recordFileFailure(file(FILE), 'popraw 2 wierszy')
     const [i] = await all()
@@ -145,5 +145,69 @@ describe('#230: mBank – historia transakcji i historia finansowa pod tą samą
     await db.issues.where(':id').equals(i.id!).modify(x => { delete x.kind })
     await importFile(csv(FIN_OK))
     expect((await rowIssues()).map(x => x.status)).toEqual(['open'])
+  })
+})
+
+const { checkBackup, checkRows } = await import('../src/core/backup')
+const { exportAll } = await import('../src/db')
+
+describe('#240: dwa różne błędne pliki o tej samej nazwie', () => {
+  const blob = (text: string, name = FILE) => ({ name, size: text.length, lastModified: 0, arrayBuffer: async () => new TextEncoder().encode(text).buffer }) as unknown as File
+  const A = 'plik A: błąd w wierszu 2', B = 'plik B: błąd w wierszu 9'
+  const ignore = async (id: number) => { const i = (await db.issues.get(id))!; await db.issues.update(id, { status: 'ignored', history: [...i.history!, { at: 'x', status: 'ignored', why: 'pominięte przez Ciebie' }] }) }
+
+  it('A pominięty, potem B pod tą samą nazwą: A pominięty, B otwarty; ponownie dokładnie A – bez duplikatu i bez zmiany decyzji', async () => {
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    await ignore((await all())[0].id!)
+    await recordFileFailure(blob(B), 'popraw 1 wiersz')
+    expect(await statuses()).toEqual(['ignored', 'open'])
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    expect(await statuses()).toEqual(['ignored', 'open'])
+    expect((await all()).map(i => i.history!.length)).toEqual([2, 1])
+  })
+  it('A zamknięty ręcznie, potem B pod tą samą nazwą: A poprawiony, B otwarty', async () => {
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    const [a] = await all()
+    await db.issues.update(a.id!, manualClose(a, 'poprawione u brokera')!)
+    await recordFileFailure(blob(B), 'popraw 1 wiersz')
+    expect(await statuses()).toEqual(['fixed', 'open'])
+  })
+  it('A otwarty, potem B: pod tą samą nazwą dwie sprawy, pod inną też dwie', async () => {
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    await recordFileFailure(blob(B), 'popraw 1 wiersz')
+    await recordFileFailure(blob(B, 'inny.csv'), 'popraw 1 wiersz')
+    expect(await statuses()).toEqual(['open', 'open', 'open'])
+    expect(new Set((await all()).map(i => i.key)).size).toBe(3)
+  })
+  it('naprawa B nie zamyka sprawy A; łańcuch poprawek zamyka każdą swoją sprawę', async () => {
+    const pa = await recordFileFailure(blob(A), 'popraw 1 wiersz'), pb = await recordFileFailure(blob(B), 'popraw 1 wiersz')
+    expect(pa).not.toBe(pb)
+    await closeWholeFile({ file: FILE, print: pb })
+    expect(await statuses()).toEqual(['open', 'fixed'])
+    // poprawka A sama miała błąd (osobna sprawa), potem dobra: zamykane są obie próby
+    const pc = await recordFileFailure(blob('poprawka A, nadal błędna', 'poprawka.csv'), 'popraw 1 wiersz')
+    for (const x of [{ file: FILE, print: pa }, { file: 'poprawka.csv', print: pc }]) await closeWholeFile(x)
+    expect(await statuses()).toEqual(['fixed', 'fixed', 'fixed'])
+  })
+  it('starszy wpis bez odcisku: ten sam plik po aktualizacji otwiera jedną nową sprawę, dawna decyzja zostaje', async () => {
+    await db.issues.add({ key: 'r:?:historia.csv:x', file: FILE, broker: '?', at: 'x', status: 'ignored', where: 'cały plik', raw: FILE, reason: 'popraw 1 wiersz', level: 'error', history: [{ at: 'x', status: 'open', why: 'wykryte' }, { at: 'x', status: 'ignored', why: 'pominięte przez Ciebie' }] })
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    expect(await statuses()).toEqual(['ignored', 'open'])
+  })
+  it('plik, którego nie da się odczytać: sprawa i tak zostaje zapisana, z odciskiem zastępczym', async () => {
+    const broken = { name: FILE, size: 77, lastModified: 5, arrayBuffer: async () => { throw new Error('nieczytelny') } } as unknown as File
+    expect(await recordFileFailure(broken, 'nie da się odczytać')).toBe('x77-5')
+    expect((await all()).map(i => [i.status, i.print])).toEqual([['open', 'x77-5']])
+  })
+  it('kopia: wpis z odciskiem i starszy wpis bez odcisku przechodzą kontrolę kopii bez uwag', async () => {
+    await recordFileFailure(blob(A), 'popraw 1 wiersz')
+    await db.issues.add({ key: 'r:?:historia.csv:x', file: FILE, broker: '?', at: '2026-01-01T00:00:00.000Z', status: 'open', where: 'cały plik', raw: FILE, reason: 'r', level: 'error' })
+    const data = await exportAll() as Record<string, any>
+    expect(data.issues.map((i: any) => typeof i.print)).toEqual(['string', 'undefined'])
+    expect(() => checkBackup(data)).not.toThrow()
+    expect(checkRows(data)).toEqual([])
+    // w kopii jest tylko skrót, bez treści pliku
+    expect(JSON.stringify(data.issues)).not.toContain('błąd w wierszu 2')
   })
 })

@@ -209,3 +209,57 @@ test('#239: poprawka czeka, wchodzi inny plik o tej samej nazwie, a potem popraw
   await expect.poll(async () => (await read(page, 'tx')).length).toBe(3)
   await expect.poll(() => issueStates(page)).toEqual(['fixed'])
 })
+
+/** #240: dwa różne błędne pliki o tej samej nazwie mają osobne sprawy i osobne karty. */
+const BAD_B = HEAD + '2026-05-02;D;A;SELL;XYZ;;10;PLN;;100;;;\n'
+const wholeFile = async (page: import('@playwright/test').Page) => (await read(page, 'issues')).filter(i => i.account === undefined).map(i => i.status)
+
+test('#240: A pominięty, potem inny błędny plik pod tą samą nazwą – druga sprawa jest otwarta, także po odświeżeniu; ponownie A nie zmienia decyzji', async ({ page }) => {
+  await start(page, DATA)
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD }])
+  await expect(page.locator('[data-row-fail="eksport.csv"]')).toHaveCount(1)
+  await tab(page, /Transakcje/)
+  await page.locator('.issue').getByRole('button', { name: 'Pomiń' }).click()
+  await expect.poll(() => wholeFile(page)).toEqual(['ignored'])
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD_B }])
+  await expect.poll(() => wholeFile(page)).toEqual(['ignored', 'open'])
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD }])
+  await expect(page.getByText(/eksport\.csv: nie zaimportowano/).last()).toBeVisible()
+  expect(await wholeFile(page)).toEqual(['ignored', 'open'])
+  await page.reload()
+  await tab(page, /Transakcje/)
+  await expect(page.getByRole('heading', { name: 'Do poprawy (1)' })).toBeVisible()
+})
+
+test('#240: A i B pod tą samą nazwą, poprawka wskazana dla B – sprawa A zostaje otwarta i zachowuje swoją kartę', async ({ page }) => {
+  await start(page, {})
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD }])
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD_B }])
+  const cards = page.locator('[data-row-fail="eksport.csv"]')
+  await expect(cards).toHaveCount(2)
+  expect(await wholeFile(page)).toEqual(['open', 'open'])
+  // karta B to ta z wierszem sprzedaży XYZ (jeden błąd); karta A ma dwa błędy
+  const cardB = cards.filter({ has: page.locator('[data-row-error]') }).filter({ hasNot: page.locator('[data-row-error]').nth(1) })
+  await expect(cardB).toHaveCount(1)
+  await cardB.locator('[data-fixed-file]').setInputFiles({ name: 'eksport.csv', mimeType: 'text/csv', buffer: Buffer.from(HEAD + '2026-05-02;D;A;DEPOSIT;;;;PLN;;100;;;\n', 'utf8') })
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(1)
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed'])
+  await expect(cards).toHaveCount(1)
+  await expect(cards.locator('[data-row-error]')).toHaveCount(2)
+  await page.reload()
+  await tab(page, /Transakcje/)
+  await expect(page.getByRole('heading', { name: 'Do poprawy (1)' })).toBeVisible()
+})
+
+test('#240: poprawka, która sama ma błąd, a potem dobra – zamknięte są obie sprawy', async ({ page }) => {
+  await start(page, {})
+  await importFiles(page, [{ name: 'eksport.csv', text: BAD }])
+  await page.locator('[data-row-fail="eksport.csv"] [data-fixed-file]').setInputFiles({ name: 'poprawka.csv', mimeType: 'text/csv', buffer: Buffer.from(BAD_B, 'utf8') })
+  const next = page.locator('[data-row-fail="poprawka.csv"]')
+  await expect(next).toBeVisible()
+  await expect(page.locator('[data-row-fail="eksport.csv"]')).toHaveCount(0)
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'open'])
+  await next.locator('[data-fixed-file]').setInputFiles({ name: 'poprawka2.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed'])
+})
