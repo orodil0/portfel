@@ -105,5 +105,6 @@ export function investmentSeries({ m, keep, summary, prices, views, valuations, 
   const all = rep ? addSeries(tracked, rep) : tracked
   /** Dzień, od którego wartość każdego rachunku znanego tylko z raportów jest już w serii. */
   const reportedSince = loose.map(r => r.points.map(p => p.date).sort()[0]).sort().at(-1)
-  return { atCost, estShare, tracked, reported: rep, all, reportedNames, bondNames, hasResult, splitNote, oldMethod, reportedSince }
+  // `own` = seria samych operacji (bez rachunków z raportów) – podstawa rankingu wpływu walorów (13b)
+  return { atCost, estShare, own: vs.points, tracked, reported: rep, all, reportedNames, bondNames, hasResult, splitNote, oldMethod, reportedSince }
 }

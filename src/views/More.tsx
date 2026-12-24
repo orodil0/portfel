@@ -1,5 +1,5 @@
 import { isAssetId, symLabel } from '../core/assetId'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
 import { db, localCounts, wipe, getMeta, setMeta } from '../db'
@@ -9,7 +9,7 @@ import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
 import { checkBackup, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
-import { WRAPPERS, type Account } from '../core/types'
+import { TX_PL, WRAPPERS, type Account } from '../core/types'
 import { zl, date } from '../fmt'
 import { VersionCard } from '../ui/Update'
 import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, SuspectPrices } from '../ui/Prices'
@@ -19,6 +19,8 @@ import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
 import { localDay } from '../core/day'
+import { diffBackup, type BackupDiff, type DiffSample, type DiffTx } from '../core/backupDiff'
+import { dateRange } from '../ui/labels'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
@@ -103,12 +105,12 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
         <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
         <button onClick={async () => downloadBackup('portfel')}>Eksportuj dane</button>{' '}
-        <BackupPicker label="Importuj kopię" onPick={setRestore} />{' '}
-        <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
+        <BackupPicker label="Importuj kopię" onPick={setRestore} />
       </div>
       {m && m.engine.warnings.length > 0 && <div className="card small">{[...new Set(m.engine.warnings)].slice(0, 15).map((w, i) => <div key={i}>⚠ {w}</div>)}</div>}
       <div className="card small muted"><p>Portfel – wersja 0.1. Szacunki podatkowe według stanu prawnego na 2026 r.: FIFO, kursy NBP D-1, 19%.
         Aplikacja nie jest doradztwem podatkowym ani inwestycyjnym. Dane nie opuszczają urządzenia.</p></div>
+      <DangerZone />
     </>
   )
 }
@@ -130,6 +132,46 @@ export function BackupPicker({ label, onPick }: { label: string; onPick: (r: Res
     }} /></label>)
 }
 
+const WIPE_WORD = 'USUŃ'
+/** 05: usuwanie wszystkich danych osobno od eksportu, na końcu ekranu, z kopią pod ręką i potwierdzeniem wpisanym słowem. */
+function DangerZone() {
+  const [open, setOpen] = useState(false), [word, setWord] = useState('')
+  return (
+    <div className="card" id="strefa-ryzyka"><h3>Strefa ryzyka</h3>
+      <p className="small muted">Usunięcie kasuje z tego urządzenia wszystkie operacje, rachunki, raporty, ceny i ustawienia. Nie da się tego cofnąć inaczej niż z kopii zapasowej.</p>
+      {!open ? <button className="danger" onClick={() => { setOpen(true); setWord('') }}>Usuń wszystkie dane…</button> : <div data-wipe-confirm>
+        <p><button data-wipe-backup onClick={async () => downloadBackup('portfel_przed_usunieciem')}>Pobierz kopię przed usunięciem</button></p>
+        <label className="small">Aby potwierdzić, wpisz {WIPE_WORD}: <input value={word} onChange={e => setWord(e.target.value)} autoComplete="off" autoCapitalize="characters" spellCheck={false} data-wipe-word /></label>
+        <p><button className="danger" disabled={word.trim() !== WIPE_WORD} onClick={() => wipe()}>Usuń wszystkie dane</button>{' '}
+          <button autoFocus onClick={() => setOpen(false)}>Anuluj</button></p>
+      </div>}
+    </div>)
+}
+
+const sampleText = (s: DiffSample, label: (k: string) => string) =>
+  `${s.date} · ${label(s.account)} · ${TX_PL[s.type as keyof typeof TX_PL] ?? s.type}${s.symbol ? ` ${s.quantity ? `${s.quantity} × ` : ''}${symLabel(s.symbol)}${s.price ? ` po ${s.price} ${s.currency}` : ''}` : ` ${s.amount} ${s.currency}`}`
+
+/** 05: różnice operacji między urządzeniem a kopią – liczby czterech grup, po kilka przykładów, zakresy dat i rachunki. */
+function BackupDiffView({ d, label }: { d: BackupDiff; label: (k: string) => string }) {
+  const span = (x: [string, string] | null) => x ? dateRange(x[0], x[1]) : 'brak operacji'
+  const group = (id: string, n: number, title: string, list: DiffSample[]) => n > 0 && <div data-diff={id}>
+    <b>{title}: {n}</b>
+    <ul>{list.map((s, i) => <li key={i}>{sampleText(s, label)}</li>)}{n > list.length && <li className="muted">… i {n - list.length} kolejnych</li>}</ul>
+  </div>
+  return (
+    <div className="small" id="roznice-kopii" data-diff-view>
+      {d.older && <p className="neg" role="alert" data-diff-older><b>⚠ Kopia wygląda na starszą albo mniejszą niż dane na urządzeniu.</b> Przywrócenie usunie operacje, których w niej nie ma.</p>}
+      <p>Operacje na urządzeniu: {span(d.range.local)}. W kopii: {span(d.range.backup)}.</p>
+      {d.added + d.conflicts + d.localOnly === 0 && <p data-diff-none>Operacje w kopii są takie same jak na urządzeniu ({d.same}). Przywrócenie nie zmieni operacji.</p>}
+      {group('localOnly', d.localOnly, 'Zostaną usunięte (są tylko na urządzeniu)', d.samples.localOnly)}
+      {group('added', d.added, 'Dojdą (są tylko w kopii)', d.samples.added)}
+      {group('conflicts', d.conflicts, 'Różnią się (wersja z kopii zastąpi lokalną)', d.samples.conflicts)}
+      {d.added + d.conflicts + d.localOnly > 0 && <p data-diff="same">Bez zmian: {d.same}.</p>}
+      {d.accounts.onlyLocal.length > 0 && <p data-diff="accountsLocal">Rachunki, których nie ma w kopii (znikną): {d.accounts.onlyLocal.map(label).join(', ')}.</p>}
+      {d.accounts.onlyBackup.length > 0 && <p data-diff="accountsBackup">Rachunki tylko w kopii (dojdą): {d.accounts.onlyBackup.map(label).join(', ')}.</p>}
+    </div>)
+}
+
 /** Podgląd przed przywróceniem kopii (audyt #20 A): co się zmieni, wybór przy brakach starszej kopii. */
 export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: string[]) => void }) {
   const { check: c, local } = r
@@ -140,6 +182,14 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
   const [busy, setBusy] = useState(false)
   const lostMissing = c.missing.filter(t => local[t] > 0 && !KEEP_IF_ABSENT.includes(t))
   const keptMissing = c.missing.filter(t => local[t] > 0 && KEEP_IF_ABSENT.includes(t))
+  // 05: co konkretnie dojdzie, zniknie i się różni – liczone z operacji, nie z liczby wierszy
+  const mine = useLive(async () => ({ tx: await db.tx.toArray() as unknown as DiffTx[], accounts: await db.accounts.toArray() }))
+  const theirs = r.data as { tx?: DiffTx[]; accounts?: { key: string; label?: string; name?: string }[] }
+  const diff = useMemo(() => mine && !c.missing.includes('tx') ? diffBackup(mine, { tx: Array.isArray(theirs.tx) ? theirs.tx : [], accounts: Array.isArray(theirs.accounts) ? theirs.accounts : undefined }) : null, [mine, r.data])
+  const names = useMemo(() => new Map([...(Array.isArray(theirs.accounts) ? theirs.accounts : []), ...(mine?.accounts ?? [])].map(a => [a.key, (a as { name?: string }).name || a.label || a.key])), [mine, r.data])
+  const label = (k: string) => names.get(k) ?? k
+  const cancel = useRef<HTMLButtonElement>(null)
+  useEffect(() => { cancel.current?.focus() }, [])
   const show = (v: unknown) => v === undefined ? 'domyślne' : typeof v === 'number' ? String(v) : typeof v === 'boolean' ? (v ? 'tak' : 'nie') : `${Object.keys(v as object).length} poz.`
   return (
     <div className="card warn"><h3>Przywrócić kopię?</h3>
@@ -147,6 +197,7 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
       <div className="scroll"><table className="t small"><thead><tr><th className="l">Dane</th><th>Na urządzeniu</th><th>W kopii</th></tr></thead><tbody>
         {(Object.keys(TABLE_LABEL) as TableName[]).map(t => <tr key={t}><td className="l">{TABLE_LABEL[t]}</td><td className="r">{local[t]}</td><td className="r">{c.missing.includes(t) ? 'brak sekcji' : c.counts[t]}</td></tr>)}
       </tbody></table></div>
+      {diff && <BackupDiffView d={diff} label={label} />}
       {c.settings ? <>
         <p className="small">Ustawienia wpływające na wyniki zostaną wzięte z kopii (brak w kopii = wartość domyślna):</p>
         <div className="scroll"><table className="t small"><tbody>{SETTINGS_KEYS.filter(k => k !== 'settingsUnconfirmed').map(k => <tr key={k}><td className="l">{SETTING_LABEL[k]}</td><td>{show(current?.[k])} → {show(c.settings![k])}</td></tr>)}</tbody></table></div>
@@ -165,14 +216,14 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
         <p className="small">⚠ <b>Korekty bez wpisu w kopii: {c.orphanEdits.length}.</b> Kopia zawiera poprawki wpisów z importu, ale nie zawiera samych wpisów, których dotyczą. Korekty zostaną zachowane i nic nie zmienią, dopóki nie zaimportujesz ponownie pliku źródłowego z tymi wpisami.</p>
         <details><summary>Identyfikatory wpisów</summary>{c.orphanEdits.slice(0, 50).map(id => <div key={id}>{id}</div>)}{c.orphanEdits.length > 50 && <div>… i {c.orphanEdits.length - 50} kolejnych</div>}</details>
       </div>}
-      <p className="small muted">Po kliknięciu „Przywróć” kopia jest najpierw odtwarzana i przeliczana na osobnych, tymczasowych danych. Dopiero gdy to się uda, zastępuje dane na urządzeniu. Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
+      <p className="small muted">Po kliknięciu „Przywróć i zastąp dane” kopia jest najpierw odtwarzana i przeliczana na osobnych, tymczasowych danych. Dopiero gdy to się uda, zastępuje dane na urządzeniu. Przed przywróceniem możesz wyeksportować obecne dane jako drogę powrotu.</p>
       {err && <p className="small">⚠ {err} Dane na urządzeniu bez zmian.</p>}
-      <button onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Eksportuj obecne dane</button>{' '}
+      <button data-backup-first onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Najpierw pobierz kopię obecnych danych</button>{' '}
       <button className="danger" disabled={busy} onClick={async () => {
         setBusy(true); setErr(null)
         try { const t = await restoreBackup(r.data, { v1Settings: v1, missing: miss }); onClose(t.notes) } catch (x: any) { setErr(x.message); setBusy(false) }
-      }}>{busy ? 'Sprawdzam kopię na osobnych danych…' : 'Przywróć'}</button>{' '}
-      <button disabled={busy} onClick={() => onClose()}>Anuluj</button>
+      }}>{busy ? 'Sprawdzam kopię na osobnych danych…' : 'Przywróć i zastąp dane'}</button>{' '}
+      <button ref={cancel} disabled={busy} onClick={() => onClose()}>Anuluj</button>
     </div>
   )
 }

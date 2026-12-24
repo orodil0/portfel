@@ -126,6 +126,8 @@ export interface ImportIssue extends ImportProblem {
   at: string
   status: 'open' | 'fixed' | 'ignored'
   fixTxId?: number
+  /** 05: zamknięte ręcznie z podanym powodem („poprawione poza aplikacją”), bez transakcji i bez potwierdzenia przez import. */
+  manual?: boolean
   /** Historia zmian statusu (#10 B): kiedy, na jaki, dlaczego. */
   history?: { at: string; status: 'open' | 'fixed' | 'ignored'; why: string }[]
 }
