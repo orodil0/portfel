@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { localDay } from '../core/day'
 import { date, inCcy, n2, zl } from '../fmt'
-import { INSTALLMENTS, LOAN_TYPES, loansSummary, type Loan, type LoanRow, type LoanType } from '../core/loans'
+import { INSTALLMENTS, LOAN_TYPES, loansSummary, type Loan, type LoanRow, type LoanType, afterTerm } from '../core/loans'
 import type { WealthItem } from '../core/wealth'
 import type { Property } from '../core/property'
 import { addLoan, changeLoan, deleteWealth } from '../wealth'
@@ -110,7 +110,7 @@ function LoanDetails({ r, day }: { r: LoanRow; day: string }) {
         rows={[...l.overpayments].sort((a, b) => b.date.localeCompare(a.date)).map(x => ({ ...x, day: x.date }))} label={x => `${money(x.amount!, l.currency)} · ${(x as any).effect === 'okres' ? 'krótszy okres' : 'niższa rata'}`}
         onAdd={(d, v, o) => changeLoan(l.id, c => ({ ...c, overpayments: [...without(c.overpayments, 'date', d), { date: d, amount: v, effect: o as 'okres' | 'rata' }] }))}
         onRemove={d => changeLoan(l.id, c => ({ ...c, overpayments: without(c.overpayments, 'date', d) }))} />}
-      <Events title="Saldo z banku" amountLabel={`Saldo, ${l.currency}`} from={l.start} hint="Saldo z wyciągu albo aplikacji banku wygrywa z wyliczeniem: od tego dnia harmonogram liczy się dalej od wpisanej kwoty."
+      <Events title="Saldo z banku" amountLabel={`Saldo, ${l.currency}`} from={l.start} hint="Saldo z wyciągu albo aplikacji banku wygrywa z wyliczeniem: od tego dnia harmonogram liczy się dalej od wpisanej kwoty. Gdy w tym dniu przypada rata, wpisz saldo już po jej pobraniu."
         rows={[...l.balances].sort((a, b) => b.date.localeCompare(a.date)).map(x => ({ ...x, day: x.date }))} label={x => money(x.amount!, l.currency)}
         onAdd={(d, v) => changeLoan(l.id, c => ({ ...c, balances: [...without(c.balances, 'date', d), { date: d, amount: v }] }))}
         onRemove={d => changeLoan(l.id, c => ({ ...c, balances: without(c.balances, 'date', d) }))} />
@@ -127,11 +127,13 @@ function LoanDetails({ r, day }: { r: LoanRow; day: string }) {
 function LoanLine({ r, day, properties }: { r: LoanRow; day: string; properties: Property[] }) {
   const l = r.item, s = r.state
   const [open, setOpen] = useState<'details' | 'edit' | null>(null)
+  const rest = afterTerm(l)
   const rate = [...l.rates].sort((a, b) => a.from.localeCompare(b.from)).filter(x => x.from <= day).pop() ?? l.rates[0]
   return (
     <div className="row" data-loan={l.name}>
       <div className="grow">
         <b>{l.name}</b> <span className="small muted">{[l.type, rate ? pct(rate.rate) : null, l.months !== undefined ? `raty ${l.installments}` : 'bez harmonogramu'].filter(Boolean).join(' · ')}</span>
+        {rest && <div className="small warn" data-loan-after-term>Do sprawdzenia z bankiem: po planowanej ostatniej racie ({date(rest.planned)}) zostaje {money(rest.amount, l.currency)}. Liczę tę kwotę w racie {date(rest.date)}.</div>}
         <div className="small muted">
           {s.next ? <>najbliższa rata {date(s.next.date)}: <span className="num">{money(s.next.payment, l.currency)}</span></> : l.months !== undefined ? 'spłacony' : 'saldo z wpisów ręcznych'}
           {s.manual && <> · saldo liczone od wpisu z banku z {date(s.manual.date)}</>}

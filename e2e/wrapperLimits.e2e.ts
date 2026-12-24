@@ -104,6 +104,8 @@ test('#195: wypływ z drugiego rachunku IKE dzień po oznaczonej wpłacie – de
   await expect(select).toHaveValue('wpłata')
   const hint = page.locator('[data-flow-pair="id:1"]')
   await expect(hint).toContainText(/Możliwa druga strona: wypływ 5000,00 zł z „IKE podkonto” z 02\.02\.2026/)
+  // skutek przed zmianą: kwota w limicie i do potwierdzenia
+  await expect(page.locator('[data-flow-preview="id:1"]')).toContainText('wykorzystanie limitu z historii: 5000,00 zł → 0,00 zł · do potwierdzenia: bez zmian (0,00 zł)')
   // wskazówka mieści się w ekranie telefonu
   expect(await hint.evaluate(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth })).toBe(true)
 

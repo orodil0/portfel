@@ -8,7 +8,7 @@ import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { type Wrapper } from '../core/types'
 import { zl, zlSigned, sign, date } from '../fmt'
-import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, okiRate, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind } from '../core/wrappers'
+import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, okiRate, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind, paidDetail } from '../core/wrappers'
 import { YEAR } from './shared'
 
 /* ------------------------------------------------------------------ opakowania */
@@ -33,6 +33,15 @@ export function Wrappers({ m }: { m: Model }) {
   if (jdg === undefined || pitRate === undefined || manual === undefined || marks === undefined || retire === undefined || refRate === undefined) return null
   const setMark = (key: string, v: string) => { const next = { ...marks }; if (v) next[key] = v as FlowMark; else delete next[key]; return setMeta('wrapperFlows', next) }
   const flows = (['IKE', 'IKZE'] as const).flatMap(w => wrapperFlows(m.engine, w, y, marks).map(f => ({ ...f, wrapper: w })))
+  /** #195: co zmieni wybór „do potwierdzenia” przy przelewie z decyzją – liczone tą samą funkcją co limit i odliczenie. */
+  const preview = (w: Wrapper, key: string) => {
+    const rest = { ...marks }; delete rest[key]
+    const a = paidDetail(m.engine, w, y, marks), b = paidDetail(m.engine, w, y, rest)
+    const line = (label: string, from: number, to: number) => `${label}: ${Math.abs(to - from) < 0.005 ? `bez zmian (${zl(from)})` : `${zl(from)} → ${zl(to)}`}`
+    const own = manual[paidKey(w, y)] !== undefined
+    return [line('wykorzystanie limitu z historii', a.used, b.used), line('do potwierdzenia', a.pendingAmount, b.pendingAmount), ...(w === 'IKZE' ? [line('podstawa odliczenia IKZE', a.deductible, b.deductible)] : [])].join(' · ')
+      + (own ? '. W limicie i zwrocie z IKZE obowiązuje wpisana przez Ciebie kwota, więc tam nic się nie zmieni.' : '.')
+  }
   const wrapped = [...m.accounts.values()].filter(a => a.wrapper !== 'Zwykły')
   // 15: OKI istnieje od 2027 r. – wcześniejsze lata nie mają wiersza
   const rows = contributions(m.engine, y, jdg, manual, marks).filter(r => r.wrapper !== 'OKI' || y >= OKI.from)
@@ -69,7 +78,7 @@ export function Wrappers({ m }: { m: Model }) {
           <div className="scroll"><table className="t small stack"><thead><tr><th className="l">Data</th><th className="l">Rachunek</th><th className="l">Operacja</th><th className="r">Kwota</th><th className="l">Jak liczyć do limitu</th></tr></thead>
             <tbody>{flows.map(f => <tr key={f.key} data-flow={f.key}><td className="l" data-label="Data">{date(f.date)}</td><td className="l" data-label="Rachunek">{f.label} <span className="muted">({f.wrapper})</span></td><td className="l" data-label="Operacja">{f.kind === 'przelew' ? 'przelew przychodzący' : 'wypłata'}</td><td className="r" data-label="Kwota">{zl(f.pln)}</td>
               <td className="l" data-label="Jak liczyć do limitu">{f.kind === 'przelew'
-                ? <><select aria-label={`Przelew z ${date(f.date)} na ${f.label}`} value={f.mark ?? ''} onChange={e => setMark(f.key, e.target.value)}><option value="">do potwierdzenia (liczę do limitu)</option><option value="wpłata">wpłata – wlicza się do limitu</option><option value="przeniesienie">przeniesienie z innej instytucji – nie wlicza się</option></select>{f.pair && <div className="small warn" data-flow-pair={f.key}>Możliwa druga strona: wypływ {zl(f.pair.pln)} z „{f.pair.label}” z {date(f.pair.date)}. Liczę według Twojej decyzji. Jeśli to przelew między Twoimi rachunkami {f.wrapper}, wybierz „do potwierdzenia” – przelew połączy się z tym wypływem i nie wejdzie do limitu.{f.pair.lost.length > 0 && ` Uwaga: bez pary zostanie wtedy ${f.pair.lost.map(o => `wpływ ${zl(o.pln)} na „${o.label}” z ${date(o.date)}`).join('; ')} – trzeba go będzie potwierdzić.`}</div>}</>
+                ? <><select aria-label={`Przelew z ${date(f.date)} na ${f.label}`} value={f.mark ?? ''} onChange={e => setMark(f.key, e.target.value)}><option value="">do potwierdzenia (liczę do limitu)</option><option value="wpłata">wpłata – wlicza się do limitu</option><option value="przeniesienie">przeniesienie z innej instytucji – nie wlicza się</option></select>{f.pair && <div className="small warn" data-flow-pair={f.key}>Możliwa druga strona: wypływ {zl(f.pair.pln)} z „{f.pair.label}” z {date(f.pair.date)}. Liczę według Twojej decyzji. Jeśli to przelew między Twoimi rachunkami {f.wrapper}, wybierz „do potwierdzenia” – przelew połączy się z tym wypływem i nie wejdzie do limitu.{f.pair.lost.length > 0 && ` Uwaga: bez pary zostanie wtedy ${f.pair.lost.map(o => `wpływ ${zl(o.pln)} na „${o.label}” z ${date(o.date)}`).join('; ')} – trzeba go będzie potwierdzić.`}<div data-flow-preview={f.key}>Po tej zmianie w {y} r.: {preview(f.wrapper, f.key)}</div></div>}</>
                 : <label style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" style={{ flex: 'none' }} aria-label={`Zwrot nadpłaty: wypłata z ${date(f.date)}`} checked={f.mark === 'zwrot nadpłaty'} onChange={e => setMark(f.key, e.target.checked ? 'zwrot nadpłaty' : '')} />zwrot nadpłaty (obniża wykorzystanie limitu)</label>}</td></tr>)}</tbody></table></div>
           <p className="muted" style={{ margin: '4px 0 0' }}>Przelew bez decyzji liczę do wykorzystania limitu (ostrożnie), ale nie do odliczenia z IKZE. Przelew między dwoma rachunkami tego samego opakowania nie jest wpłatą i tu go nie ma. Przelew z Twoją decyzją zostaje na liście także wtedy, gdy później pojawi się podobny wypływ.</p></div>}
         {rows.some(r => r.over > 0) && <p className="small warn">Nadwyżkę ponad limit instytucja powinna zwrócić. Sprawdź, czy któraś wpłata nie była przeniesieniem z innej instytucji.</p>}

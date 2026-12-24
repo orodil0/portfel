@@ -1,4 +1,4 @@
-/** Majątek poza rachunkami – etap M3: nieruchomości inwestycyjne z wyceną według średnich cen NBP i najmem. */
+/** Majątek poza rachunkami – etap M3: nieruchomości (własne i pod wynajem) z wyceną według średnich cen NBP i najmem. */
 import { useState } from 'react'
 import { localDay } from '../core/day'
 import { date, pct, zl } from '../fmt'
@@ -17,7 +17,7 @@ const today = () => localDay()
 const num = (v: string): number | undefined => { const t = v.trim().replace(/\s/g, '').replace(',', '.'); if (!t) return undefined; const n = Number(t); return Number.isFinite(n) ? n : NaN }
 const without = <T,>(xs: T[], key: keyof T, v: string) => xs.filter(x => x[key] !== v)
 
-interface Fields { name: string; city: string; area: string; price: string; bought: string; costs: string; share: string; tax: 'ryczałt' | 'stawka'; rate: string }
+interface Fields { home: boolean; name: string; city: string; area: string; price: string; bought: string; costs: string; share: string; tax: 'ryczałt' | 'stawka'; rate: string }
 
 /** Aktywo z rachunku inwestycyjnego z nazwą rachunku – do przeniesienia formularzem nieruchomości. */
 type FromAsset = MovableAsset & { label: string }
@@ -45,9 +45,9 @@ function MovePreview({ a, bought, share }: { a: FromAsset; bought: string; share
 
 function PropertyForm({ edit, from, cities, onDone }: { edit?: Property; from?: FromAsset; cities: string[]; onDone: () => void }) {
   const [f, setF] = useState<Fields>(() => edit
-    ? { name: edit.name, city: edit.city, area: edit.area === undefined ? '' : String(edit.area), price: String(edit.price), bought: edit.bought, costs: String(edit.costs), share: String(edit.share),
+    ? { home: !!edit.home, name: edit.name, city: edit.city, area: edit.area === undefined ? '' : String(edit.area), price: String(edit.price), bought: edit.bought, costs: String(edit.costs), share: String(edit.share),
         tax: edit.rentTax.mode, rate: edit.rentTax.mode === 'stawka' ? String(edit.rentTax.rate) : '' }
-    : { name: from?.name ?? '', city: cities[0], area: '', price: from ? plain(from.cost ?? from.value ?? 0).replace(/^0$/, '') : '', bought: from?.bought ?? '', costs: '', share: '100', tax: 'ryczałt', rate: '' })
+    : { home: false, name: from?.name ?? '', city: cities[0], area: '', price: from ? plain(from.cost ?? from.value ?? 0).replace(/^0$/, '') : '', bought: from?.bought ?? '', costs: '', share: '100', tax: 'ryczałt', rate: '' })
   const [err, setErr] = useState<string | null>(null)
   const set = (p: Partial<Fields>) => setF({ ...f, ...p })
   const save = async () => {
@@ -59,8 +59,8 @@ function PropertyForm({ edit, from, cities, onDone }: { edit?: Property; from?: 
       if (!(costs >= 0)) throw new Error('Koszty zakupu nie mogą być ujemne.')
       if (share === undefined || !(share > 0 && share <= 100)) throw new Error('Udział podaj w procentach, od 1 do 100.')
       if (area !== undefined && !(area > 0)) throw new Error('Powierzchnia musi być większa od zera.')
-      if (f.tax === 'stawka' && (rate === undefined || !(rate >= 0 && rate <= 100))) throw new Error('Podaj stawkę podatku od najmu w procentach.')
-      const d = { name: f.name, city: f.city, area, price, bought: f.bought, costs, share, rentTax: f.tax === 'ryczałt' ? { mode: 'ryczałt' as const } : { mode: 'stawka' as const, rate: rate! } }
+      if (!f.home && f.tax === 'stawka' && (rate === undefined || !(rate >= 0 && rate <= 100))) throw new Error('Podaj stawkę podatku od najmu w procentach.')
+      const d = { home: f.home, name: f.name, city: f.city, area, price, bought: f.bought, costs, share, rentTax: f.home ? edit?.rentTax ?? { mode: 'ryczałt' as const } : f.tax === 'ryczałt' ? { mode: 'ryczałt' as const } : { mode: 'stawka' as const, rate: rate! } }
       if (edit) await changeProperty(edit.id, p => ({ ...p, ...d }))
       else if (from) await moveAssetToProperty(from.account, from.symbol, from.value, d)
       else await addProperty(d)
@@ -70,7 +70,10 @@ function PropertyForm({ edit, from, cities, onDone }: { edit?: Property; from?: 
   return (
     <div className="form" data-property-form>
       <div className="three">
-        <label>Nazwa<input value={f.name} onChange={e => set({ name: e.target.value })} placeholder="np. Mieszkanie na wynajem" /></label>
+        <label>Przeznaczenie<select value={f.home ? 'home' : 'rent'} onChange={e => set({ home: e.target.value === 'home' })}><option value="rent">wynajmuję</option><option value="home">mieszkam (bez najmu)</option></select></label>
+      </div>
+      <div className="three">
+        <label>Nazwa<input value={f.name} onChange={e => set({ name: e.target.value })} placeholder={f.home ? 'np. Mój dom' : 'np. Mieszkanie na wynajem'} /></label>
         <label>Miasto<select value={f.city} onChange={e => set({ city: e.target.value })}>{cities.map(c => <option key={c}>{c}</option>)}</select></label>
         <label>Powierzchnia, m² (opcjonalnie)<input inputMode="decimal" value={f.area} onChange={e => set({ area: e.target.value })} /></label>
       </div>
@@ -81,8 +84,8 @@ function PropertyForm({ edit, from, cities, onDone }: { edit?: Property; from?: 
       </div>
       <div className="three">
         <label>Twój udział, %<input inputMode="decimal" value={f.share} onChange={e => set({ share: e.target.value })} /></label>
-        <label>Podatek od najmu<select value={f.tax} onChange={e => set({ tax: e.target.value as Fields['tax'] })}><option value="ryczałt">ryczałt (najem prywatny)</option><option value="stawka">własna stawka od dochodu (działalność)</option></select></label>
-        {f.tax === 'stawka' && <label>Stawka, %<input inputMode="decimal" value={f.rate} onChange={e => set({ rate: e.target.value })} /></label>}
+        {!f.home && <label>Podatek od najmu<select value={f.tax} onChange={e => set({ tax: e.target.value as Fields['tax'] })}><option value="ryczałt">ryczałt (najem prywatny)</option><option value="stawka">własna stawka od dochodu (działalność)</option></select></label>}
+        {!f.home && f.tax === 'stawka' && <label>Stawka, %<input inputMode="decimal" value={f.rate} onChange={e => set({ rate: e.target.value })} /></label>}
       </div>
       <p className="small muted">Kwoty wpisz dla całej nieruchomości – przy współwłasności aplikacja policzy Twoją część z udziału. Miasto spoza listy NBP wybierz jako „{OTHER_CITY}”: wycena pójdzie za średnią z siedmiu największych miast.</p>
       {err && <p className="small" role="alert">⚠ {err}</p>}
@@ -135,6 +138,8 @@ function conflict(p: Property): string[] {
   }
   const early = p.valuations.filter(v => v.date < p.bought).length
   if (early) out.push(`Wycena ręczna sprzed dnia zakupu (${early}) jest pomijana. Popraw jej datę albo dzień zakupu.`)
+  const last = [...p.rent].sort((a, b) => b.from.localeCompare(a.from))[0]
+  if (p.home && last && (last.income > 0 || last.costs > 0)) out.push('Zaznaczone „mieszkam”, a najem z historii nadal się nalicza. W „Szczegóły i zmiany → Najem” dodaj wpis z przychodem 0 i kosztami 0 od dnia, w którym najem się skończył.')
   return out
 }
 
@@ -144,9 +149,9 @@ function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities:
   return (
     <div className="row" data-property={p.name}>
       <div className="grow">
-        <b>{p.name}</b> <span className="small muted">{[p.city, p.area ? `${String(p.area).replace('.', ',')} m²` : null, p.share < 100 ? `udział ${String(p.share).replace('.', ',')}%` : null].filter(Boolean).join(' · ')}</span>
+        <b>{p.name}</b> <span className="small muted">{[p.home ? 'mieszkam' : null, p.city, p.area ? `${String(p.area).replace('.', ',')} m²` : null, p.share < 100 ? `udział ${String(p.share).replace('.', ',')}%` : null].filter(Boolean).join(' · ')}</span>
         <div className="small muted" data-how>{how(r)}</div>
-        <div className="small">wynik: <b className={'num ' + (r.result >= 0 ? 'pos' : 'neg')}>{zl(r.result)}</b>{r.xirr !== null && <> · {pct(r.xirr * 100)} rocznie</>}
+        <div className="small">{p.home && !p.rent.length ? 'zmiana wartości ponad koszt' : 'wynik'}: <b className={'num ' + (r.result >= 0 ? 'pos' : 'neg')}>{zl(r.result)}</b>{r.xirr !== null && <> · {pct(r.xirr * 100)} rocznie</>}
           {r.ltv !== null && <> · kredyt {zl(r.debt)}, LTV {(r.ltv * 100).toFixed(0)}%</>}</div>
         {conflict(p).map(t => <div key={t} className="small warn" data-date-conflict>{t}</div>)}
       </div>
@@ -157,7 +162,7 @@ function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities:
         <button className="danger" onClick={() => confirm(`Usunąć nieruchomość „${p.name}” razem z historią wycen i najmu?`) && deleteProperty(p.id)}>Usuń</button>
       </div>
       {open === 'details' && <div style={{ flexBasis: '100%' }}><div className="held small" data-property-details>
-        <p>Koszt (cena i koszty zakupu{p.share < 100 ? ', Twój udział' : ''}): <b className="num">{zl(r.cost)}</b> · zmiana wyceny ponad koszt: <b className="num">{zl(r.gain)}</b> · najem po kosztach i podatku od początku: <b className="num">{zl(r.rentNet)}</b></p>
+        <p>Koszt (cena i koszty zakupu{p.share < 100 ? ', Twój udział' : ''}): <b className="num">{zl(r.cost)}</b> · zmiana wyceny ponad koszt: <b className="num">{zl(r.gain)}</b>{(!p.home || p.rent.length > 0) && <> · najem po kosztach i podatku od początku: <b className="num">{zl(r.rentNet)}</b></>}</p>
         {(y.income > 0 || y.costs > 0) && <p data-rent-year>Najem w {day.slice(0, 4)} r.: przychód <span className="num">{zl(y.income)}</span>, koszty <span className="num">{zl(y.costs)}</span>,
           podatek <span className="num">{zl(y.tax)}</span> ({p.rentTax.mode === 'ryczałt' ? 'ryczałt 8,5% do 100 000 zł przychodu w roku, 12,5% powyżej' : `stawka ${String(p.rentTax.rate).replace('.', ',')}% od dochodu`}), na rękę <b className="num">{zl(y.net)}</b>.</p>}
         <p className="muted">{r.taxFreeFrom <= day ? 'Sprzedaż nie podlega już podatkowi od dochodu ze sprzedaży (minęło 5 lat od końca roku zakupu).'
@@ -166,7 +171,7 @@ function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities:
           rows={[...p.valuations].sort((a, b) => b.date.localeCompare(a.date)).map(x => ({ ...x, day: x.date }))} label={x => zl(x.amount!)}
           onAdd={(d, v) => changeProperty(p.id, c => ({ ...c, valuations: [...without(c.valuations, 'date', d), { date: d, amount: v }] }))}
           onRemove={d => changeProperty(p.id, c => ({ ...c, valuations: without(c.valuations, 'date', d) }))} />
-        <RentForm p={p} />
+        {(!p.home || p.rent.length > 0) && <RentForm p={p} />}
       </div></div>}
       {open === 'edit' && <div style={{ flexBasis: '100%' }}><PropertyForm edit={p} cities={cities} onDone={() => setOpen(null)} /></div>}
     </div>)
@@ -192,7 +197,7 @@ export function PropertiesCard({ items, rates }: { items: WealthItem[]; rates: R
   const cities = [...new Set([...NBP_CITIES, ...(ix ? Object.keys(ix.cities) : [])])].sort((a, b) => a.localeCompare(b, 'pl')).concat(OTHER_CITY)
   return (
     <div className="card" id="nieruchomosci"><h3>Nieruchomości</h3>
-      <p className="small muted">Mieszkania i inne nieruchomości inwestycyjne. Wycena to szacunek: cena zakupu przeliczona zmianą średnich cen transakcyjnych rynku wtórnego w mieście (dane NBP, kwartalne, z opóźnieniem około trzech miesięcy). Wycena ręczna zawsze wygrywa. Nieruchomości nie wchodzą do wyniku inwestycji.</p>
+      <p className="small muted">Twoje mieszkanie lub dom oraz nieruchomości pod wynajem. Wycena to szacunek: cena zakupu przeliczona zmianą średnich cen transakcyjnych rynku wtórnego w mieście (dane NBP, kwartalne, z opóźnieniem około trzech miesięcy). Wycena ręczna zawsze wygrywa. Nieruchomości nie wchodzą do wyniku inwestycji.</p>
       {sum.rows.length > 0 && <div className="kpis">
         <div className="kpi" data-kpi="nieruchomosci"><span>Wartość nieruchomości</span><b className="num">{zl(sum.value)}</b></div>
         <div className="kpi" data-kpi="wynik-nieruchomosci"><span>Wynik nieruchomości</span><b className="num">{zl(sum.result)}</b></div>

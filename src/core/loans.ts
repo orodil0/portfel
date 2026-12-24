@@ -180,6 +180,17 @@ function run(loan: Loan): Run {
 
 export const schedule = (loan: Loan): Installment[] => run(loan).rows
 
+/**
+ * #207: kwota, która według salda z banku zostaje po planowanej ostatniej racie. Harmonogram dolicza ją w kolejnym miesiącu,
+ * a bank może rozliczyć ją inaczej, więc ekran prosi o sprawdzenie. null = harmonogram kończy się w terminie.
+ */
+export function afterTerm(loan: Loan): { planned: string; date: string; amount: number } | null {
+  if (!loan.months || !loan.balances.length) return null
+  const planned = schedule({ ...loan, balances: [] }).at(-1)?.date
+  const extra = planned ? schedule(loan).filter(r => r.date > planned && r.capital > 0) : []
+  return extra.length ? { planned: planned!, date: extra.at(-1)!.date, amount: round2(extra.reduce((s, r) => s + r.capital, 0)) } : null
+}
+
 export interface LoanState {
   /** Saldo na dzień (0 przed uruchomieniem). */
   balance: number
