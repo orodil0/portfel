@@ -40,11 +40,14 @@ export function coverOf(dates: (string | undefined)[]): Cover | null {
  * tak samo jak wiersz bez daty. Ostrzeżenia zostają: dotyczą wierszy już zapisanych, a import zgłasza je tylko przy pierwszym zapisie.
  * Niezgodności z raportem zamyka uzgodnienie.
  */
-export function resolvedByReimport(all: ImportIssue[], file: string, seen: ReadonlySet<string>, account: string, cover: Cover | null): ImportIssue[] {
+export function resolvedByReimport(all: ImportIssue[], file: string, seen: ReadonlySet<string>, account: string, cover: Cover | null, kind?: string): ImportIssue[] {
   if (!cover) return []
   return all.filter(i => {
     const day = i.date?.slice(0, 10)
     return i.file === file && i.status === 'open' && i.level === 'error' && i.account === account && !seen.has(i.key) && !!day && day >= cover.from && day <= cover.to
+      // inny rodzaj historii tego samego brokera (mBank: transakcje a finanse) nie zawiera takich wierszy – jego brak błędu niczego nie dowodzi;
+      // starszy wpis bez rodzaju zostaje otwarty do ręcznego zamknięcia
+      && (kind === undefined || i.kind === kind)
   })
 }
 

@@ -140,3 +140,72 @@ test('„Usuń wszystkie dane” leży w osobnej karcie na końcu i wymaga wpisa
   expect(dialogs).toBe(0)
   expect(await read(page, 'tx').catch(() => [])).toHaveLength(0)
 })
+
+test('#230: poprawiony plik wskazany z komunikatu pyta o rachunek – po zapisaniu operacji sprawa błędnego pliku się zamyka', async ({ page }) => {
+  await start(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'zly.csv', text: BAD }])
+  const fail = page.locator('[data-row-fail="zly.csv"]')
+  await expect(fail).toBeVisible()
+  await fail.locator('[data-fixed-file]').setInputFiles({ name: 'dobry.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  const held = page.locator('.held').first()
+  await expect(held).toBeVisible()
+  // pytanie o rachunek: nic nie zapisano, sprawa nadal otwarta
+  expect(await read(page, 'tx')).toHaveLength(0)
+  expect((await read(page, 'issues')).map(i => i.status)).toEqual(['open'])
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(async () => (await read(page, 'issues')).map(i => i.status)).toEqual(['fixed'])
+  expect((await read(page, 'issues'))[0].history.at(-1).why).toBe('poprawione: ponowny import nie zgłasza problemu')
+})
+
+/** #239: poprawka A („dobry.csv”) czeka na wybór rachunku; powiązanie z błędnym plikiem dotyczy tego konkretnego pliku, nie jego nazwy. */
+/** Drugi plik też pyta o rachunek (nowy rachunek X 9) – jego zatwierdzenie nie może zamknąć cudzej sprawy. */
+const OTHER = HEAD + '2026-04-02;X;9;DEPOSIT;;;;PLN;;700;;;\n'
+async function waitingFix(page: import('@playwright/test').Page) {
+  await start(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'zly.csv', text: BAD }])
+  await page.locator('[data-row-fail="zly.csv"] [data-fixed-file]').setInputFiles({ name: 'dobry.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  await expect(page.locator('.held').first()).toBeVisible()
+}
+const issueStates = async (page: import('@playwright/test').Page) => (await read(page, 'issues')).filter(i => i.level === 'error').map(i => i.status)
+
+for (const c of [
+  { name: 'poprawka nadal czeka, inny plik o tej samej nazwie', before: async () => {}, other: 'dobry.csv', cards: 2 },
+  { name: '„Zamknij” w wyniku importu, potem inny plik o tej samej nazwie', before: async (page: import('@playwright/test').Page) => { await page.getByRole('button', { name: 'Zamknij', exact: true }).click() }, other: 'dobry.csv', cards: 1 },
+  { name: '„Zamknij”, potem plik o innej nazwie', before: async (page: import('@playwright/test').Page) => { await page.getByRole('button', { name: 'Zamknij', exact: true }).click() }, other: 'kwiecien.csv', cards: 1 },
+  { name: '„Anuluj” na karcie pytania o rachunek, potem inny plik o tej samej nazwie', before: async (page: import('@playwright/test').Page) => { await page.locator('.held').first().getByRole('button', { name: /Anuluj/ }).click() }, other: 'dobry.csv', cards: 1 },
+]) test(`#239: ${c.name} – sprawa błędnego pliku zostaje otwarta`, async ({ page }) => {
+  await waitingFix(page)
+  await c.before(page)
+  if (c.cards === 1) await expect(page.locator('.held')).toHaveCount(0)
+  await importFiles(page, [{ name: c.other, text: OTHER }])
+  // karta drugiego pliku jest ostatnia; karta poprawki zostaje tylko wtedy, gdy nadal czeka
+  await expect(page.locator('.held')).toHaveCount(c.cards)
+  const second = page.locator('.held').last()
+  await second.locator('select').selectOption('Test|1')
+  await second.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect(page.getByText(/1 nowych transakcji/)).toBeVisible()
+  // zapisano tylko operację z drugiego pliku; poprawki nikt nie zatwierdził
+  expect((await read(page, 'tx')).map(t => t.amount)).toEqual([700])
+  expect(await issueStates(page)).toEqual(['open'])
+  await page.reload()
+  await tab(page, /Transakcje/)
+  await expect(page.getByRole('heading', { name: 'Do poprawy (1)' })).toBeVisible()
+})
+
+test('#239: poprawka czeka, wchodzi inny plik o tej samej nazwie, a potem poprawka zostaje zatwierdzona – dopiero wtedy sprawa się zamyka', async ({ page }) => {
+  await waitingFix(page)
+  await importFiles(page, [{ name: 'dobry.csv', text: OTHER }])
+  await expect(page.locator('.held')).toHaveCount(2)
+  const second = page.locator('.held').last()
+  await second.locator('select').selectOption('Test|1')
+  await second.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect(page.getByText(/1 nowych transakcji/)).toBeVisible()
+  expect(await issueStates(page)).toEqual(['open'])
+  const held = page.locator('.held').first()
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(3)
+  await expect.poll(() => issueStates(page)).toEqual(['fixed'])
+})

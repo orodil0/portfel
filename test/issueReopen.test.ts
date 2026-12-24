@@ -103,3 +103,47 @@ describe('#230: niezgodność z raportem (kontrola)', () => {
     expect(await statuses()).toEqual(['open'])
   })
 })
+
+describe('#230: mBank – historia transakcji i historia finansowa pod tą samą nazwą', () => {
+  const head = (kind: string) => `mBank S.A.\n\neMAKLER - ${kind}\n\n#Nr rachunku mBM\n11112222\n\n#Data od\n01.01.2024\n#Data do\n31.12.2024\n\n`
+  const FIN_BAD = head('Historia finansowa') + 'Data;Opis;Kwota\n20.06.2024 15:00:00;Dywidenda: DP: 2024-06-10 IE0000000001 (ALFA);20,00\n15.03.2024 08:00:00;Cos nowego;100,00\n'
+  const FIN_OK = head('Historia finansowa') + 'Data;Opis;Kwota\n20.06.2024 15:00:00;Dywidenda: DP: 2024-06-10 IE0000000001 (ALFA);20,00\n10.01.2024 08:00:00;Dywidenda: DP: 2024-01-05 IE0000000001 (ALFA);5,00\n'
+  const trans = (day: string) => head('Historia transakcji') + 'Czas transakcji;Papier;Giełda;K/S;Liczba;Kurs;Waluta;Prowizja;Waluta;Wartość;Waluta\n' +
+    `${day} 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN\n`
+  const csv = (text: string) => ({ name: 'historia.csv', size: text.length, lastModified: 0, arrayBuffer: async () => new TextEncoder().encode(text).buffer }) as unknown as File
+  const rowIssues = async () => (await all()).filter(i => i.level === 'error')
+
+  beforeEach(async () => { await Promise.all([db.tx.clear(), db.accounts.clear(), db.snapshots.clear(), db.meta.clear()]) })
+
+  it('pięć kroków: transakcje z tego samego dnia nie zamykają błędu historii finansowej; poprawiona historia finansowa – zamyka', async () => {
+    const { importFile } = await import('../src/importer')
+    await importFile(csv(FIN_BAD))
+    let [i] = await rowIssues()
+    expect([i.status, i.kind, i.date?.slice(0, 10)]).toEqual(['open', 'finanse', '2024-03-15'])
+    await importFile(csv(trans('15.04.2024')))
+    expect((await rowIssues()).map(x => x.status)).toEqual(['open'])
+    await importFile(csv(trans('15.03.2024')))
+    expect((await rowIssues()).map(x => x.status)).toEqual(['open'])
+    await importFile(csv(FIN_BAD));
+    [i] = await rowIssues()
+    expect([i.status, i.history!.length]).toEqual(['open', 1])
+    await importFile(csv(FIN_OK));
+    [i] = await rowIssues()
+    expect(i.status).toBe('fixed')
+    expect(i.history!.at(-1)!.why).toBe(REIMPORT_FIXED)
+  })
+  it('starszy wpis bez rodzaju historii nie zamyka się sam; nowe pole przechodzi przez kopię', async () => {
+    const { importFile } = await import('../src/importer')
+    const { exportAll } = await import('../src/db')
+    const { checkBackup, checkRows } = await import('../src/core/backup')
+    await importFile(csv(FIN_BAD))
+    const data = await exportAll() as Record<string, any>
+    expect(data.issues.find((x: any) => x.level === 'error').kind).toBe('finanse')
+    expect(() => checkBackup(data)).not.toThrow()
+    expect(checkRows(data)).toEqual([])
+    const [i] = await rowIssues()
+    await db.issues.where(':id').equals(i.id!).modify(x => { delete x.kind })
+    await importFile(csv(FIN_OK))
+    expect((await rowIssues()).map(x => x.status)).toEqual(['open'])
+  })
+})

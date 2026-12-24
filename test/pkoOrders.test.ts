@@ -43,6 +43,11 @@ describe('PKO – historia zleceń: parser', () => {
     const f = parsePkoOrders([HEAD, '9000009;AAA;WWA;PLN;Kupno;5;5;PKC;;PLN;Zrealizowane;04.03.2025'].join('\n'))
     expect(f.tx).toEqual([]); expect(f.problems).toHaveLength(1); expect(f.problems[0].reason).toContain('bez limitu ceny')
   })
+  it('#230: błąd wiersza niesie datę z kolumny „Ważność”, gdy da się ją odczytać; inaczej zostaje bez daty', () => {
+    const f = parsePkoOrders([HEAD, '9000009;AAA;WWA;PLN;Kupno;5;5;PKC;;PLN;Zrealizowane;04.03.2025', '9000010;AAA;WWA;PLN;Kupno;x;5;LIMIT;10;PLN;Zrealizowane;05.03.2025',
+      '9000011;AAA;WWA;PLN;Kupno;5;5;LIMIT;10;PLN;Zrealizowane;wkrótce', '9000012;AAA;WWA;PLN;Kupno;5;5'].join('\n'))
+    expect(f.problems.map(p => p.date)).toEqual(['2025-03-04', '2025-03-05', undefined, undefined])
+  })
 })
 
 describe('PKO – historia zleceń: import', () => {
@@ -71,6 +76,21 @@ describe('PKO – historia zleceń: import', () => {
     const more = SAMPLE + '9000006;AAA;WWA;PLN;Sprzedaż;5;5;LIMIT;1 300,00;PLN;Zrealizowane;01.10.2025\r\n'
     expect(await importFile(file(more))).toContain('1 nowych operacji (z 5)')
     expect(await db.tx.where('account').equals('PKO|111').count()).toBe(5)
+  })
+  it('#230: błąd wiersza zamyka się sam, gdy poprawiony plik obejmuje jego datę; plik z innego okresu go nie zamyka', async () => {
+    const BAD = '9000009;AAA;WWA;PLN;Kupno;5;5;PKC;;PLN;Zrealizowane;04.03.2025\r\n'
+    await importFile(file(SAMPLE + BAD))
+    const [open] = await db.issues.toArray()
+    expect([open.status, open.level, open.date]).toEqual(['open', 'error', '2025-03-04'])
+    // ten sam eksport pod tą samą nazwą, ale tylko ze zleceniem z października: nie obejmuje 4 marca
+    await importFile(file('\uFEFF' + HEAD + '\r\n9000001;BBB;WWA;PLN;Kupno;15;15;LIMIT;133,00;PLN;Zrealizowane;07.02.2025\r\n'))
+    await importFile(file('\uFEFF' + HEAD + '\r\n9000004;BBB;WWA;PLN;Sprzedaż;30;30;LIMIT;172,00;PLN;Zrealizowane;25.07.2025\r\n'))
+    expect((await db.issues.toArray()).map(i => i.status)).toEqual(['open'])
+    // poprawiony pełny plik (zlecenie dostało limit): obejmuje 4 marca i już nie zgłasza błędu
+    await importFile(file(SAMPLE + BAD.replace('PKC;;', 'LIMIT;50,00;')))
+    const [done] = await db.issues.toArray()
+    expect(done.status).toBe('fixed')
+    expect(done.history!.at(-1)!.why).toBe('poprawione: ponowny import nie zgłasza problemu')
   })
   it('stan niepasujący do żadnego rachunku: pytanie bez podpowiedzi', async () => {
     await db.accounts.put({ key: 'PKO|222', broker: 'PKO', number: '222', label: 'PKO …222', wrapper: 'Zwykły' } as any)
