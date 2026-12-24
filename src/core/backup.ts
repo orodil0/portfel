@@ -75,6 +75,18 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   settingsUnconfirmed: v => typeof v === 'boolean',
 }
 export const SETTINGS_KEYS = Object.keys(SETTINGS)
+/**
+ * Ustawienia, które dawniej dało się zapisać z wartością spoza zakresu (kurs zapasowy 0, stawka podatku ponad 100%). Kopia z taką
+ * wartością musi dać się wczytać: wartość spoza zakresu jest pomijana (wraca domyślna), o czym mówi podgląd przywracania.
+ * Zwraca poprawioną wartość, `undefined` = pominąć ustawienie, `null` = nie da się naprawić.
+ */
+const REPAIR: Record<string, (v: unknown) => unknown> = {
+  pitRate: v => (typeof v === 'number' ? undefined : null),
+  fxFallback: v => (isObj(v) && Object.values(v).every(x => x === null || typeof x === 'number') ? Object.fromEntries(Object.entries(v).filter(([, x]) => x === null || (Number.isFinite(x) && (x as number) > 0))) : null),
+}
+/** Zakresy sprawdzane przy zapisie w formularzach – te same co przy odtwarzaniu kopii. */
+export const validPitRate = (v: number) => SETTINGS.pitRate(v)
+export const validFxRate = (v: number) => Number.isFinite(v) && v > 0
 /** Pamięć podręczna – odtwarzalna z sieci, poza kopią. Klucze z prefiksem kończą się dwukropkiem. */
 export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed', 'quotesPending']
 /** Lokalne zgody i preferencje widoku tego urządzenia – poza kopią. */
@@ -93,8 +105,10 @@ export interface BackupCheck {
   counts: Partial<Record<TableName, number>>
   /** Sekcje nieobecne w pliku (≠ pusta lista). */
   missing: TableName[]
-  /** Ustawienia z pliku (tylko v2). */
+  /** Ustawienia z pliku (tylko v2); wartości spoza zakresu naprawione wg `repaired`. */
   settings: Record<string, unknown> | null
+  /** Ustawienia, których wartość spoza zakresu pominięto przy wczytaniu (opisy dla użytkownika). */
+  repaired: string[]
   /** Korekty wpisów z importu bez odpowiadającej im operacji w tej kopii (osierocone) – zostają, ale nic nie zmieniają do ponownego importu pliku źródłowego. */
   orphanEdits: string[]
 }
@@ -119,18 +133,23 @@ export function checkBackup(d: unknown): BackupCheck {
   const problems = checkRows(d)
   if (problems.length) throw new Error(`Uszkodzona kopia: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? ` (i ${problems.length - 5} więcej)` : ''}.`)
   let settings: Record<string, unknown> | null = null, orphanEdits: string[] = []
+  const repaired: string[] = []
   if (version === 2) {
     if (!isObj(d.settings)) throw new Error('Uszkodzona kopia: brak sekcji ustawień.')
+    settings = {}
     for (const [k, v] of Object.entries(d.settings)) {
       if (!SETTINGS[k]) throw new Error(`Uszkodzona kopia: nieznane ustawienie „${k}”.`)
-      if (!SETTINGS[k](v)) throw new Error(`Uszkodzona kopia: ustawienie „${SETTING_LABEL[k] ?? k}” ma złą wartość.`)
+      if (SETTINGS[k](v)) { settings[k] = v; continue }
+      const fixed = REPAIR[k] ? REPAIR[k](v) : null
+      if (fixed === null || (fixed !== undefined && !SETTINGS[k](fixed))) throw new Error(`Uszkodzona kopia: ustawienie „${SETTING_LABEL[k] ?? k}” ma złą wartość.`)
+      if (fixed !== undefined) settings[k] = fixed
+      repaired.push(`${SETTING_LABEL[k] ?? k}: wartość spoza zakresu w kopii została pominięta${fixed === undefined ? ' (zostanie wartość domyślna)' : ''}`)
     }
-    settings = d.settings
     const ep = checkEdits(d.settings.txEdits, d.tx as Record<string, unknown>[])
     if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
     orphanEdits = orphans(d.settings.txEdits, d.tx as Record<string, unknown>[])
   }
-  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits }
+  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired }
 }
 
 /** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */

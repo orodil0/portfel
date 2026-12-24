@@ -17,6 +17,7 @@ import { openingChanges } from './core/opening'
 import { undoneOf, type UndoneMap } from './core/undone'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
+import { resolvedByReimport, resolvedWholeFile, reimportClose } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -60,9 +61,11 @@ export async function recordIssues(file: string, broker: string, account: string
       const autoClosed = old?.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)
       const status = old && !changed && !autoClosed ? old.status : 'open'
       const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
-      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, history }
+      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
+    // 05: błąd wiersza, którego ponowny import tego samego pliku na tym rachunku już nie zgłasza, zamyka się sam, z powodem w historii
+    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account)) await db.issues.update(i.id!, reimportClose(i, at))
     // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
     if (mismatchScope) {
       const inScope = (i: ImportIssue) => i.symbol ? mismatchScope.positions : mismatchScope.cash
@@ -313,7 +316,23 @@ const zoneUnsure = (t: Tx) => t.source === 'csv' && t.clock !== 'pl'
 /** Czy `t` może być tym samym wierszem zapisanym w innej strefie: różnica godzin do 14 h, wielokrotność kwadransa. */
 const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.parse(t.date) - Date.parse(date)); return d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0 }
 
+/** 05: zamyka otwarte wpisy „cały plik” o tej nazwie – poprawiony plik został wczytany. */
+export async function closeWholeFile(name: string) {
+  const at = new Date().toISOString()
+  await db.transaction('rw', db.issues, async () => {
+    for (const i of resolvedWholeFile(await db.issues.filter(x => x.file === name).toArray(), name)) await db.issues.update(i.id!, reimportClose(i, at))
+  })
+}
+
+/** Import pliku; po udanym wczytaniu zamyka wpisy „cały plik” o tej samej nazwie (05: poprawiony plik wczytany ponownie). */
 export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
+  const note = await importOne(file, opt)
+  // operacje są już zapisane: błąd zamknięcia starego wpisu rejestru nie może zamienić udanego importu w nieudany
+  await closeWholeFile(file.name).catch(() => {})
+  return note
+}
+
+async function importOne(file: File, opt: ImportOptions = {}): Promise<string> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]

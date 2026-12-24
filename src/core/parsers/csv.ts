@@ -59,6 +59,8 @@ function splitLine(line: string, d: string): string[] {
 
 /** Plik tekstowy bez kolumn szablonu: układ nieznany – ekran importu proponuje ręczne mapowanie (src/mapping). */
 export class UnknownCsvLayout extends Error {}
+/** 05: wadliwe wiersze pliku – ekran importu pokazuje je po jednym, z działaniem „Wybierz poprawiony plik”. */
+export class CsvRowErrors extends Error { constructor(public rows: string[], message: string) { super(message) } }
 
 export interface CsvRow extends Omit<Tx, 'account' | 'source'> { broker: string; number: string
   /** A01: kwota z pliku, gdy wpłata albo wypłata miała znak przeciwny do typu i została zapisana ze znakiem typu. */
@@ -97,6 +99,6 @@ export function parseCsv(text: string): CsvRow[] {
       return [row]
     } catch (e: any) { errors.push(`wiersz ${i + 2}: ${e.message}`); return [] }
   })
-  if (errors.length) throw new Error(`Plik nie został zaimportowany – popraw ${errors.length === 1 ? 'wiersz' : `${errors.length} wierszy`}: ${errors.slice(0, 8).join('; ')}${errors.length > 8 ? ` (i ${errors.length - 8} więcej)` : ''}.`)
+  if (errors.length) throw new CsvRowErrors(errors, `Plik nie został zaimportowany – popraw ${errors.length === 1 ? 'wiersz' : `${errors.length} wierszy`}: ${errors.slice(0, 8).join('; ')}${errors.length > 8 ? ` (i ${errors.length - 8} więcej)` : ''}.`)
   return rows
 }

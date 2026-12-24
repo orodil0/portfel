@@ -1,4 +1,5 @@
 import { csvFile } from '../core/csvOut'
+import { canCloseManually, manualClose, manualReason, MANUAL_REASON_MIN } from '../core/issueClose'
 import { symLabel } from '../core/assetId'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccounts } from '../core/accounts'
@@ -127,12 +128,14 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
 const LEVEL_PL: Record<ImportIssue['level'], string> = { error: 'nie zaimportowano', warning: 'zaimportowano – sprawdź', mismatch: 'niezgodność z raportem' }
 const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixed: 'poprawione', ignored: 'pominięte' }
 const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
-  db.issues.update(i.id!, { status, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
+  db.issues.update(i.id!, { status, manual: undefined, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
 
 /** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
 function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
   const all = useLive(() => db.issues.toArray()) ?? []
   const [show, setShow] = useState<'open' | 'all'>('open')
+  const [closing, setClosing] = useState<number | null>(null)
+  const [why, setWhy] = useState('')
   if (!all.length) return null
   const open = all.filter(i => i.status === 'open')
   const list = (show === 'open' ? open : all).sort((a, b) => (a.file + a.where).localeCompare(b.file + b.where, 'pl', { numeric: true }))
@@ -146,7 +149,7 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
       {!list.length && <p className="small muted">Brak otwartych problemów.</p>}
       {list.slice(0, 100).map(i => (
         <div key={i.id} className="issue small">
-          <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>} · {i.reason}</div>
+          <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>}{i.status === 'fixed' && i.manual && <> <span className="chip" data-manual title="Zamknięte ręcznie z podanym powodem, bez transakcji i bez potwierdzenia przez import">ręcznie</span></>} · {i.reason}</div>
           <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${symLabel(i.symbol)}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
           <code className="raw">{i.raw}</code>
           {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {['BUY', 'SELL'].includes(i.proposal.type) ? <>{i.proposal.quantity ? `${qty(i.proposal.quantity)} × ` : ''}{i.proposal.symbol}{i.proposal.quantity ? ` po ${n2(i.proposal.price)} ${i.proposal.currency}` : ' (ilość i cena do uzupełnienia)'}</> : <>{n2(i.proposal.amount)} {i.proposal.currency}</>} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
@@ -154,9 +157,21 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
             {i.status === 'open' ? <>
               {i.account && i.proposal && <button className="primary" onClick={() => onFix(i)}>{i.proposal.label}…</button>}
               {i.account && !i.proposal && <button onClick={() => onFix(i)}>{i.level === 'warning' ? 'Dodaj korektę' : 'Dodaj transakcję'}</button>}
-              <button onClick={() => setStatus(i, 'fixed', 'oznaczone przez Ciebie jako poprawione')}>Poprawione</button>
+              {canCloseManually(i) && <button data-manual-open onClick={() => { setClosing(i.id!); setWhy('') }}>Poprawione poza aplikacją…</button>}
               <button onClick={() => setStatus(i, 'ignored', 'pominięte przez Ciebie')}>Pomiń</button>
             </> : <button onClick={() => setStatus(i, 'open', 'otwarte ponownie przez Ciebie')}>Otwórz ponownie</button>}
+            {closing === i.id && i.status === 'open' && <form className="issue-close" data-manual-form onSubmit={async e => {
+              e.preventDefault()
+              const p = manualClose(i, why)
+              if (!p) return
+              await db.issues.update(i.id!, p); setClosing(null)
+            }}>
+              <label className="small">Co zostało poprawione i gdzie? <input autoFocus value={why} maxLength={200} onChange={e => setWhy(e.target.value)} placeholder="np. operacja dopisana ręcznie 12.03" aria-describedby={`powod-${i.id}`} /></label>
+              <p className="small muted" id={`powod-${i.id}`}>Wpis zostanie zamknięty bez transakcji, z tym powodem w historii i oznaczeniem „ręcznie”. Powód: co najmniej {MANUAL_REASON_MIN} znaki.</p>
+              <button className="primary" disabled={!manualReason(why)}>Zamknij wpis</button>{' '}
+              <button type="button" onClick={() => setClosing(null)}>Anuluj</button>
+            </form>}
+            {i.level === 'mismatch' && i.status === 'open' && <span className="small muted" data-mismatch-note>Zamknie się sama, gdy import raportu potwierdzi zgodność.</span>}
             {(i.history?.length ?? 0) > 1 && <details className="small"><summary>Historia ({i.history!.length})</summary>{i.history!.map((h, j) => <div key={j}>{date(h.at)} · {STATUS_PL[h.status]} · {h.why}</div>)}</details>}
           </div>
         </div>))}

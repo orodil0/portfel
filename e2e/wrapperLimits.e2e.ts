@@ -50,7 +50,7 @@ test('A06: 30 000 zł w 2026 r. – przy stawce 8,5% najpierw IKE 28 260 zł, po
   await expect(rows.nth(1)).toContainText('2. IKZE')
   await expect(rows.nth(1)).toContainText('1740,00 zł')
 
-  await page.getByRole('spinbutton', { name: 'Lata do emerytury' }).fill('30')
+  await page.getByRole('spinbutton', { name: 'Lata do emerytury' }).fill('30'); await page.getByRole('spinbutton', { name: 'Lata do emerytury' }).press('Enter') // #229: zapis po Enter albo wyjściu z pola
   await expect.poll(() => meta(page, 'retireYears')).toBe(30)
   await page.locator('.card', { hasText: 'Moja stawka podatku' }).locator('select').selectOption({ label: 'Skala 32%' })
   await expect.poll(() => meta(page, 'pitRate')).toBe(0.32)

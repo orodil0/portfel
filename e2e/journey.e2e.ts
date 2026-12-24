@@ -76,7 +76,7 @@ test('powitanie → import → formularze → eksport → ponowne otwarcie → o
   await expect(preview).toContainText('portfel.json')
   await expect(preview.locator('tr', { hasText: 'transakcje' })).toContainText(/0\s*3/)
   expect((await state(p2)).tx, 'podgląd niczego nie zapisuje').toHaveLength(0)
-  await preview.getByRole('button', { name: 'Przywróć', exact: true }).click()
+  await preview.getByRole('button', { name: 'Przywróć i zastąp dane' }).click()
   await expect(preview).toHaveCount(0)
   await tab(p2, /Portfel/)
   await expect(p2.locator('.hero')).toContainText('1316,00 zł')

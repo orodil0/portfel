@@ -16,7 +16,7 @@ test('A15: IKE +1000 zł i −400 zł – symulacja pokazuje 114,00 zł (nie 190
     buy(2, IKE, 'AAA', 10, 100), buy(3, IKE, 'BBB', 10, 100), buy(4, IKE, 'CCC', 1, 100)] })
   await tab(page, /IKE\/IKZE/)
   const kpi = page.locator('[data-unrealized]')
-  await expect(kpi).toContainText('Symulacja: podatek, gdyby sprzedać wszystko dziś na zwykłym rachunku')
+  await expect(kpi).toContainText('Podatek od obecnych zysków, gdyby sprzedać wszystko dziś na zwykłym rachunku')
   await expect(kpi.locator('b')).toHaveText('114,00 zł')
   await expect(kpi.locator('[data-unpriced]')).toHaveText(/bez wyceny: 1/)
 })
@@ -61,7 +61,7 @@ test('A17: stopa referencyjna NBP zmieniona na 5,25% – zapisana, po przeładow
   const field = page.getByLabel('Stopa referencyjna NBP w procentach')
   await expect(field).toHaveValue('3.75')
   await expect(page.locator('[data-oki-rate]')).toContainText('Przy stopie 3,75% to 0,7125% rocznie')
-  await field.fill('5.25')
+  await field.fill('5.25'); await field.press('Enter') // #229: zapis po Enter albo wyjściu z pola
   await expect.poll(() => meta(page, 'okiRefRate')).toBe(0.0525)
   await reopen(page, /IKE\/IKZE/)
   await expect(field).toHaveValue('5.25')
@@ -75,6 +75,6 @@ test('A17: stopa referencyjna NBP zmieniona na 5,25% – zapisana, po przeładow
   // lista założeń i pole mieszczą się w ekranie telefonu
   expect(await calc.evaluate(e => e.scrollWidth <= e.clientWidth + 1)).toBe(true)
   // minimum 0,1% przy niskiej stopie
-  await field.fill('0.4')
+  await field.fill('0.4'); await field.press('Enter')
   await expect(page.locator('[data-oki-rate]')).toContainText('Przy stopie 0,4% to 0,1% rocznie')
 })

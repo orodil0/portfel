@@ -1,34 +1,31 @@
 import { symLabel } from '../core/assetId'
 /** Pulpit w wariancie B 2.0: wartość i wynik okresu, kafelki, trend vs benchmark, mapa wyników, liderzy i maruderzy. */
-import { confirmedSplits, hintKey, ratioLabel, splitHints, splitTx, splitViews, type SplitViews } from '../core/splits'
+import { hintKey, ratioLabel, splitHints, splitTx } from '../core/splits'
 import { coverage as capitalCoverage } from '../core/capital'
-import { bondTx, bondValueAt, reportBondLots } from '../core/bondLots'
-import { bondInfo } from '../core/bonds'
+import { bondTx } from '../core/bondLots'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
 import { db, getMeta, setMeta } from '../db'
-import { performance } from '../core/performance'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
-import { addSeries, confirmedSeries, flowDays, positionReturn, withFlowDays, reportedSeries, valueLines, periodGain, pointAt, sampleDates, splitBreak, twr, valueSeries, realResult, type RealResult, type ValuePoint } from '../core/history'
+import { flowDays, positionReturn, withFlowDays, valueLines, periodGain, pointAt, sampleDates, twr, realResult, type RealResult, type ValuePoint } from '../core/history'
 import { ResultMap } from './ResultMap'
+import { positionImpacts } from '../core/history'
 import { sanitizeView, validFrom, VIEW_VERSION } from '../core/viewState'
 import { readStore, writeStore } from './viewStore'
 import { cumulativeInflation } from '../core/sources/eurostat'
-import type { Point, Series } from '../core/sources/types'
-import { loadInflation, loadSeries, seriesFor } from '../feedData'
+import type { Point } from '../core/sources/types'
 import { pricedFrom, trendRange } from '../core/trendRange'
-import { PRICE_METHOD } from '../core/sources/feed'
 import { dayPl, LineChart } from './LineChart'
+import { bondsFromReports, investmentSeries, splitViewsOf, useMarket } from './investmentSeries'
 import { squarify } from './treemap'
 import { AccountsMap } from './AccountsMap'
-import { zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } from '../fmt'
+import { moneyShort, zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } from '../fmt'
 import { MEASURES, dateRange, valueLabel, versus, periodLabel as periodName } from './labels'
 import { dataGaps, gapText } from '../core/dataGaps'
 import { viewCurrency } from '../core/accounts'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
-import { reportState } from '../core/reports'
 import { localDay } from '../core/day'
 
 export const BENCH = [
@@ -50,33 +47,9 @@ const spark = (pts: Point[], w = 60, h = 22) => {
   return pts.map((p, i) => `${i ? 'L' : 'M'}${((i * w) / (pts.length - 1)).toFixed(1)} ${(3 + (h - 6) * (1 - (p.value - lo) / (hi - lo || 1))).toFixed(1)}`).join(' ')
 }
 
-function useMarket(m: Model, bench: BenchId, keep: (a: string) => boolean) {
-  const [data, setData] = useState<{ prices: Map<string, Series>; bench: Series | null } | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  const symbols = useMemo(() => [...new Set(m.tx.filter(t => keep(t.account)).map(t => t.symbol).filter(Boolean) as string[])].sort(), [m.tx, keep])
-  useEffect(() => {
-    let live = true
-    setErr(null)
-    ;(async () => {
-      const prices = new Map<string, Series>()
-      for (const s of symbols) { const x = await seriesFor(s); if (x) prices.set(s, x) }
-      const first = [...prices.values()].map(x => x.points[0]?.date).filter(Boolean).sort()[0] ?? localDay()
-      const b = bench === 'HICP' ? await loadInflation() : await loadSeries(bench)
-      const now = new Date().toISOString()
-      if (bench === 'SP500') await m.fx.ensure('USD', first, now)
-      // notowania w walucie innej niż operacje na walorze (np. zakup w zł, seria w EUR): kursy NBP od pierwszej operacji, nie od pierwszej operacji w tej walucie
-      const firstTx = m.tx.filter(t => keep(t.account)).map(t => t.date).sort()[0]
-      const need = new Set([...prices.values()].map(x => x.currency ?? 'PLN').filter(c => c !== 'PLN'))
-      if (firstTx && need.size) { for (const c of need) await m.fx.ensure(c, firstTx, now); await setMeta('fx', m.fx.cache) }
-      if (live) setData({ prices, bench: b })
-    })().catch(e => live && setErr(String(e?.message ?? e)))
-    return () => { live = false }
-  }, [symbols.join(), bench])
-  return { data, err }
-}
-
 const VIEW_KEY = 'portfel:view'
 let rememberedFrom: string | null = null
+const RANK_KEY = 'portfel:ranking'
 const VIEW_ALLOWED = { periods: PERIODS.map(p => p[0]), benchmarks: BENCH.map(b => b.id), currencies: ['auto', ...VAL_CCY] as readonly string[], defaults: { period: '3M' as PeriodId, bench: 'SP500' as BenchId, ccy: 'auto', mapMode: 'buy' as 'buy' | 'period' } }
 
 /**
@@ -101,6 +74,9 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   const periodLabel = customFrom ? `od ${dayPl(customFrom)}` : period
   // wybrany przycisk okresu przewinięty do widoku (na telefonie wiersz przewija się w bok)
   const periodRow = useRef<HTMLDivElement>(null)
+  /** 13b: miara rankingu – stopa zwrotu albo wpływ na wynik w zł; zostaje na tym urządzeniu. */
+  const [rank, setRankRaw] = useState<'rate' | 'impact'>(() => (readStore('localStorage', RANK_KEY) === 'impact' ? 'impact' : 'rate'))
+  const setRank = (r: 'rate' | 'impact') => { writeStore('localStorage', RANK_KEY, r); setRankRaw(r) }
   useEffect(() => { const row = periodRow.current, on = row?.querySelector<HTMLElement>('.on'); if (row && on) row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2) }, [period, customFrom])
   const [, setFxTick] = useState(0)
   const { data, err } = useMarket(m, bench, keep)
@@ -117,11 +93,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
 
   // --- podziały akcji: liczba sztuk zmienia się tylko operacją „Podział”; notowania dają widoki kursu i ostrzeżenia
   const dismissed = useLive(() => getMeta<string[]>('splitDismissed', [])) ?? []
-  const views = useMemo(() => {
-    const out = new Map<string, SplitViews>()
-    if (data) for (const [s, x] of data.prices) if (!m.conflicts.has(s) && m.tx.some(t => t.symbol === s)) out.set(s, splitViews(x.points, x.splits, confirmedSplits(m.tx, s, keep)))
-    return out
-  }, [data, m.tx, m.conflicts, keep])
+  const views = useMemo(() => splitViewsOf(m, keep, data?.prices), [data, m.tx, m.conflicts, keep])
   const hints = [...views].flatMap(([s, v]) => splitHints(m.tx, s, v.events, keep, dismissed))
 
   // --- wynik okresu (TWR) i benchmark
@@ -130,9 +102,12 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   /** Rachunki z raportów, których obligacje weszły do wyniku według nazwy serii (zakup i koszt z nazwy, nie z historii). */
   const bondNames: string[] = []
   let hasResult = false
+  /** 13b: wpływ walorów na wynik okresu (z operacji okresu). */
+  let impacts: ReturnType<typeof positionImpacts> | null = null
   /** Błąd obliczeń okresu (np. brak kursu waluty) – pokazujemy przyczynę zamiast pustego wykresu. */
   let failed = ''
   const valuations = useLive(() => db.valuations.toArray())
+  const seriesCache = useRef<{ deps: unknown[]; x: ReturnType<typeof investmentSeries>; impacts: ReturnType<typeof positionImpacts> } | null>(null)
   let from = today, want = today, mine: Point[] = [], bl: Point[] = [], gain = 0, atCost: string[] = [], note = '', clamp = '', estShare = 0
   /** Porównanie ważone pieniądzem: wartość wobec tych samych wpłat rosnących z benchmarkiem, każda od swojej daty. */
   let real: RealResult | null = null
@@ -142,8 +117,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // #93: wyceny z raportów sprzed pierwszej operacji też należą do okresu; rachunek tylko z raportów ma wykres bez notowań
   const repAcc = m.reports.filter(r => keep(r.account))
   const firstRep = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))].sort()[0]
-  // obligacje z rachunków znanych tylko z raportów: gdy użytkownik nie wpisał wpłat, zakup wynika z nazwy serii (miesiąc, 100 zł za sztukę)
-  const bonds = useMemo(() => reportBondLots(m.holdings, new Set(repAcc.filter(r => !capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).ok).map(r => r.account)), today), [m.holdings, m.reports, m.capital, m.capitalConfirmed, keep, today])
+  const bonds = useMemo(() => bondsFromReports(m, keep, today), [m.holdings, m.reports, m.capital, m.capitalConfirmed, keep, today])
   const seriesTx = useMemo(() => bonds.length ? [...m.tx, ...bondTx(bonds)] : m.tx, [m.tx, bonds])
   const firstBond = bonds.map(l => l.bought).sort()[0]
   // #93: sama gotówka (operacje bez papierów) nie potrzebuje notowań – jej historia liczy się od pierwszej operacji
@@ -166,51 +140,17 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     // dni wycen i stanów z raportów też są w próbkach – rzadszy krok (co 3 albo 7 dni) ich nie gubi (#93)
     const repDays = [...(valuations ?? []).filter(v => repAcc.some(r => r.account === v.account)).map(v => v.date.slice(0, 10)), ...repAcc.map(r => r.asOf.slice(0, 10))]
     const dates = withFlowDays(sampleDates(from, today, span <= 200 ? 1 : span <= 800 ? 3 : 7), [...flowDays(seriesTx, keep), ...capDays, ...repDays])
-    // cena z tabeli cen (ta sama co w wartości portfela) obowiązuje dziś; walory bez notowań historycznych: liniowo od kosztu zakupu do tej ceny
-    const cur = new Map<string, { value: number; currency: string; asOf: string }>()
-    // #68: klucz rachunek§symbol – ta sama reguła co wycena w podsumowaniu (cena rachunku przed wspólną, w konflikcie bez wspólnej)
-    const ck = (account: string | undefined, s: string) => `${account ?? ''}§${s}`
-    for (const h of m.holdings) if (!h.fromReport && h.price !== null) cur.set(ck(h.account, h.symbol), { value: h.price, currency: h.priceCurrency ?? 'PLN', asOf: (h.priceAsOf ?? today).slice(0, 10) })
-    const bondKeys = new Set<string>()
-    for (const l of bonds) { cur.set(ck(l.account, l.symbol), { value: l.value / l.quantity, currency: 'PLN', asOf: today }); bondKeys.add(ck(l.account, l.symbol)) }
-    // #66: podział akcji po pierwszej operacji na walorze = przerwa w porównaniu (kurs sprzed podziału jest w nowych sztukach)
-    const breaks = new Map<string, string>()
-    for (const [s, v] of views) { const br = data.prices.get(s)?.splits === undefined ? null : splitBreak(v.pending, m.tx.filter(t => t.symbol === s && keep(t.account)).map(t => t.date).sort()[0]); if (br && br > from) { breaks.set(s, br); splitNote.push(`${s} (${dayPl(br)})`) } }
-    for (const x of data.prices.values()) if (x.source?.includes('Yahoo') && x.method !== PRICE_METHOD) oldMethod.push(x.label || x.id)
-    const priceAt = (s: string, d: string, account?: string) => {
-      const c = cur.get(ck(account, s))
-      if (c && d === today) return c
-      const x = m.conflicts.has(s) ? undefined : data.prices.get(s); const v = x && d >= (breaks.get(s) ?? '') ? pointAt(views.get(s)?.raw ?? x.points, d) : null // #68: bez wspólnych notowań dla symbolu w konflikcie; #66: notowań sprzed nieuzgodnionego podziału nie mnożymy przez stare sztuki
-      return v !== null ? { value: v, currency: x!.currency ?? 'PLN' } : null
-    }
     try {
-      const vs = valueSeries(seriesTx, keep, priceAt, m.fx, dates, summary, (sym, account) => { const c = cur.get(ck(account, sym)); return c ? { value: c.value, currency: c.currency, date: today } : null },
-        // obligacja detaliczna nie ma notowań z natury – także ta z historii albo bilansu otwarcia
-        (sym, account) => bondKeys.has(ck(account, sym)) || !!bondInfo(sym))
-      atCost = vs.atCost
-      // #63: największy udział wartości wycenionej po koszcie albo szacunkiem w okresie – powyżej progu stopa zwrotu nie jest rynkowa
-      estShare = Math.max(0, ...vs.points.map(p => p.atCost && p.value > 0 ? p.atCost / p.value : 0))
-      // wykres wartości obejmuje też rachunki znane tylko z raportów brokera – według dziennych wycen z raportów i ostatniego stanu
-      const reported = repAcc.map(r => {
-        const pts = (valuations ?? []).filter(v => v.account === r.account && v.date < today).map(v => ({ date: v.date.slice(0, 10), value: v.total }))
-        const now = performance(m.engine, m.tx, m.holdings, m.fx, a => a === r.account, undefined, m.reports, m.capital, m.capitalConfirmed).endValue
-        const state = reportState(r, m.engine, m.fx).total
-        if (state !== null && r.asOf.slice(0, 10) < today && !pts.some(p => p.date === r.asOf.slice(0, 10))) pts.push({ date: r.asOf.slice(0, 10), value: state })
-        const c = capitalCoverage(m.capital[r.account], r.asOf, m.capitalConfirmed[r.account]).capital // #93: ta sama reguła pokrycia co w kaflu wyniku i na karcie wpłat
-        // #93: wpłata późniejsza niż ostatnia wycena czeka na nowszy stan – nie wchodzi do serii ani do wyniku
-        const all = [...pts, { date: today, value: now }]
-        // obligacje policzone z nazwy serii są już w serii z wynikiem – z wyceny rachunku zostaje reszta (inne papiery, gotówka)
-        const own = bonds.some(l => l.account === r.account)
-        const points = own ? all.map(p => ({ date: p.date, value: Math.max(0, p.value - bondValueAt(bonds, r.account, p.date, today)) })) : all
-        return { points, name: m.engine.label(r.account), flows: c?.dated ? c.flows : null, own, empty: own && points.every(p => p.value < 0.005) }
-      })
-      // #93: rachunki z raportów z potwierdzonymi wpłatami z datami mają pełny wynik; pozostałe – tylko wycenę
-      const sure = reported.filter(r => r.flows), loose = reported.filter(r => !r.flows && !r.empty)
-      reportedNames.push(...loose.map(r => r.name)); bondNames.push(...reported.filter(r => r.own).map(r => r.name)); hasResult = hasTx || sure.length > 0 || bonds.length > 0
-      trackedPts = sure.length ? addSeries(vs.points, confirmedSeries(sure.map(r => ({ points: r.points, flows: r.flows! })), dates)) : vs.points
+      // A09: serie wartości i wpływy walorów zależą tylko od danych i okresu – przełączniki kart (mapa, ranking, tryb wykresu) ich nie przeliczają
+      const deps = [m, keep, summary, data.prices, views, valuations, bonds, seriesTx, from, today, dates.length]
+      const hit = seriesCache.current && seriesCache.current.deps.every((d, i) => d === deps[i]) ? seriesCache.current : null
+      const x = hit?.x ?? investmentSeries({ m, keep, summary, prices: data.prices, views, valuations, bonds, seriesTx, dates, from, today })
+      atCost = x.atCost; estShare = x.estShare; trackedPts = x.tracked; repPts = x.reported; vsPts = x.all
+      reportedNames.push(...x.reportedNames); bondNames.push(...x.bondNames); hasResult = x.hasResult
+      splitNote.push(...x.splitNote); oldMethod.push(...x.oldMethod)
+      impacts = hit?.impacts ?? positionImpacts(seriesTx, keep, m.fx, x.own)
+      if (!hit) seriesCache.current = { deps, x, impacts }
       if (hasResult) { mine = twr(trackedPts); gain = periodGain(trackedPts) }
-      repPts = loose.length ? reportedSeries(loose, dates) : null
-      vsPts = repPts ? addSeries(trackedPts, repPts) : trackedPts
     } catch (e: any) { failed = String(e?.message ?? e) }
     const b = data.bench
     if (!b?.points.length) note += bench === 'HICP' ? ' Nie udało się pobrać danych o inflacji z Eurostatu – spróbuj później.' : ` Brak notowań benchmarku ${meta.label}.`
@@ -250,7 +190,6 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     const c = valueLines(trackedPts, repPts, r); valLine = c.value; paidLine = c.paid; looseCh = c.loose; flowCh = c.flows; resCh = c.result
   } catch { valLine = []; paidLine = []; valNote = `Brak kursów NBP ${valCcy} dla tego okresu – sprawdź połączenie z internetem.` }
   const money = (v: number) => `${Math.round(v).toLocaleString('pl-PL')} ${valCcy === 'PLN' ? 'zł' : valCcy}`
-  const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`
   const v0 = valLine[0]?.value, v1 = valLine.at(-1)?.value
   /** Kwoty zdania rozkładu: z groszami, w walucie wykresu. */
   const exact = (v: number) => (valCcy === 'PLN' ? zl(v) : inCcy(v, valCcy))
@@ -318,6 +257,14 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
     {clamp && <p className="small warn">⚠ {clamp}</p>}
     {unquotedFrom && unquotedFrom > from && <p className="small" data-unquoted={unquotedFrom}>Od {dayPl(unquotedFrom)} w portfelu są papiery bez notowań historycznych ({[...held.symbols].slice(0, 5).map(symLabel).join(', ')}{held.symbols.size > 5 ? '…' : ''}). Wcześniejsze wartości są pełne (gotówka i wyceny z raportów); od tego dnia wartość tych papierów to szacunek – od kosztu zakupu do dzisiejszej ceny, a bez tej ceny po koszcie – nigdy zero.</p>}</>)
   const rows = withRet.length > 6 ? [...withRet.slice(0, 3), ...withRet.slice(-3)] : withRet
+  // 13b: ranking wpływu na wynik w zł – walory z notowaniami; liczone szacunkiem (bez notowań) tylko w sumie pod listą
+  const nameOf = (sym: string) => m.holdings.find(h => h.symbol === sym)?.name ?? m.tx.find(t => t.symbol === sym && t.name)?.name ?? symLabel(sym)
+  const impQuoted = (impacts?.rows ?? []).filter(r => !atCost.includes(r.symbol)), impEst = (impacts?.rows ?? []).filter(r => atCost.includes(r.symbol))
+  const impRows = impQuoted.length > 6 ? [...impQuoted.slice(0, 3), ...impQuoted.slice(-3)] : impQuoted
+  const sumOf = (a: { impact: number }[]) => a.reduce((x, r) => x + r.impact, 0)
+  /** Rozliczenie rankingu z wynikiem okresu z karty głównej; części zerowe pomijamy. */
+  const impParts = impacts ? ([['walory z notowaniami', sumOf(impQuoted)], [`walory bez notowań (szacunek, ${impEst.length})`, sumOf(impEst)], ['opłaty, odsetki i inne operacje gotówkowe', impacts.other],
+    ['różnice kursowe gotówki', impacts.fxCash], ['rachunki z potwierdzonymi wpłatami, bez historii operacji', gain - impacts.total]] as [string, number][]).filter(([, v]) => zero(v) !== 0) : []
   const parts: Record<string, ReactNode> = {
     tiles: (<div key="tiles" className="tiles">
         <section className="kpi"><span>{MEASURES.gain}{perf.transfers.preliminary && <> · <a href="#przelewy-bez-pary" title="Przelew własny bez drugiej strony w danych – liczony jak wpłata lub wypłata">wstępny</a></>}</span><b className={'num ' + cls(perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? perf.result : null)}>{perf.paidIn > 0 && !perf.incomplete && !perf.uncosted ? zl(perf.result) : '—'}</b>
@@ -373,7 +320,21 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         </div>
         <ResultMap key={mapMode} tiles={tiles} rects={rects} cap={cap} mapMode={mapMode} periodLabel={periodLabel} zl={zl} pc={pc} />
         <p className="small muted">Pole = wartość pozycji, kolor = {mapMode === 'buy' ? 'wynik na aktywie od zakupu (cena dziś vs koszt z prowizją, w zł; zielony zysk, czerwony strata)' : `wynik trzymanej pozycji w okresie ${periodLabel}: sztuki sprzed okresu liczę od kursu z jego początku, dokupione w okresie – od ceny zakupu (jedna liczba na walor, ważona zainwestowaną kwotą; taka sama jak w kafelkach „Najlepsza” i „Najsłabsza”)`}. Szary: brak danych{mapMode === 'buy' ? ' – np. pozycja tylko z raportu bez kosztu zakupu' : ' – brak notowań'}. Najedź albo dotknij kafelek, żeby zobaczyć szczegóły; kliknij (na telefonie drugi raz), żeby przejść do pozycji.</p></div>}</Fragment>),
-    leaders: rows.length > 1 && (<div key="leaders" className="card"><h3>Największe wzrosty i spadki</h3><div className="list">
+    leaders: (rows.length > 1 || impRows.length > 0) && (<div key="leaders" className="card" id="ranking"><h3>Największe wzrosty i spadki</h3>
+        <div className="seg" role="group" aria-label="Miara rankingu">
+          <button className={rank === 'rate' ? 'on' : ''} aria-pressed={rank === 'rate'} onClick={() => setRank('rate')}>Stopa zwrotu</button>
+          <button className={rank === 'impact' ? 'on' : ''} aria-pressed={rank === 'impact'} onClick={() => setRank('impact')}>Wpływ na wynik (zł)</button></div>
+        {rank === 'impact' ? <>
+          <p className="small muted">Okres: {periodFull}. Wpływ waloru = wartość na końcu − wartość na początku − zakupy + sprzedaże + dywidendy netto, z operacji tego okresu.</p>
+          <div className="list" data-impact-list>{impRows.map(r => (
+            <div key={r.symbol} className="row" data-impact={r.symbol}><div style={{ flex: 1, minWidth: 0 }}><b>{nameOf(r.symbol)}</b>
+              <div className="small muted">{r.opened && r.closed ? 'kupione i sprzedane w okresie' : r.closed ? 'sprzedane w całości w okresie' : r.opened ? 'kupione w okresie (od kosztu zakupu)' : `wartość ${zl(r.start)} → ${zl(r.end)}`}
+                {[r.bought > 0 && ` · zakupy ${zl(r.bought)}`, r.sold > 0 && ` · sprzedaże ${zl(r.sold)}`, zero(r.income) !== 0 && ` · dywidendy netto ${zl(r.income)}`].filter(Boolean)}</div></div>
+              <b className={'num ' + cls(r.impact)} style={{ textAlign: 'right' }}>{zlSigned(r.impact)}</b></div>))}</div>
+          {impRows.length === 0 && <p className="small muted">Brak walorów z notowaniami w tym okresie.</p>}
+          {impEst.length > 0 && <p className="small muted" data-impact-estimated>Poza rankingiem: {impEst.length} {impEst.length === 1 ? 'walor' : 'walorów'} bez notowań w okresie ({impEst.slice(0, 5).map(r => symLabel(r.symbol)).join(', ')}{impEst.length > 5 ? '…' : ''}) – ich wpływ to szacunek i jest tylko w sumie poniżej.</p>}
+          {impParts.length > 0 && <p className="small num" data-impact-sum>{impParts.map(([n, v], i) => <Fragment key={n}>{i > 0 && ' + '}{n} {zlSigned(v)}</Fragment>)} = {MEASURES.periodResult.toLowerCase()} <b className={cls(gain)}>{zlSigned(gain)}</b></p>}
+        </> : <div className="list" data-rate-list>
         {rows.map(r => { const rel = bv === null || r.since || r.added ? null : r.ret! - bv; return (
           <div key={r.symbol} className="row"><div style={{ flex: 1, minWidth: 0 }}><b>{r.name}</b>
             {r.since && <div className="small muted">od zakupu {dayPl(r.since)}</div>}
@@ -381,7 +342,8 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
             {rel !== null && <div className={'small ' + cls(rel)}>{rel >= 0 ? '▲ lepiej od ' : '▼ gorzej od '}{meta.label} o {pp(rel, true)}</div>}</div>
             <svg viewBox="0 0 60 22" className="spark row-spark" aria-hidden="true"><path d={spark(r.line)} className={'stroke-' + cls(r.ret)} /></svg>
             <b className={'num ' + cls(r.ret)} style={{ width: 64, textAlign: 'right' }}>{pc(r.ret)}</b></div>) })}
-      </div></div>),
+      </div>}
+</div>),
   }
   let ccyRate: number | null = null
   if (ccy) try { ccyRate = m.fx.rate(ccy, today, false) } catch { ccyRate = null }
@@ -412,7 +374,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <span><button className="primary" onClick={() => db.tx.add(splitTx(h))}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
             <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
       </div>}
-      {sections.map(id => <Fragment key={id}>{id in parts ? parts[id] : extra[id]}</Fragment>)}
+      {/* szeroki ekran: wykres wartości i największe pozycje obok siebie (8 + 4 z 12 kolumn), gdy sąsiadują w układzie; węziej jedno pod drugim */}
+      {sections.map((id, i) => {
+        const one = (x: string) => x in parts ? parts[x] : extra[x], pair = (a: string, b: string) => (a === 'value' && b === 'top') || (a === 'top' && b === 'value')
+        if (i > 0 && pair(sections[i - 1], id)) return null
+        if (i + 1 < sections.length && pair(id, sections[i + 1])) return <div key="duo" className="duo" data-duo><div className="duo-main">{one('value')}</div><div className="duo-side">{one('top')}</div></div>
+        return <Fragment key={id}>{one(id)}</Fragment>
+      })}
     </>
   )
 }

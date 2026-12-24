@@ -67,7 +67,7 @@ test('przypomnienie o saldzie starszym niż 31 dni; waluta bez kursu zostaje poz
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('26 000,00 zł')
   // kurs zapasowy z „Dane i ustawienia” wystarcza do przeliczenia
   await tab(page, /Dane i ustawienia/)
-  await page.getByLabel('EUR/PLN').fill('4')
+  await page.getByLabel('EUR/PLN').fill('4'); await page.getByLabel('EUR/PLN').press('Enter') // #229: zapis po Enter albo wyjściu z pola
   await page.reload()
   await tab(page, /Majątek/)
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('28 000,00 zł')
@@ -89,7 +89,7 @@ test('kopia zapasowa zawiera oszczędności; starsza kopia bez tej sekcji zostaw
   const { wealth: _w, ...old } = file
   await page.locator('label.btn', { hasText: 'Importuj kopię' }).locator('input[type=file]').setInputFiles({ name: 'stara.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) })
   await expect(page.locator('#sekcje-zostaja')).toContainText('(1 na urządzeniu)')
-  await page.getByRole('button', { name: 'Przywróć', exact: true }).click()
+  await page.getByRole('button', { name: 'Przywróć i zastąp dane' }).click()
   await expect(page.locator('#kopia-przywrocona')).toBeVisible()
   expect(await read(page, 'wealth')).toHaveLength(1)
   await tab(page, /Majątek/)

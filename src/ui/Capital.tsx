@@ -37,6 +37,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
   return (
     <div className="card" id="wplaty-bez-historii"><h3>Wpłaty na rachunki bez historii</h3>
       <p className="small muted">Rachunek znany tylko z raportów brokera ma wycenę, ale nie ma wpłat – dlatego nie wchodzi do wyniku. Wpisz tu, ile na niego wpłaciłeś i wypłaciłeś.
+        <b data-entry-effect>Wpłaty na rachunki bez historii zmieniają tylko wynik</b> – limitu IKE/IKZE ani salda nie ruszają.
         Wpis zmienia tylko kapitał, od którego liczę wynik; wycena i gotówka z raportu zostają bez zmian. Suma albo kwoty roczne wystarczą do wyniku w złotych; stopa zwrotu w czasie i XIRR wymagają operacji z datami.</p>
       {reports.map(r => {
         const a = r.account, entries = order(m.capital[a] ?? []), conf = m.capitalConfirmed[a], cov = coverage(entries, r.asOf, conf), c = cov.capital, day = r.asOf.slice(0, 10)

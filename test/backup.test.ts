@@ -82,7 +82,7 @@ describe('wadliwy plik nie zmienia danych', () => {
     ['transakcja bez daty', { app: 'portfel', version: 1, tx: [{ account: 'A', type: 'BUY' }], accounts: [] }],
     ['v2 bez ustawień', { app: 'portfel', version: 2, tx: [], accounts: [] }],
     ['nieznane ustawienie', { app: 'portfel', version: 2, settings: { hack: 1 }, tx: [], accounts: [] }],
-    ['zła stawka', { app: 'portfel', version: 2, settings: { pitRate: 19 }, tx: [], accounts: [] }],
+    ['stawka innego typu', { app: 'portfel', version: 2, settings: { pitRate: '19' }, tx: [], accounts: [] }],
   ]
   for (const [name, f] of bad) it(name, async () => {
     await seed()
@@ -161,5 +161,31 @@ describe('#20 weryfikacja: wadliwy raport stanu w kopii nie zastępuje bazy', ()
   it('każde ustawienie z kopii ma opis w podglądzie', async () => {
     const { SETTINGS_KEYS, SETTING_LABEL } = await import('../src/core/backup')
     expect(SETTINGS_KEYS.filter(k => !SETTING_LABEL[k])).toEqual([])
+  })
+})
+
+describe('odbiór 24.12: kopia z ustawieniem spoza zakresu daje się wczytać', () => {
+  it('kurs zapasowy 0 i stawka podatku ponad 100% w starej kopii: wartości pominięte z opisem, reszta kopii przywrócona', async () => {
+    await db.tx.add(tx(1) as any); await db.accounts.put({ key: 'XTB|1', label: 'XTB', wrapper: 'Zwykły' } as any)
+    await setMeta('fxFallback', { EUR: 0, USD: 4.1, GBP: -2 }); await setMeta('pitRate', 1.5); await setMeta('jdg', true)
+    const file = await roundTrip()
+    expect(file.settings).toMatchObject({ fxFallback: { EUR: 0, USD: 4.1, GBP: -2 }, pitRate: 1.5 })
+    const c = checkBackup(file)
+    expect(c.settings).toEqual({ fxFallback: { USD: 4.1 }, jdg: true })
+    expect(c.repaired).toHaveLength(2)
+    expect(c.repaired.join(' ')).toMatch(/kursy zapasowe/); expect(c.repaired.join(' ')).toMatch(/stawka podatku.*wartość domyślna/)
+    await reset()
+    await importAll(file)
+    expect(await db.tx.count()).toBe(1)
+    expect(await getMeta('fxFallback', null)).toEqual({ USD: 4.1 })
+    expect(await getMeta('pitRate', 0.19)).toBe(0.19)
+    expect(await getMeta('jdg', false)).toBe(true)
+  })
+  it('poprawna kopia nie ma napraw; wartość innego typu (tekst zamiast liczby) nadal odrzuca plik', async () => {
+    await setMeta('fxFallback', { EUR: 4.3 }); await setMeta('pitRate', 0.32)
+    const file = await roundTrip()
+    expect(checkBackup(file).repaired).toEqual([])
+    expect(() => checkBackup({ ...file, settings: { ...file.settings, fxFallback: { EUR: 'cztery' } } })).toThrow(/kursy zapasowe/)
+    expect(() => checkBackup({ ...file, settings: { ...file.settings, pitRate: '19' } })).toThrow(/stawka podatku/)
   })
 })
