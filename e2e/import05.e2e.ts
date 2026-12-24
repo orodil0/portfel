@@ -386,3 +386,66 @@ test('#242: „Anuluj” na pytaniu o rachunek przy poprawce – sprawy zostają
   await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed'])
   await expect(page.locator('[data-row-fail]')).toHaveCount(0)
 })
+
+/** #242 (uzupełnienie): A, z jego karty błędny B, z karty B poprawka C, która pyta o rachunek. */
+async function cAsks(page: P) {
+  await aThenB(page, { accounts: [acc(1, 'Pierwszy')] })
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await expect(page.locator('.held')).toHaveCount(1)
+  await expect(page.locator('[data-row-fail]')).toHaveCount(0)
+}
+const confirmHeld = async (page: P) => {
+  await page.locator('.held').last().locator('select').selectOption('Test|1')
+  await page.locator('.held').last().getByRole('button', { name: 'Zaimportuj' }).click()
+}
+
+test('#242: w trakcie pytania o C ponownie B, „Anuluj” C, potem C z karty B – obie sprawy zamknięte, bez kart', async ({ page }) => {
+  await cAsks(page)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await page.locator('.held').getByRole('button', { name: /Anuluj/ }).click()
+  await expect(page.locator('.held')).toHaveCount(0)
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await expect(page.locator('.held')).toHaveCount(1)
+  await confirmHeld(page)
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: w trakcie pytania o C ponownie B i zatwierdzone C – obie sprawy zamknięte, bez kart', async ({ page }) => {
+  await cAsks(page)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await confirmHeld(page)
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: w trakcie pytania o C ponownie B, z nowej karty B zatwierdzona poprawka D, potem „Anuluj” C – obie sprawy zamknięte, karta B nie wraca', async ({ page }) => {
+  await cAsks(page)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await fixFrom(page, 'b.csv', 'd.csv', GOOD)
+  await expect(page.locator('.held')).toHaveCount(2)
+  await confirmHeld(page)
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed'])
+  await expect(page.locator('.held')).toHaveCount(1)
+  await page.locator('.held').getByRole('button', { name: /Anuluj/ }).click()
+  await expect(page.locator('.held')).toHaveCount(0)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: w trakcie pytania o C ponownie A, „Anuluj” C, potem C z karty B – obie sprawy zamknięte, bez kart', async ({ page }) => {
+  await cAsks(page)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect(page.locator('[data-row-fail="a.csv"]')).toHaveCount(1)
+  await page.locator('.held').getByRole('button', { name: /Anuluj/ }).click()
+  await expect(page.locator('[data-row-fail]')).toHaveCount(2)
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await expect(page.locator('.held')).toHaveCount(1)
+  await confirmHeld(page)
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
