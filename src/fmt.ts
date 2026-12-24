@@ -33,3 +33,5 @@ export const sign = (v: number | null | undefined) => (v === null || v === undef
 
 /** Kwota w walucie obcej, np. „12 345,67 USD”. */
 export const inCcy = (v: number | null | undefined, ccy: string) => (none(v) ? '—' : `${fmt(nf2, zero(v))} ${ccy}`)
+/** Kwota skrócona na osie i końce wykresów: „1,25 mln”, „45 tys.”, „900”. */
+export const moneyShort = (v: number) => Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(2).replace('.', ',')} mln` : Math.abs(v) >= 1e4 ? `${Math.round(v / 1e3)} tys.` : `${Math.round(v)}`

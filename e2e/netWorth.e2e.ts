@@ -23,3 +23,15 @@ test('bez wpisów majątku karty nie ma; z wpisami: suma, składniki, dostępne 
   await card.getByRole('link', { name: /Oszczędności, nieruchomości/ }).click()
   await expect(page.locator('#oszczednosci')).toBeInViewport()
 })
+
+test('zmiana od początku roku i wykres liczą się tylko od dnia, od którego znane są wszystkie składniki', async ({ page }) => {
+  const year = +localIso(0).slice(0, 4)
+  await start(page, { accounts: [acc(1, 'Alfa')], tx: [tx('Test|1', `${year - 2}-03-03`, 'DEPOSIT', { amount: 10000 })] })
+  await seed(page, { wealth: [saving('a', 'Poduszka', 0, { balances: [{ date: `${year - 2}-05-01`, amount: 20000 }, { date: localIso(0), amount: 25000 }] })] })
+  const history = page.locator('[data-networth-history]')
+  await expect(history).toContainText('Od początku roku')
+  await expect(history.locator('[data-networth-change]')).toHaveText('+5000,00 zł')
+  await expect(history.locator('svg')).toBeVisible()
+  await seed(page, { wealth: [saving('b', 'Nowe konto', 1000, { balances: [{ date: localIso(0), amount: 1000 }] })] })
+  await expect(history).toContainText('z co najmniej dwóch dni')
+})
