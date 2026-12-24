@@ -6,8 +6,9 @@ import { db, localCounts, wipe, getMeta, setMeta } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
-import { BackupInfo } from '../ui/Backup'
+import { BackupInfo, openEncryptedBackup } from '../ui/Backup'
 import { CommitNumber } from '../ui/CommitNumber'
+import { isEncryptedBackup } from '../core/backupCrypto'
 import { checkBackup, validFxRate, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
 import { TX_PL, WRAPPERS, type Account } from '../core/types'
@@ -136,6 +137,10 @@ export function BackupPicker({ label, onPick }: { label: string; onPick: (r: Res
       const f = e.target.files?.[0]; e.target.value = ''; if (!f) return
       let d: unknown
       try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
+      // A11: kopia zaszyfrowana hasłem – pytanie o hasło, dalej zwykła kontrola i podgląd jak dla kopii bez hasła
+      if (isEncryptedBackup(d)) {
+        try { const text = await openEncryptedBackup(d, f.name); if (text === null) return; d = JSON.parse(text) } catch (x: any) { alert(String(x?.message ?? x) + ' Dane na urządzeniu bez zmian.'); return }
+      }
       try { onPick({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
     }} /></label>)
 }
