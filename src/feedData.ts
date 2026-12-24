@@ -30,8 +30,30 @@ export function loadIndex() {
   })())
 }
 
+export const badKey = (id: string, date: string) => `${id}§${date}`
+/** Szereg z pliku notowań bez kursów oznaczonych przez użytkownika jako błędne. */
+export async function loadSeries(id: string): Promise<Series | null> {
+  const [s, bad] = await Promise.all([rawSeries(id), getMeta<string[]>('badQuotes', [])])
+  return s && bad.length ? { ...s, points: s.points.filter(p => !bad.includes(badKey(s.id, p.date))) } : s
+}
+
+/** Ukrywa kurs: także zapisaną cenę bieżącą, jeśli pochodzi z tego punktu. Zwraca cofnięcie. */
+export async function markBadQuote(id: string, date: string, symbols: string[]) {
+  const key = badKey(id, date)
+  await setMeta('badQuotes', [...new Set([...(await getMeta<string[]>('badQuotes', [])), key])])
+  const last = (await loadSeries(id))?.points.at(-1)
+  const before = (await db.prices.bulkGet(symbols)).filter((c): c is Price => !!c && c.source === FEED_PRICE_SOURCE && c.asOf.slice(0, 10) === date)
+  if (last && before.length) await db.prices.bulkPut(before.map(c => ({ ...c, price: last.value, asOf: last.date })))
+  return async () => { await restoreQuote(key); if (before.length) await db.prices.bulkPut(before) }
+}
+export async function restoreQuote(key: string) {
+  await setMeta('badQuotes', (await getMeta<string[]>('badQuotes', [])).filter(k => k !== key))
+  // cena bieżąca wróci z pliku przy tym samym odświeżeniu, jeśli przywrócony kurs jest najnowszy
+  synced.clear()
+}
+
 /** Szereg z pliku notowań; offline – ostatnia zapisana kopia. */
-export function loadSeries(id: string): Promise<Series | null> {
+function rawSeries(id: string): Promise<Series | null> {
   let p = mem.get(id)
   if (!p) {
     p = (async () => {

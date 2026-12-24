@@ -1,7 +1,7 @@
 /** Dane rynkowe i historia wartości rachunków (wydzielone z pulpitu, używa ich też karta majątku netto). */
 import { useEffect, useMemo, useState } from 'react'
-import type { Model } from '../model'
-import { setMeta } from '../db'
+import { useLive, type Model } from '../model'
+import { getMeta, setMeta } from '../db'
 import type { Tx, Valuation } from '../core/types'
 import type { Series } from '../core/sources/types'
 import { loadInflation, loadSeries, seriesFor } from '../feedData'
@@ -18,6 +18,8 @@ import { dayPl } from './LineChart'
 export function useMarket(m: Model, bench: 'SP500' | 'WIG20TR' | 'HICP', keep: (a: string) => boolean) {
   const [data, setData] = useState<{ prices: Map<string, Series>; bench: Series | null } | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // oznaczenie kursu jako błędnego (i cofnięcie) przelicza notowania od nowa
+  const bad = (useLive(() => getMeta<string[]>('badQuotes', [])) ?? []).join()
   const symbols = useMemo(() => [...new Set(m.tx.filter(t => keep(t.account)).map(t => t.symbol).filter(Boolean) as string[])].sort(), [m.tx, keep])
   useEffect(() => {
     let live = true
@@ -36,7 +38,7 @@ export function useMarket(m: Model, bench: 'SP500' | 'WIG20TR' | 'HICP', keep: (
       if (live) setData({ prices, bench: b })
     })().catch(e => live && setErr(String(e?.message ?? e)))
     return () => { live = false }
-  }, [symbols.join(), bench])
+  }, [symbols.join(), bench, bad])
   return { data, err }
 }
 
