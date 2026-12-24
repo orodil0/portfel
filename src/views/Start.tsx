@@ -48,7 +48,7 @@ interface RowFail { file: string; rows: string[] }
 type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld | ManualHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = [], fails: RowFail[] = []
-  const subs = new Set<() => void>()
+  const subs = new Set<() => void>(), replaces = new Map<string, string>()
   let snap = { lines, busy, held, fails }
   const emit = () => { snap = { lines, busy, held, fails }; subs.forEach(f => f()) }
   return {
@@ -59,7 +59,16 @@ const importLog = (() => {
     fail: (f: RowFail) => { fails = [...fails.filter(x => x.file !== f.file), f]; emit() },
     clearFails: (names?: string[]) => { fails = names ? fails.filter(x => !names.includes(x.file)) : []; emit() },
     hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
-    release: (h: Held, line: string) => { held = held.filter(x => x !== h); lines = [...lines, line]; emit() },
+    /** #230: poprawiony plik wskazany z komunikatu o błędzie – wpis „cały plik” zamyka się także wtedy, gdy import najpierw pyta o rachunek, układ kolumn albo zastąpienie. */
+    replacing: (file: string, failed: string) => { replaces.set(file, failed) },
+    release: (h: Held, line: string) => {
+      held = held.filter(x => x !== h); lines = [...lines, line]; emit()
+      // ⏸ = import nadal czeka na decyzję (to samo powiązanie obowiązuje dalej); ✓ zamyka sprawę, każdy inny wynik ją zostawia
+      const failed = replaces.get(h.file.name)
+      if (failed === undefined || line.startsWith('⏸')) return
+      replaces.delete(h.file.name)
+      if (line.startsWith('✓')) void import('../importer').then(imp => imp.closeWholeFile(failed)).catch(() => {})
+    },
   }
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
@@ -81,6 +90,8 @@ async function importFiles(picked: File[], replaces?: string) {
   for (const [i, f] of files.entries()) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))); if (replaces) await imp.closeWholeFile(replaces).catch(() => {}) } catch (e: any) {
+      // wstrzymany import poprawionego pliku: sprawa zamknie się po jego zapisaniu
+      if (replaces && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f.name, replaces)
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }

@@ -140,3 +140,21 @@ test('„Usuń wszystkie dane” leży w osobnej karcie na końcu i wymaga wpisa
   expect(dialogs).toBe(0)
   expect(await read(page, 'tx').catch(() => [])).toHaveLength(0)
 })
+
+test('#230: poprawiony plik wskazany z komunikatu pyta o rachunek – po zapisaniu operacji sprawa błędnego pliku się zamyka', async ({ page }) => {
+  await start(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'zly.csv', text: BAD }])
+  const fail = page.locator('[data-row-fail="zly.csv"]')
+  await expect(fail).toBeVisible()
+  await fail.locator('[data-fixed-file]').setInputFiles({ name: 'dobry.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  const held = page.locator('.held').first()
+  await expect(held).toBeVisible()
+  // pytanie o rachunek: nic nie zapisano, sprawa nadal otwarta
+  expect(await read(page, 'tx')).toHaveLength(0)
+  expect((await read(page, 'issues')).map(i => i.status)).toEqual(['open'])
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(async () => (await read(page, 'issues')).map(i => i.status)).toEqual(['fixed'])
+  expect((await read(page, 'issues'))[0].history.at(-1).why).toBe('poprawione: ponowny import nie zgłasza problemu')
+})

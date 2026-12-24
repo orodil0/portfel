@@ -32,7 +32,9 @@ export function parsePkoOrders(text: string): PkoOrders {
   clean(text).split('\n').forEach((line, i) => {
     if (i === 0 || !line.trim()) return
     const c = line.split(';').map(s => s.trim())
-    const bad = (reason: string) => problems.push({ where: `linia ${i + 1}`, raw: line.trim(), reason, level: 'error' })
+    // #230: data z kolumny „Ważność”, gdy da się ją odczytać – bez niej ponowny import nie potrafi stwierdzić, że obejmuje ten wiersz
+    const when = c.length === HEAD.length ? /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(c[HEAD.length - 1]) : null
+    const bad = (reason: string) => problems.push({ where: `linia ${i + 1}`, raw: line.trim(), reason, level: 'error', ...(when ? { date: `${when[3]}-${when[2]}-${when[1]}` } : {}) })
     if (c.length !== HEAD.length) return bad(`wiersz ma ${c.length} pól zamiast ${HEAD.length}`)
     const [id, symbol, , ccy, side, qtyS, doneS, kind, limitS, limitCcy, state, valid] = c
     const qty = plNum(qtyS), done = plNum(doneS)
