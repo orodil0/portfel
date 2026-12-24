@@ -7,6 +7,19 @@ const DATA = {
   tx: [tx('Test|1', '2025-01-02', 'DEPOSIT', { amount: 500000 }), ...SYMS.map((s, i) => tx('Test|1', '2025-02-03', 'BUY', { symbol: s, quantity: 10 + i, price: 100 }))],
   prices: SYMS.map((s, i) => ({ symbol: s, price: 100 + 5 * i, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' })),
 }
+// wiersz na środek ekranu: kliknięcie nie wymaga wtedy przewinięcia przez Playwright (przycisk nie jest pod przyklejonym paskiem)
+const center = (row: import('@playwright/test').Locator) => row.evaluate(e => e.scrollIntoView({ block: 'center', behavior: 'instant' }))
+// miarą „strona się nie przewija” jest położenie wiersza na ekranie: scrollY może się zmienić, gdy karta wyżej (mapa) dorysuje się później, a przeglądarka utrzyma widok w miejscu
+const topOf = (row: import('@playwright/test').Locator) => row.evaluate(e => e.getBoundingClientRect().top)
+// układ ustalony: animacje kart skończone i wysokość strony stoi – inaczej Playwright, czekając na nieruchomy przycisk, sam przewija stronę przed kliknięciem
+const settled = (page: import('@playwright/test').Page) => page.evaluate(async () => {
+  for (let h = -1, same = 0; same < 3;) {
+    await Promise.all(document.getAnimations().map(a => a.finished.catch(() => null)))
+    await new Promise(r => setTimeout(r, 100))
+    const now = document.documentElement.scrollHeight
+    same = now === h ? same + 1 : 0; h = now
+  }
+})
 const rect = (page: import('@playwright/test').Page, sel: string) => page.locator(sel).first().evaluate(e => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom } })
 
 for (const width of [1024, 1440]) test(`${width} px: „Popraw” otwiera szczegóły obok listy, strona się nie przewija, lista zostaje z najważniejszymi kolumnami`, async ({ page }) => {
@@ -16,13 +29,14 @@ for (const width of [1024, 1440]) test(`${width} px: „Popraw” otwiera szczeg
   const table = page.locator('#pozycje table.positions')
   await expect(table.locator('thead th:visible')).toHaveCount(10)
   const row = table.locator('tr[data-walor="FFF.PL"]')
-  await row.scrollIntoViewIfNeeded()
-  const y = await page.evaluate(() => window.scrollY)
+  await settled(page)
+  await center(row)
+  const y = await topOf(row)
   await row.getByRole('button', { name: 'Popraw' }).click()
   const detail = page.getByRole('complementary', { name: 'Szczegóły pozycji' })
   await expect(detail.getByRole('heading', { name: 'Popraw pozycję' })).toBeVisible()
   await expect(detail).toContainText('FFF.PL')
-  expect(await page.evaluate(() => window.scrollY)).toBe(y)
+  expect(Math.abs(await topOf(row) - y)).toBeLessThanOrEqual(2)
   // lista widoczna obok, zwężona do czterech kolumn; wybrany wiersz wyróżniony
   await expect(table.locator('thead th:visible')).toHaveText([/Walor/, /Wartość/, /Zysk niezrealizowany/, /Zysk %/])
   await expect(row).toHaveClass(/sel/)
@@ -34,10 +48,12 @@ for (const width of [1024, 1440]) test(`${width} px: „Popraw” otwiera szczeg
   await expect(detail).toBeInViewport()
   // inna pozycja podmienia szczegóły bez przewijania strony
   const other = table.locator('tr[data-walor="GGG.PL"]')
-  const y2 = await page.evaluate(() => window.scrollY)
+  await settled(page)
+  await center(other)
+  const y2 = await topOf(other)
   await other.getByRole('button', { name: 'Popraw' }).click()
   await expect(detail).toContainText('GGG.PL')
-  expect(await page.evaluate(() => window.scrollY)).toBe(y2)
+  expect(Math.abs(await topOf(other) - y2)).toBeLessThanOrEqual(2)
   await detail.getByRole('button', { name: 'Zamknij' }).click()
   await expect(detail).toHaveCount(0)
   await expect(table.locator('thead th:visible')).toHaveCount(10)

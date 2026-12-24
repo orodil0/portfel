@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom'
 import { dividendPayback } from '../core/dividendPayback'
 import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
 import { db, getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
@@ -267,6 +267,13 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
   // 17b: na szerokim ekranie szczegóły wybranej pozycji stoją obok listy (lista zwęża się do najważniejszych kolumn, strona się nie przewija);
   // na wąskim zastępują listę. Wybór jest w stanie komponentu, więc zmiana szerokości i obrót go nie gubią.
   const wide = useWide()
+  // otwarcie szczegółów zwęża listę (nagłówek karty i wiersze zmieniają wysokość) – kliknięty wiersz zostaje w tym samym miejscu ekranu
+  const held = useRef<{ row: HTMLElement; top: number } | null>(null)
+  const pick = (key: string, e: { currentTarget: HTMLElement }) => { const row = e.currentTarget.closest('tr'); held.current = row ? { row, top: row.getBoundingClientRect().top } : null; setEditing(key) }
+  useLayoutEffect(() => {
+    const h = held.current; held.current = null
+    if (h && wide && h.row.isConnected) window.scrollBy({ top: h.row.getBoundingClientRect().top - h.top, behavior: 'instant' })
+  }, [editing, wide])
   const detail = open ? <PositionEditor m={m} parts={open.parts} onDone={() => setEditing(null)} /> : null
   if (detail && !wide) return detail
   return (
@@ -283,7 +290,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
             <ExpandRow key={a.key} data-walor={a.name} className={a.key === editing ? 'sel' : undefined} name={<>{a.name} · {zl(a.value)}</>}
               summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
               desk={<><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
-                <div><button className="small" onClick={() => setEditing(a.key)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
+                <div><button className="small" onClick={e => pick(a.key, e)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
               <td className="small l" data-label="Rachunek">{a.labels.join(', ')} · {h.wrapper}</td>
               <td className="r" data-label="Ilość">{group ? `${a.symbols.length} ${a.symbols.length === 1 ? 'seria' : 'serii'}` : qty(a.quantity)}</td>
               <td className="r" data-label="Kurs">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
@@ -296,7 +303,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="phone-only small">
                 <div>Źródło ceny: {a.parts.length === 1 ? source(h) : [...new Set(a.parts.map(source))].join(', ')}</div>
                 {lots(a.parts).length > 0 && <div>Partie zakupu:{lots(a.parts).map((l, i) => <div key={i} className="muted">{date(l.date)} · {qty(l.qty)} szt.{l.label && ` · ${l.label}`}</div>)}</div>}
-                <button className="small" onClick={() => setEditing(a.key)}>Popraw</button></td>
+                <button className="small" onClick={e => pick(a.key, e)}>Popraw</button></td>
             </ExpandRow>) })}
           {cash.length > 0 && <ExpandRow id="wolne-srodki" name={<>Wolne środki · {zl(cashTotal)}</>} summary={share(cashTotal)}
             desk={<><b>Wolne środki</b>{cash.length > 1 && <div><button className="small" aria-expanded={cashOpen} onClick={() => setCashOpen(o => !o)}>{cashOpen ? 'Zwiń' : `Szczegóły (${cash.length})`}</button></div>}</>}>
