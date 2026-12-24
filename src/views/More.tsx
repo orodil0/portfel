@@ -8,8 +8,6 @@ import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
 import { checkBackup, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
-import { diffBackup, type BackupDiff, type DiffSample, type DiffTx } from '../core/backupDiff'
-import { dateRange } from '../ui/labels'
 import { useLive, type Model } from '../model'
 import { TX_PL, WRAPPERS, type Account } from '../core/types'
 import { zl, date } from '../fmt'
@@ -21,6 +19,8 @@ import type { Performance } from '../core/performance'
 import { YEAR, addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
 import { localDay } from '../core/day'
+import { diffBackup, type BackupDiff, type DiffSample, type DiffTx } from '../core/backupDiff'
+import { dateRange } from '../ui/labels'
 
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
