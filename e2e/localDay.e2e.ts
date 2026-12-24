@@ -35,6 +35,7 @@ for (const c of CASES) {
     await tab(page, /Majątek/)
     await line.getByRole('button', { name: 'Aktualizuj saldo' }).click()
     await line.getByLabel(/Nowe saldo/).fill('160')
+    page.once('dialog', d => void d.accept()) // #202: zastąpienie salda z tego samego dnia wymaga potwierdzenia
     await line.getByRole('button', { name: 'Zapisz saldo' }).click()
     await expect(page.locator('#oszczednosci [data-kpi=dostepne]')).toContainText('160,00 zł')
     expect((await read(page, 'wealth'))[0].balances).toEqual([want[0], { date: c.today, amount: 160 }])

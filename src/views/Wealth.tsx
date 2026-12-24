@@ -70,6 +70,9 @@ function BalanceForm({ s, onDone }: { s: Saving; onDone: () => void }) {
       const a = num(amount)
       if (a === undefined || !(a >= 0)) throw new Error('Podaj saldo (liczba nie mniejsza od zera).')
       if (!asOf || asOf > today()) throw new Error('Podaj dzień salda, nie późniejszy niż dzisiaj.')
+      // #202: inna kwota dla dnia, który ma już saldo, zastępuje je bez śladu – najpierw pytamy
+      const old = s.balances.find(b => b.date === asOf)
+      if (old && old.amount !== a && !confirm(`Saldo z ${date(asOf)} już jest: ${inCcy(old.amount, s.currency)}. Zastąpić je kwotą ${inCcy(a, s.currency)}?`)) return
       await setBalance(s.id, { date: asOf, amount: a })
       onDone()
     } catch (e: any) { setErr(e.message) }
