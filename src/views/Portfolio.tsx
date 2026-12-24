@@ -80,9 +80,14 @@ type Layout = { id: string; on: boolean }[]
 export type PortfolioView = 'pulpit' | 'pozycje' | 'analizy'
 const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', networth: 'pulpit', trend: 'pulpit', value: 'pulpit', top: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
   dividends: 'analizy', result: 'analizy', leaders: 'analizy', stocks: 'analizy', fx: 'analizy', structure: 'analizy' }
+type PosMode = 'lista' | 'mapa'
+const POS_MODES: [PosMode, string][] = [['lista', 'Lista'], ['mapa', 'Mapa']]
+const POS_MODE_KEY = 'portfel:pozycje-widok'
+/** Cele odnośników w Pozycjach: która część przełącznika Lista | Mapa je zawiera. */
+const ANCHOR_POS_MODE: Record<string, PosMode> = { pozycje: 'lista', 'wolne-srodki': 'lista', 'popraw-pozycje': 'lista', 'mapa-rachunkow': 'mapa', 'mapa-pozostale': 'mapa' }
 const VIEW_LABEL: Record<PortfolioView, string> = { pulpit: 'Pulpit', pozycje: 'Pozycje', analizy: 'Analizy' }
 /** Cele odnośników, które leżą w sekcjach możliwych do ukrycia. */
-const ANCHOR_SECTION: Record<string, string> = { wynik: 'result', 'przelewy-bez-pary': 'result', 'wplaty-bez-historii': 'result', 'sprzedaz-bez-zakupu': 'result' }
+const ANCHOR_SECTION: Record<string, string> = { pozycje: 'open', 'wolne-srodki': 'open', wynik: 'result', 'przelewy-bez-pary': 'result', 'wplaty-bez-historii': 'result', 'sprzedaz-bez-zakupu': 'result' }
 const DEFAULT_LAYOUT: Layout = SECTIONS.map(([id]) => ({ id, on: true }))
 /** Zapisany układ + sekcje dodane w nowszej wersji (włączone, w miejscu z domyślnego układu). */
 export const mergeLayout = (saved: Layout | null): Layout => {
@@ -135,13 +140,25 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
     window.addEventListener(SHOW_EVENT, show)
     return () => window.removeEventListener(SHOW_EVENT, show)
   }, [])
+  // Pozycje: przełącznik Lista | Mapa – lista (pozycje, sprzedaże) albo mapy (rachunków i wyników); wybór do zamknięcia karty przeglądarki
+  const [posModeRaw, setPosModeRaw] = useState(() => sessionStorage.getItem(POS_MODE_KEY) ?? 'lista')
+  const setPosMode = (v: PosMode) => { sessionStorage.setItem(POS_MODE_KEY, v); setPosModeRaw(v) }
+  const isOn = (id: string) => layout.some(x => x.id === id && x.on)
+  const posSwitch = isOn('map') && (isOn('open') || isOn('closed'))
+  const posMode: PosMode = !posSwitch ? (isOn('map') && !isOn('open') && !isOn('closed') ? 'mapa' : 'lista') : posModeRaw === 'mapa' ? 'mapa' : 'lista'
+  useEffect(() => {
+    // odnośnik do listy albo do mapy przełącza na właściwą część
+    const show = (e: Event) => { const part = ANCHOR_POS_MODE[(e as CustomEvent<string>).detail]; if (part) setPosMode(part) }
+    window.addEventListener(SHOW_EVENT, show)
+    return () => window.removeEventListener(SHOW_EVENT, show)
+  }, [])
   const shown = peek && VIEW_OF[peek.section] === view && !layout.some(x => x.id === peek.section && x.on) ? peek : null
   useEffect(() => { if (shown) (document.getElementById(shown.target) ?? document.getElementById('ukryta-sekcja'))?.scrollIntoView() }, [shown?.target])
   const enable = () => { void setMeta('layout', layout.map(x => x.id === shown!.section ? { ...x, on: true } : x)); setPeek(null) }
   // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela); ukryta sekcja pokazuje się jako podgląd
   const [goto, setGoto] = useState<{ name: string | null } | null>(null)
   useEffect(() => {
-    const on = (e: Event) => { setGoto({ name: (e as CustomEvent<string | null>).detail }); setPeek({ section: 'open', target: 'pozycje' }) }
+    const on = (e: Event) => { setPosMode('lista'); setGoto({ name: (e as CustomEvent<string | null>).detail }); setPeek({ section: 'open', target: 'pozycje' }) }
     window.addEventListener(GOTO_POSITION, on)
     return () => window.removeEventListener(GOTO_POSITION, on)
   }, [])
@@ -154,7 +171,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
     for (const r of rows) r.classList.add('flash')
     const t = setTimeout(() => { for (const r of rows) r.classList.remove('flash'); setGoto(null) }, 2500)
     return () => clearTimeout(t)
-  }, [goto, shown?.section])
+  }, [goto, shown?.section, posMode])
   const capManual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})), capJdg = useLive(() => getMeta('jdg', false))
   const p = performance(m.engine, m.tx, m.holdings, m.fx, keep, undefined, m.reports, m.capital, m.capitalConfirmed)
   const hs = m.holdings.filter(h => keep(h.account))
@@ -167,6 +184,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
   const extra: Record<string, ReactNode> = {
     ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie widoku. Poniżej jej podgląd.</p>
       <button className="primary" onClick={enable}>Włącz</button> <button onClick={() => setPeek(null)}>Zamknij podgląd</button></div>,
+    posmode: <div key="posmode" className="seg" role="group" aria-label="Sposób pokazania pozycji" data-pos-mode>{POS_MODES.map(([k, label]) => <button key={k} className={posMode === k ? 'on' : ''} aria-pressed={posMode === k} onClick={() => setPosMode(k)}>{label}</button>)}</div>,
     networth: <NetWorthCard key="networth" m={m} />,
     result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
     top: <TopPositionsCard hs={hs} bondsApart={bondsApart} />,
@@ -211,8 +229,8 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
         <ExtSlot name="dashboardTile" scope={scope} />
       </>}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}
-        sections={[...layout.filter(x => x.on && VIEW_OF[x.id] === view).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
-      {view === 'pozycje' && <ReportStates m={m} keep={keep} perf={p} />}
+        sections={[...(view === 'pozycje' && posSwitch ? ['posmode'] : []), ...layout.filter(x => x.on && VIEW_OF[x.id] === view && (view !== 'pozycje' || (x.id === 'map') === (posMode === 'mapa'))).map(x => x.id), ...(shown ? ['ukryta', shown.section] : [])]} extra={extra} />
+      {view === 'pozycje' && posMode === 'lista' && <ReportStates m={m} keep={keep} perf={p} />}
       {view === 'pulpit' && m.fxErrors.length > 0 && <div className="card muted small">{m.fxErrors.map((e, i) => <div key={i}>⚠ {e}</div>)}</div>}
     </>
   )

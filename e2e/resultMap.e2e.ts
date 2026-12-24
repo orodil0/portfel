@@ -12,7 +12,7 @@ const map = (page: import('@playwright/test').Page) => page.locator('.treemap.re
 for (const width of [320, 390, 1440]) test(`${width} px: żaden widoczny napis w kafelku nie jest ucięty od dołu`, async ({ page }) => {
   await page.setViewportSize({ width, height: 900 })
   await start(page, DATA)
-  await tab(page, /Pozycje/)
+  await tab(page, /Mapa/)
   await expect(map(page).locator('.tile')).toHaveCount(10)
   const cut = await map(page).locator('.tile').evaluateAll(tiles => tiles.flatMap(t => {
     const box = t.getBoundingClientRect()
@@ -23,7 +23,7 @@ for (const width of [320, 390, 1440]) test(`${width} px: żaden widoczny napis w
 
 test('mysz: najechanie pokazuje szczegóły w granicach mapy, kliknięcie przewija do pozycji i ją wyróżnia', async ({ page }) => {
   await start(page, DATA)
-  await tab(page, /Pozycje/)
+  await tab(page, /Mapa/)
   const tile = map(page).locator('.tile').last()
   await tile.scrollIntoViewIfNeeded()
   await tile.hover()
@@ -43,7 +43,7 @@ test.describe('dotyk', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
   test('pierwsze dotknięcie pokazuje szczegóły, przycisk prowadzi do pozycji; ukryta sekcja pokazuje podgląd', async ({ page }) => {
     await start(page, DATA)
-    await tab(page, /Pozycje/)
+    await tab(page, /Mapa/)
     await page.getByRole('button', { name: 'Układ widoku' }).click()
     await page.getByLabel(/Aktualne pozycje/).click()
     await expect(page.locator('#pozycje')).toHaveCount(0)
