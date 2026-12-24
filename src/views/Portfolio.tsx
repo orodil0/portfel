@@ -463,36 +463,35 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
 
 function FxExposure({ m, keep, cash }: { m: Model; keep: (a: string) => boolean; cash: Performance['cash'] }) {
   const [shock, setShock] = useState(-10)
-  const rows = currencyExposure(m.engine, m.holdings, cash, m.fx, keep)
-  const actual = useSort(rows, { waluta: r => r.currency, wartosc: r => r.value, udzial: r => r.share, od: r => r.sinceBuy })
-  const scen = useSort(rows, { waluta: r => r.currency, szok: r => r.currency === 'PLN' ? null : r.value * shock / 100 })
-  const foreign = rows.filter(r => r.currency !== 'PLN')
+  const { rows, bought } = currencyExposure(m.engine, m.holdings, cash, m.fx, keep)
+  const actual = useSort(bought, { waluta: r => r.currency, od: r => r.sinceBuy })
+  const scen = useSort(rows, { waluta: r => r.currency, wartosc: r => r.value, udzial: r => r.share, szok: r => r.currency === 'PLN' ? null : r.value * shock / 100 })
   const total = rows.reduce((s, r) => s + r.value, 0)
-  const hit = foreign.reduce((s, r) => s + r.value * shock / 100, 0)
-  const since = foreign.reduce((s, r) => s + (r.sinceBuy ?? 0), 0)
+  const hit = rows.filter(r => r.currency !== 'PLN').reduce((s, r) => s + r.value * shock / 100, 0)
+  const since = bought.reduce((s, r) => s + r.sinceBuy, 0)
   return (
     <div className="card">
       <h3>Waluty i wpływ kursów</h3>
       <section aria-label="Faktyczny wpływ kursu od zakupu"><h4>Faktyczny wpływ kursu od zakupu</h4>
-        <div className="scroll"><table className="t">
-          <thead><tr>{actual.th('waluta', 'Waluta')}{actual.th('wartosc', 'Wartość', 'r')}{actual.th('udzial', 'Udział', 'r')}{actual.th('od', 'Wpływ kursu od zakupu', 'r')}</tr></thead>
+        {bought.length === 0 ? <p className="small muted">Brak pozycji kupionych w walucie obcej.</p> : <div className="scroll"><table className="t">
+          <thead><tr>{actual.th('waluta', 'Waluta zakupu')}{actual.th('od', 'Wpływ kursu od zakupu', 'r')}</tr></thead>
           <tbody>{actual.rows.map(r => (
-            <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
-              <td className={'r ' + sign(r.sinceBuy)}>{r.sinceBuy === null ? '—' : zl(r.sinceBuy)}</td></tr>))}</tbody>
-          <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
-        </table></div>
-        <p className="small muted">Liczone dla pozycji kupionych w walucie obcej: koszt w walucie × (kurs dziś − kurs z dnia zakupu). Dla wolnych środków w walutach go nie liczymy.</p>
+            <tr key={r.currency}><td><b>{r.currency}</b></td><td className={'r ' + sign(r.sinceBuy)}>{zl(r.sinceBuy)}</td></tr>))}</tbody>
+          <tfoot><tr><th>Razem</th><th className={'r ' + sign(since)}>{zl(since)}</th></tr></tfoot>
+        </table></div>}
+        <p className="small muted">Grupowanie według waluty, w której kupiono: koszt w walucie × (kurs dziś − kurs z dnia zakupu). Dla wolnych środków w walutach go nie liczymy.</p>
       </section>
       <section aria-label="Scenariusz zmiany kursów"><h4>Scenariusz: gdyby kurs zmienił się o {shock > 0 ? '+' : ''}{shock}%</h4>
         <label>Zmiana kursów walut obcych do złotego
           <input type="range" min={-30} max={30} step={5} value={shock} onChange={e => setShock(+e.target.value)} /></label>
         <div className="scroll"><table className="t">
-          <thead><tr>{scen.th('waluta', 'Waluta')}{scen.th('szok', 'Zmiana wartości', 'r')}</tr></thead>
+          <thead><tr>{scen.th('waluta', 'Ekspozycja')}{scen.th('wartosc', 'Wartość', 'r')}{scen.th('udzial', 'Udział', 'r')}{scen.th('szok', 'Zmiana wartości', 'r')}</tr></thead>
           <tbody>{scen.rows.map(r => (
-            <tr key={r.currency}><td><b>{r.currency}</b></td><td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td></tr>))}</tbody>
-          <tfoot><tr><th>Razem</th><th className={'r ' + sign(hit)}>{zl(hit)}</th></tr></tfoot>
+            <tr key={r.currency}><td><b>{r.currency}</b></td><td className="r">{zl(r.value)}</td><td className="r">{r.share.toFixed(2).replace('.', ',')}%</td>
+              <td className={'r ' + sign(r.currency === 'PLN' ? 0 : r.value * shock / 100)}>{r.currency === 'PLN' ? '—' : zl(r.value * shock / 100)}</td></tr>))}</tbody>
+          <tfoot><tr><th>Razem</th><th className="r">{zl(total)}</th><th></th><th className={'r ' + sign(hit)}>{zl(hit)}</th></tr></tfoot>
         </table></div>
-        <p className="small muted">Wartość według ekspozycji ekonomicznej: ETF na S&P 500 kupiony za złote to nadal ekspozycja na USD. Scenariusz zakłada, że ceny w walutach się nie zmieniają.</p>
+        <p className="small muted">Grupowanie według ekspozycji ekonomicznej: ETF na S&P 500 kupiony za złote to nadal ekspozycja na USD. Scenariusz zakłada, że ceny w walutach się nie zmieniają.</p>
       </section>
     </div>)
 }

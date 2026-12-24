@@ -63,16 +63,16 @@ export interface CurrencyRow {
   share: number
   /** Zmiana wartości portfela, gdy kurs waluty do złotego zmieni się o −10%. */
   minus10: number
-  /** Wpływ zmiany kursu od zakupu na pozycje kupione w tej walucie (cena w walucie bez zmian, inny kurs). null – brak takich pozycji. */
-  sinceBuy: number | null
 }
+/** #218: wpływ zmiany kursu od zakupu – grupowany według waluty, w której kupiono, niezależnie od ekspozycji. */
+export interface BoughtRow { currency: string; sinceBuy: number }
 
 /**
  * Ekspozycja walutowa i wpływ kursu.
- * - wartość: pozycje według waluty ekspozycji z klasyfikacji + wolne środki według waluty,
- * - wpływ od zakupu: dla pozycji notowanych w walucie obcej = koszt w walucie × (kurs dziś − kurs zakupu).
+ * - `rows`: wartość pozycji według waluty ekspozycji z klasyfikacji + wolne środki według waluty,
+ * - `bought`: według waluty zakupu, dla pozycji kupionych w walucie obcej = koszt w walucie × (kurs dziś − kurs zakupu).
  */
-export function currencyExposure(engine: TaxEngine, holdings: (Holding & { exposure: string })[], cash: { currency: string; pln: number }[], fx: FX, keep: (a: string) => boolean, today = new Date().toISOString()): CurrencyRow[] {
+export function currencyExposure(engine: TaxEngine, holdings: (Holding & { exposure: string })[], cash: { currency: string; pln: number }[], fx: FX, keep: (a: string) => boolean, today = new Date().toISOString()): { rows: CurrencyRow[]; bought: BoughtRow[] } {
   const val = new Map<string, number>(), since = new Map<string, number>()
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
   for (const h of holdings) if (keep(h.account) && h.value !== null) add(val, h.exposure || 'PLN', h.value)
@@ -87,6 +87,6 @@ export function currencyExposure(engine: TaxEngine, holdings: (Holding & { expos
     }
   }
   const total = [...val.values()].reduce((s, v) => s + v, 0)
-  return [...val].map(([currency, value]) => ({ currency, value, share: total ? (value / total) * 100 : 0, minus10: currency === 'PLN' ? 0 : -0.1 * value,
-    sinceBuy: since.has(currency) ? since.get(currency)! : null })).sort((a, b) => b.value - a.value)
+  return { rows: [...val].map(([currency, value]) => ({ currency, value, share: total ? (value / total) * 100 : 0, minus10: currency === 'PLN' ? 0 : -0.1 * value })).sort((a, b) => b.value - a.value),
+    bought: [...since].map(([currency, sinceBuy]) => ({ currency, sinceBuy })).sort((a, b) => Math.abs(b.sinceBuy) - Math.abs(a.sinceBuy)) }
 }

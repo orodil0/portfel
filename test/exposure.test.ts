@@ -30,12 +30,22 @@ describe('pozycje zamknięte i waluty', () => {
   })
   it('ekspozycja i wpływ kursu od zakupu', () => {
     const hs = [{ account: 'B|1', value: 450, exposure: 'USD' }, { account: 'B|1', value: 603, exposure: 'PLN' }] as any
-    const rows = currencyExposure(engine, hs, [{ currency: 'USD', pln: 45 }], fx, () => true, '2026-01-02')
+    const { rows, bought } = currencyExposure(engine, hs, [{ currency: 'USD', pln: 45 }], fx, () => true, '2026-01-02')
     const usd = rows.find(r => r.currency === 'USD')!
     expect(usd.value).toBe(495)
     expect(usd.minus10).toBeCloseTo(-49.5)
     // 100 USD kupione po kursie zakupu, dziś 4,5
-    expect(usd.sinceBuy).toBeCloseTo(100 * 4.5 - 100 * fx.rate('USD', '2025-05-03'))
+    expect(bought.find(r => r.currency === 'USD')!.sinceBuy).toBeCloseTo(100 * 4.5 - 100 * fx.rate('USD', '2025-05-03'))
+  })
+  it('#218: wpływ od zakupu według waluty zakupu – nie zależy od ekspozycji ani od gotówki w tej walucie; filtr rachunku', () => {
+    const since = (exposure: string, cash: { currency: string; pln: number }[], keep = (_: string) => true) =>
+      currencyExposure(engine, [{ account: 'B|1', value: 450, exposure }] as any, cash, fx, keep, '2026-01-02').bought
+    const want = since('USD', [])
+    expect(want.map(r => r.currency)).toEqual(['USD'])
+    expect(want[0].sinceBuy).toBeCloseTo(100 * 4.5 - 100 * fx.rate('USD', '2025-05-03'))
+    expect(since('PLN', [])).toEqual(want) // ekspozycja w innej walucie niż zakup
+    expect(since('EUR', [{ currency: 'USD', pln: 45 }])).toEqual(want)
+    expect(since('USD', [], () => false)).toEqual([])
   })
   it('rynek i branża', () => {
     expect(classify('PKOBP', 'mBank', 'PLN')).toMatchObject({ market: 'WIG20', sector: 'Banki' })
