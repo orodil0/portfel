@@ -182,6 +182,160 @@ export interface HostFxRate {
   day: string | null
 }
 
+/** OKI w roku: limity zwolnienia, bieżąca wartość na rachunkach OKI i wolne miejsce w limitach. Od wersji 1.1. */
+export interface HostOki {
+  year: number
+  /** OKI obowiązuje w tym roku (przepisy od 2027 r.). */
+  active: boolean
+  /** Łączny limit zwolnienia (średnia roczna wartość) i w jego ramach limit części bezpiecznej, zł. */
+  exemptLimit: number
+  safeLimit: number
+  /** Bieżąca wartość na rachunkach OKI według kwalifikacji aplikacji (z poprawkami użytkownika), zł. Pozycje bez ceny pominięte. */
+  investment: number
+  safe: number
+  nonQualifying: number
+  /** Wolne miejsce w limicie części inwestycyjnej i bezpiecznej przy bieżącej wartości, zł. */
+  freeInvestment: number
+  freeSafe: number
+  /** Stawka podatku od wartości ponad limit w tym roku (ułamek, np. 0,0085). */
+  taxRate: number
+  /** Podstawa i roczny podatek przy bieżącej wartości (szacunek aplikacji). */
+  taxBase: number
+  tax: number
+}
+
+/** Bieżąca cena waloru – także takiego, którego nie ma na żadnym rachunku. Od wersji 1.1. */
+export interface HostQuote {
+  symbol: string
+  price: number
+  currency: string
+  /** Data ceny (ISO albo RRRR-MM-DD). */
+  asOf: string
+  /** 'app' = cena z aplikacji (raport, wpis ręczny, ostatnie odświeżenie); 'feed' = ostatnie zamknięcie z pliku notowań. */
+  source: 'app' | 'feed'
+  classification: HostClassification
+  /** Kwalifikacja do OKI według aplikacji. */
+  okiKind: 'inwestycyjne' | 'bezpieczne' | 'niekwalifikowane'
+}
+
+/** Oszczędności poza rachunkami inwestycyjnymi (konto, lokata, gotówka). Od wersji 1.1. */
+export interface HostSaving {
+  id: string
+  name: string
+  /** Rodzaj wpisu, np. „lokata”, „konto oszczędnościowe”. */
+  type: string
+  bank: string | null
+  currency: string
+  /** Bieżące saldo w walucie wpisu i dzień, z którego pochodzi. */
+  amount: number
+  asOf: string | null
+  /** Saldo w zł; null bez kursu waluty (wpis jest wtedy poza sumami). */
+  pln: number | null
+  /** Lokata przed terminem – środki niedostępne od ręki. */
+  locked: boolean
+  /** Dzień końca lokaty. */
+  until: string | null
+  /** Oprocentowanie roczne w procentach (5 = 5%); null, gdy nie wpisano. */
+  ratePct: number | null
+  /** Szacunek odsetek za rok po podatku, zł; null bez oprocentowania albo kursu. */
+  interestNetYearPln: number | null
+}
+
+/** Rata z harmonogramu zobowiązania, w walucie zobowiązania. */
+export interface HostInstallment {
+  date: string
+  payment: number
+  interest: number
+  capital: number
+}
+
+/** Zobowiązanie (kredyt, pożyczka, limit). Od wersji 1.1. */
+export interface HostLoan {
+  id: string
+  name: string
+  type: string
+  currency: string
+  /** Bieżące saldo w walucie zobowiązania (wartość dodatnia). */
+  balance: number
+  pln: number | null
+  /** Bieżące oprocentowanie roczne w procentach; null, gdy nie da się go ustalić. */
+  ratePct: number | null
+  /** Najbliższe raty według harmonogramu (do 12), od najbliższej; pusta lista dla zobowiązania bez harmonogramu. */
+  upcoming: readonly HostInstallment[]
+  /** Najbliższa rata w zł; null bez harmonogramu albo kursu. */
+  nextPaymentPln: number | null
+  /** Dzień ostatniej raty według harmonogramu. */
+  end: string | null
+  /** Odsetki zapłacone w bieżącym roku, w walucie zobowiązania. */
+  interestYear: number
+  /** Identyfikator nieruchomości zabezpieczającej (pole `id` w `HostProperty`). */
+  collateral: string | null
+}
+
+/** Najem w roku kalendarzowym, dla udziału użytkownika, zł. */
+export interface HostRentYear {
+  income: number
+  costs: number
+  tax: number
+  net: number
+}
+
+/** Nieruchomość. Kwoty dla udziału użytkownika, zł. Od wersji 1.1. */
+export interface HostProperty {
+  id: string
+  name: string
+  city: string
+  /** Udział użytkownika w procentach (100 = cała). */
+  sharePct: number
+  /** Bieżąca wycena i skąd pochodzi: wpis użytkownika, szacunek z cen NBP albo cena zakupu (brak danych). */
+  valuePln: number
+  valuationMethod: 'ręczna' | 'indeks' | 'cena zakupu'
+  /** Cena i koszty zakupu. */
+  costPln: number
+  /** Najem w bieżącym roku do dziś. */
+  rentYear: HostRentYear
+  /** Miesięczny przychód i koszty najmu według ostatniego rozliczonego miesiąca; 0 bez najmu. */
+  rentMonthlyIncome: number
+  rentMonthlyCosts: number
+  /** Podatek od najmu: ryczałt najmu prywatnego albo stawka od dochodu wpisana przez użytkownika (`rentTaxRatePct`). */
+  rentTax: 'ryczałt' | 'stawka'
+  rentTaxRatePct: number | null
+  /** Saldo kredytów zabezpieczonych na nieruchomości i jego stosunek do wyceny; null bez kredytu. */
+  debtPln: number
+  ltv: number | null
+  /** Pierwszy dzień, od którego sprzedaż nie podlega podatkowi dochodowemu. */
+  taxFreeSaleFrom: string
+}
+
+/** Majątek netto = inwestycje + oszczędności + nieruchomości − zobowiązania. Osobna miara, poza wynikiem inwestycji i podatkiem. */
+export interface HostNetWorth {
+  total: number
+  /** Wartość wszystkich rachunków inwestycyjnych (pozycje z ceną i wolne środki). */
+  investments: number
+  savings: number
+  properties: number
+  /** Saldo zobowiązań (wartość dodatnia; w `total` odjęte). */
+  loans: number
+  /** Dostępne od ręki: wolne środki na rachunkach i oszczędności bez lokat przed terminem. */
+  available: number
+  /** Na lokatach przed terminem. */
+  locked: number
+}
+
+/** Majątek poza rachunkami inwestycyjnymi na dziś. Od wersji 1.1. */
+export interface HostWealth {
+  /** Dzień zestawienia (RRRR-MM-DD, zegar urządzenia). */
+  asOf: string
+  savings: readonly HostSaving[]
+  loans: readonly HostLoan[]
+  properties: readonly HostProperty[]
+  netWorth: HostNetWorth
+  /** Identyfikatory wpisów bez kursu waluty – nie ma ich w sumach w zł. */
+  unconverted: readonly string[]
+  /** false = brak pliku cen mieszkań: nieruchomości bez wyceny ręcznej są w cenie zakupu. */
+  propertyPrices: boolean
+}
+
 export interface HostTax {
   /** Rozliczenie roku; domyślnie rok bieżący. */
   year(year?: number): HostTaxYear
@@ -194,11 +348,15 @@ export interface HostTax {
 export interface HostWrappers {
   /** Limity roku; domyślnie rok bieżący. */
   limits(year?: number): Promise<readonly HostWrapperLimit[]>
+  /** OKI: limity zwolnienia i wolne miejsce; domyślnie rok bieżący, nie wcześniej niż pierwszy rok OKI. Od wersji 1.1. */
+  oki(year?: number): Promise<HostOki>
 }
 
 export interface HostPrices {
   /** Notowania dzienne waloru od dnia `from` (RRRR-MM-DD); null, gdy walor nie ma notowań. */
   history(symbol: string, from?: string): Promise<HostPriceSeries | null>
+  /** Bieżąca cena dowolnego waloru (także spoza portfela); null, gdy aplikacja jej nie zna. Od wersji 1.1. */
+  quote(symbol: string): Promise<HostQuote | null>
 }
 
 export interface HostFx {
@@ -217,8 +375,13 @@ export interface HostStorage {
   keys(): Promise<string[]>
 }
 
+/** Majątek poza rachunkami inwestycyjnymi – tylko odczyt. Od wersji 1.1. */
+export interface HostWealthApi {
+  summary(): Promise<HostWealth>
+}
+
 export interface HostUi {
-  /** Wywoływane po każdym przeliczeniu danych aplikacji. Zwraca funkcję, która kończy nasłuch. */
+  /** Wywoływane po każdym przeliczeniu danych aplikacji oraz (od 1.1) po zmianie majątku poza rachunkami. Zwraca funkcję, która kończy nasłuch. */
   onChange(listener: () => void): () => void
   /** Otwiera widok modułu w zakładce „Więcej”. */
   openView(): void
@@ -234,6 +397,8 @@ export interface HostApi {
   readonly fx: HostFx
   readonly storage: HostStorage
   readonly ui: HostUi
+  /** Od wersji 1.1 – moduł z `requires: ^1.0` powinien sprawdzić `host.version` albo obecność pola. */
+  readonly wealth: HostWealthApi
 }
 
 /* ───────── strona modułu ───────── */
