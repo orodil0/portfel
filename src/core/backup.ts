@@ -90,7 +90,7 @@ export const validFxRate = (v: number) => Number.isFinite(v) && v > 0
 /** Pamięć podręczna – odtwarzalna z sieci, poza kopią. Klucze z prefiksem kończą się dwukropkiem. */
 export const CACHE_KEYS = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed', 'quotesPending']
 /** Lokalne zgody i preferencje widoku tego urządzenia – poza kopią. */
-export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', 'lastBackup', 'backupSnooze', 'backupPending', 'backupEncrypt']
+export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', 'lastBackup', 'backupSnooze', 'backupPending', 'backupEncrypt', 'backupEncryptOffer']
 
 export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych', wrapperFlows: 'przelewy i zwroty na IKE/IKZE', retireYears: 'lata do emerytury', okiRefRate: 'stopa referencyjna NBP (symulacja OKI)',

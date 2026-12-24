@@ -97,8 +97,14 @@ export async function runBackup(prefix = 'portfel', env: SaveEnv = browserEnv())
   }
   const { text: plain, mark } = await exportWithMark()
   // do pliku trafia tekst zaszyfrowany; odcisk danych i znacznik kopii opisują te same dane co przy kopii bez hasła
-  const text = password === null ? plain : await encryptBackup(plain, password, mark.at)
-  const r = await saveFile(`${prefix}_${mark.at.slice(0, 10)}.json`, text, env)
+  const name = `${prefix}_${mark.at.slice(0, 10)}.json`
+  let text = plain
+  if (password !== null) {
+    // błąd szyfrowania (np. przeglądarka bez Web Crypto poza HTTPS, brak pamięci) to nieudany zapis: kopia nie powstała i trzeba to powiedzieć
+    try { text = await encryptBackup(plain, password, mark.at) }
+    catch (e: any) { const r: SaveResult = { outcome: 'error', name, message: `szyfrowanie się nie powiodło (${String(e?.message ?? e)})` }; tell(r); return r }
+  }
+  const r = await saveFile(name, text, env)
   if (r.outcome === 'saved') await confirmBackup(mark)
   else if (r.outcome === 'unknown') await holdBackup({ name: r.name, fileDigest: fileDigest(text), mark })
   tell(r)
@@ -128,6 +134,21 @@ function PasswordDialog() {
   const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [err, setErr] = useState<string | null>(null), [busy, setBusy] = useState(false), [show, setShow] = useState(false)
   useEffect(() => { const f = () => { setPw(''); setPw2(''); setErr(null); setBusy(false); bump(n => n + 1) }; askListeners.add(f); return () => { askListeners.delete(f) } }, [])
   const a = asking
+  // Esc zamyka okno. „Wstecz” też: okno dokłada własny wpis historii, więc cofnięcie zamyka je zamiast zmieniać zakładkę pod spodem
+  // (po zmianie zakładki podgląd przywracania nie miałby gdzie się pojawić).
+  useEffect(() => {
+    if (!a) return
+    let own = true
+    history.pushState({ ...(history.state ?? {}), passwordDialog: true }, '')
+    const pop = () => { own = false; a.done(null) }
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); a.done(null) } }
+    window.addEventListener('popstate', pop); document.addEventListener('keydown', key)
+    return () => {
+      window.removeEventListener('popstate', pop); document.removeEventListener('keydown', key)
+      // okno zamknięte inaczej niż „Wstecz”: zdejmujemy własny wpis historii
+      if (own && (history.state as { passwordDialog?: boolean } | null)?.passwordDialog) history.back()
+    }
+  }, [a])
   if (!a) return null
   const save = a.ask.kind === 'save'
   const submit = async () => {
@@ -160,7 +181,23 @@ function PasswordDialog() {
 
 /** Wynik ostatniego eksportu i kopia czekająca na potwierdzenie – widoczne w każdej zakładce. Tu też pytanie o hasło kopii (A11). */
 export function BackupOutcome() {
-  return <><PasswordDialog /><BackupOutcomeCard /></>
+  return <><PasswordDialog /><EncryptOffer /><BackupOutcomeCard /></>
+}
+/**
+ * Przełącznik szyfrowania jest ustawieniem urządzenia i nie przenosi się z kopią. Po przywróceniu zaszyfrowanej kopii na urządzeniu
+ * bez szyfrowania kolejne kopie byłyby jawne bez ostrzeżenia – stąd propozycja włączenia jednym kliknięciem (zostaje do decyzji, także po przeładowaniu).
+ */
+export async function offerEncryption() { if (!(await getMeta('backupEncrypt', false))) await setMeta('backupEncryptOffer', true) }
+function EncryptOffer() {
+  const st = useLive(() => Promise.all([getMeta('backupEncryptOffer', false), getMeta('backupEncrypt', false)]).then(([offer, on]) => offer && !on))
+  if (!st) return null
+  return (
+    <div className="card warn" id="propozycja-szyfrowania" role="status"><b>Przywrócona kopia była zaszyfrowana hasłem</b>
+      <p className="small">Na tym urządzeniu szyfrowanie kopii jest wyłączone, więc kolejne kopie będą zapisywane bez hasła – jawnym tekstem. Ustawienie szyfrowania nie przenosi się z kopią.</p>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap', justifyContent: 'flex-start' }}>
+        <button className="primary" data-encrypt-on onClick={() => Promise.all([setMeta('backupEncrypt', true), setMeta('backupEncryptOffer', false)])}>Włącz szyfrowanie kopii</button>
+        <button data-encrypt-skip onClick={() => setMeta('backupEncryptOffer', false)}>Zostaw bez szyfrowania</button></div>
+    </div>)
 }
 function BackupOutcomeCard() {
   const [last, setLast] = useState<SaveResult | null>(null)
