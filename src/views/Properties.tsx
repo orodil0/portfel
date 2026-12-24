@@ -5,7 +5,10 @@ import { date, pct, zl } from '../fmt'
 import { NBP_CITIES, OTHER_CITY, propertiesSummary, quarterPl, rentCountedFrom, type PriceIndex, type Property, type PropertyRow } from '../core/property'
 import { loansSummary } from '../core/loans'
 import type { WealthItem } from '../core/wealth'
-import { addProperty, changeProperty, deleteProperty } from '../wealth'
+import { addProperty, changeProperty, deleteProperty, moveAssetToProperty } from '../wealth'
+import { movableAssets, valuationFromAsset, type MovableAsset } from '../core/assetMove'
+import { db } from '../db'
+import { useLive } from '../model'
 import type { Rates } from '../ui/wealthRates'
 import { usePriceIndex } from '../ui/propertyIndex'
 import { Events } from './Loans'
@@ -16,11 +19,35 @@ const without = <T,>(xs: T[], key: keyof T, v: string) => xs.filter(x => x[key] 
 
 interface Fields { name: string; city: string; area: string; price: string; bought: string; costs: string; share: string; tax: 'ryczałt' | 'stawka'; rate: string }
 
-function PropertyForm({ edit, cities, onDone }: { edit?: Property; cities: string[]; onDone: () => void }) {
+/** Aktywo z rachunku inwestycyjnego z nazwą rachunku – do przeniesienia formularzem nieruchomości. */
+type FromAsset = MovableAsset & { label: string }
+const plain = (v: number) => String(v).replace('.', ',')
+
+/** Podgląd skutku przeniesienia – pokazywany przed zapisem; liczy się z bieżących pól formularza. */
+function MovePreview({ a, bought, share }: { a: FromAsset; bought: string; share: number | undefined }) {
+  const ok = share !== undefined && share > 0 && share <= 100
+  const val = ok && bought ? valuationFromAsset(a, { bought, share: share! }) : []
+  return (
+    <div className="held small" data-move-preview>
+      <p><b>Co się zmieni po zapisie</b> (do tego czasu nic nie jest zmieniane):</p>
+      <ul>
+        <li>Z rachunku „{a.label}” zniknie pozycja „{a.name}”{a.value === null ? ' (bez wyceny)' : <> o kwocie <b className="num">{zl(a.value)}</b> (stan na {date(a.asOf)})</>}.
+          {a.value !== null && <> Wartość portfela inwestycji spadnie o tę kwotę.</>} Wynik inwestycji przestanie obejmować tę pozycję
+          {a.value !== null && a.cost !== null ? <> (dziś: <span className="num">{zl(a.value - a.cost)}</span> ponad koszt)</> : ' (koszt pozycji nie był wpisany)'}.</li>
+        <li>W nieruchomościach powstanie nowy wpis. {val.length ? <>Kwota z rachunku zostanie zapisana jako wycena ręczna na {date(val[0].date)}{share! < 100 ? <> – dla całej nieruchomości <span className="num">{zl(val[0].amount)}</span> przy udziale {plain(share!)}%</> : null}, więc łączny majątek się nie zmieni.</>
+          : a.value === null ? 'Pozycja nie ma wyceny, więc nieruchomość zostanie wyceniona według cen NBP albo w cenie zakupu.'
+          : bought && a.asOf < bought ? 'Stan rachunku jest sprzed dnia zakupu, więc jego kwota nie zostanie przeniesiona jako wycena – nieruchomość zostanie wyceniona według cen NBP albo w cenie zakupu.'
+          : 'Kwota z rachunku zostanie zapisana jako wycena ręczna – podaj dzień zakupu i udział, żeby zobaczyć szczegóły.'}</li>
+        <li>Cofnięcie: w „Ręcznym stanie rachunku” wybierz „Przywróć poprzedni”, a potem usuń nieruchomość. Dotychczasowy stan rachunku zastąpi zapisany wcześniej stan poprzedni.</li>
+      </ul>
+    </div>)
+}
+
+function PropertyForm({ edit, from, cities, onDone }: { edit?: Property; from?: FromAsset; cities: string[]; onDone: () => void }) {
   const [f, setF] = useState<Fields>(() => edit
     ? { name: edit.name, city: edit.city, area: edit.area === undefined ? '' : String(edit.area), price: String(edit.price), bought: edit.bought, costs: String(edit.costs), share: String(edit.share),
         tax: edit.rentTax.mode, rate: edit.rentTax.mode === 'stawka' ? String(edit.rentTax.rate) : '' }
-    : { name: '', city: cities[0], area: '', price: '', bought: '', costs: '', share: '100', tax: 'ryczałt', rate: '' })
+    : { name: from?.name ?? '', city: cities[0], area: '', price: from ? plain(from.cost ?? from.value ?? 0).replace(/^0$/, '') : '', bought: from?.bought ?? '', costs: '', share: '100', tax: 'ryczałt', rate: '' })
   const [err, setErr] = useState<string | null>(null)
   const set = (p: Partial<Fields>) => setF({ ...f, ...p })
   const save = async () => {
@@ -35,6 +62,7 @@ function PropertyForm({ edit, cities, onDone }: { edit?: Property; cities: strin
       if (f.tax === 'stawka' && (rate === undefined || !(rate >= 0 && rate <= 100))) throw new Error('Podaj stawkę podatku od najmu w procentach.')
       const d = { name: f.name, city: f.city, area, price, bought: f.bought, costs, share, rentTax: f.tax === 'ryczałt' ? { mode: 'ryczałt' as const } : { mode: 'stawka' as const, rate: rate! } }
       if (edit) await changeProperty(edit.id, p => ({ ...p, ...d }))
+      else if (from) await moveAssetToProperty(from.account, from.symbol, from.value, d)
       else await addProperty(d)
       onDone()
     } catch (e: any) { setErr(e.message) }
@@ -58,7 +86,8 @@ function PropertyForm({ edit, cities, onDone }: { edit?: Property; cities: strin
       </div>
       <p className="small muted">Kwoty wpisz dla całej nieruchomości – przy współwłasności aplikacja policzy Twoją część z udziału. Miasto spoza listy NBP wybierz jako „{OTHER_CITY}”: wycena pójdzie za średnią z siedmiu największych miast.</p>
       {err && <p className="small" role="alert">⚠ {err}</p>}
-      <button className="primary" onClick={save}>{edit ? 'Zapisz zmiany' : 'Zapisz nieruchomość'}</button>{' '}<button onClick={onDone}>Anuluj</button>
+      {from && <MovePreview a={from} bought={f.bought} share={num(f.share)} />}
+      <button className="primary" onClick={save}>{edit ? 'Zapisz zmiany' : from ? 'Przenieś do nieruchomości' : 'Zapisz nieruchomość'}</button>{' '}<button onClick={onDone}>{from ? 'Zrezygnuj' : 'Anuluj'}</button>
     </div>)
 }
 
@@ -145,6 +174,16 @@ function PropertyLine({ r, day, cities }: { r: PropertyRow; day: string; cities:
 
 export function PropertiesCard({ items, rates }: { items: WealthItem[]; rates: Rates | undefined }) {
   const [adding, setAdding] = useState(false)
+  const [moving, setMoving] = useState<string | null>(null)
+  // aktywa wyceniane kwotą zapisane w ręcznych stanach rachunków inwestycyjnych (#106 B) – do przeniesienia za zgodą użytkownika
+  const assets: FromAsset[] = useLive(async () => {
+    const [snaps, accounts, costs, dates] = await Promise.all([db.snapshots.toArray(), db.accounts.toArray(), db.meta.get('reportCosts'), db.meta.get('reportDates')])
+    const symbols = new Set(snaps.flatMap(s => s.positions.filter(p => p.category === 'Aktywo (kwota)').map(p => p.symbol)))
+    if (!symbols.size) return []
+    const tx = await db.tx.where('symbol').anyOf([...symbols]).toArray()
+    return movableAssets(snaps, tx, { reportCosts: costs?.value as Record<string, number> | undefined, reportDates: dates?.value as Record<string, string> | undefined })
+      .map(a => ({ ...a, label: accounts.find(x => x.key === a.account)?.label ?? a.account }))
+  }) ?? []
   const has = items.some(w => w.kind === 'property')
   const ix: PriceIndex | null | undefined = usePriceIndex(has)
   const day = today()
@@ -164,5 +203,16 @@ export function PropertiesCard({ items, rates }: { items: WealthItem[]; rates: R
       <div className="list">{sum.rows.map(r => <PropertyLine key={r.item.id} r={r} day={day} cities={cities} />)}</div>
       {!sum.rows.length && !adding && <p className="small muted">Brak wpisów.</p>}
       {adding ? <PropertyForm cities={cities} onDone={() => setAdding(false)} /> : <button onClick={() => setAdding(true)}>+ Dodaj nieruchomość</button>}
+      {assets.length > 0 && <div data-account-assets style={{ marginTop: 12 }}>
+        <p className="small"><b>Aktywa wyceniane kwotą na rachunkach inwestycyjnych ({assets.length}).</b> Jeśli któreś z nich jest nieruchomością, możesz je tu przenieść: dostanie wycenę według cen NBP, najem i własny wynik, a zniknie z wartości i wyniku portfela inwestycji. Przed zapisem zobaczysz skutek i możesz zrezygnować. Lokatę wpisz w oszczędnościach.</p>
+        <div className="list">{assets.map(a => { const k = a.account + '§' + a.symbol; return (
+          <div className="row" key={k} data-account-asset={a.name}>
+            <div className="grow"><b>{a.name}</b> <span className="small muted">rachunek {a.label} · stan na {date(a.asOf)}</span>
+              {a.skip && <div className="small muted">Nie da się przenieść: {a.skip}.</div>}</div>
+            <div className="right"><b className="num">{a.value === null ? 'brak wyceny' : zl(a.value)}</b></div>
+            {!a.skip && <div><button onClick={() => setMoving(moving === k ? null : k)}>Przenieś do nieruchomości…</button></div>}
+            {moving === k && !a.skip && <div style={{ flexBasis: '100%' }}><PropertyForm from={a} cities={cities} onDone={() => setMoving(null)} /></div>}
+          </div>) })}</div>
+      </div>}
     </div>)
 }
