@@ -41,6 +41,7 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
   const saved = new Map(losses.map(normLoss).map(l => [l.year, l]))
   const [edit, setEdit] = useState<Edit>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [info, setInfo] = useState<string | null>(null)
   const [val, setVal] = useState(''), [oy, setOy] = useState(year), [filed, setFiled] = useState<Record<number, string>>({})
   const [ny, setNy] = useState(String(year - 1)), [na, setNa] = useState('')
   /** Kwoty z zeznań sprzeczne z zapisywanym „w całości” – pokazane przed zapisem (#213). */
@@ -105,9 +106,16 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
     const y = +ny, v = amountOf(na)
     if (!Number.isInteger(y) || y < 2000 || y >= year) return setErr(`Rok straty musi być wcześniejszy niż ${year}.`)
     if (!(v >= 1)) return setErr('Wpisz kwotę straty z zeznania, co najmniej 1 zł.')
+    // strata za ten rok już zapisana: zmienia się tylko kwota i źródło; wszystkie ustawienia zostają – także „rozliczona w całości”,
+    // inaczej ponowne dodanie odliczałoby rozliczoną stratę drugi raz
     const old = saved.get(y)
-    const e = await saveLoss({ ...(old ? { oneOff: old.oneOff, filed: old.filed, usedUnknown: old.usedUnknown } : {}), year: y, amount: v, origin: 'zeznanie' })
-    setErr(e); if (!e) setNa('')
+    const { confirmedAmount: _c, ...kept } = old ?? ({} as Partial<Loss>)
+    const e = await saveLoss({ ...kept, year: y, amount: v, origin: 'zeznanie' })
+    if (e) return setErr(e)
+    setNa('')
+    const marks = old ? [old.settled?.all && `rozliczona w całości${old.settled.year !== undefined ? ` w zeznaniu za ${old.settled.year} r.` : ' wcześniej'}`, old.usedUnknown && 'kwota rozliczona wcześniej', old.filed && Object.keys(old.filed).length && 'odliczenia z zeznań', old.oneOff && 'odliczenie jednorazowe'].filter(Boolean) : []
+    setInfo(marks.length ? `Strata za ${y} r. była już zapisana: zmieniono kwotę na ${zl(v)}. Zostały jej ustawienia: ${marks.join(', ')}. Żeby je zmienić, użyj przycisków przy stracie.` : null)
+    setErr(null)
   }
   const pending = rows.filter(r => !r.confirmed && !r.expired)
   return (
@@ -172,6 +180,7 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
       </div>)}
       {p.lossWarnings.length > 0 && <div className="small warn" data-loss-warnings style={{ marginTop: 8 }}><b>Do sprawdzenia:</b><ul style={{ margin: '4px 0', paddingLeft: 18 }}>{p.lossWarnings.map((w, i) => <li key={i}>{w}</li>)}</ul></div>}
       {err && <p className="small warn" role="alert" data-loss-error>{err}</p>}
+      {info && <p className="small" role="status" data-loss-info>{info}</p>}
       <div className="three" style={{ marginTop: 10 }}>
         <label>Rok straty<input inputMode="numeric" data-loss-new-year value={ny} onChange={e => setNy(e.target.value)} /></label>
         <label>Strata z zeznania (zł)<input inputMode="decimal" data-loss-new-amount value={na} onChange={e => setNa(e.target.value)} /></label>

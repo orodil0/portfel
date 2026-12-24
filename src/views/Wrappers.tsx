@@ -1,6 +1,7 @@
 import { ExpandRow } from '../ui/ExpandRow'
 import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
+import { validPitRate } from '../core/backup'
 import { getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
@@ -22,6 +23,7 @@ export function Wrappers({ m }: { m: Model }) {
   const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
   const years = [...new Set([YEAR, YEAR + 1, ...Object.keys(LIMITS).map(Number)])].filter(y => LIMITS[y]).sort((a, b) => b - a)
   const [y, setY] = useState(YEAR)
+  const [rateErr, setRateErr] = useState<string | null>(null), [rateDraft, setRateDraft] = useState<string | null>(null)
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {}))
   const [edit, setEdit] = useState<Record<string, string>>({})
   const marks = useLive(() => getMeta<FlowMarks>('wrapperFlows', {})) // A14
@@ -91,7 +93,10 @@ export function Wrappers({ m }: { m: Model }) {
           <select value={PIT_RATES.some(([, r]) => r === pitRate) ? pitRate : 'inna'} onChange={e => e.target.value !== 'inna' && setMeta('pitRate', +e.target.value)}>
             {PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}<option value="inna">Inna stawka…</option></select></div>
         <div className="row"><span>Stawka w % (możesz wpisać własną)</span>
-          <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
+          <input type="number" inputMode="decimal" min={0} max={100} step={0.5} data-pit-rate value={rateDraft ?? (validPitRate(pitRate) ? +(pitRate * 100).toFixed(2) : '')} onBlur={() => setRateDraft(null)}
+            onChange={e => { setRateDraft(e.target.value); if (e.target.value === '') return; const v = +e.target.value / 100; if (validPitRate(v)) { setRateErr(null); setMeta('pitRate', v) } else setRateErr(`Stawka musi być w zakresie 0–100% – nie zapisano „${e.target.value}”.`) }} /></div>
+        {rateErr && <p className="small warn" role="alert" data-pit-rate-error>{rateErr}</p>}
+        {!validPitRate(pitRate) && <p className="small warn" data-pit-rate-stale>Zapisana wcześniej stawka jest spoza zakresu 0–100%. Wybierz albo wpisz poprawną stawkę.</p>}
         <div className="row"><span>Lata do emerytury (kalkulator i kolejność wpłat)</span>
           <input type="number" inputMode="numeric" min={1} max={60} step={1} aria-label="Lata do emerytury" value={retire} onChange={e => { const v = Math.round(+e.target.value); if (e.target.value !== '' && v >= 1 && v <= 60) setMeta('retireYears', v) }} /></div>
         <div className="row"><span>Stopa referencyjna NBP w % (podatek OKI od 2028 r.)</span>

@@ -7,7 +7,7 @@ import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
-import { checkBackup, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
+import { checkBackup, validFxRate, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
 import { WRAPPERS, type Account } from '../core/types'
 import { zl, date } from '../fmt'
@@ -23,12 +23,22 @@ import { localDay } from '../core/day'
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
   const fb = useLive(() => getMeta<Record<string, number>>('fxFallback', {})) ?? {}
+  const [bad, setBad] = useState<string | null>(null), [draft, setDraft] = useState<Record<string, string>>({})
+  // kurs musi być dodatni: zero albo liczba ujemna zerowałyby wyceny, a kopii z taką wartością nie dałoby się odtworzyć
+  const set = (c: string, raw: string) => {
+    const { [c]: _, ...rest } = fb
+    if (raw === '') { setBad(null); return setMeta('fxFallback', rest) }
+    if (!validFxRate(+raw)) return setBad(`Kurs ${c}/PLN musi być liczbą większą od zera – nie zapisano „${raw}”.`)
+    setBad(null); return setMeta('fxFallback', { ...rest, [c]: +raw })
+  }
   return (
     <div className="card"><h3>Kursy walut</h3>
       <p className="small muted">Kursy średnie NBP pobierane są automatycznie (api.nbp.pl). Kursy zapasowe są używane tylko wtedy, gdy NBP jest niedostępny – wynik będzie wtedy przybliżony.</p>
       <div className="three">{['EUR', 'USD', 'GBP'].map(c => (
-        <label key={c}>{c}/PLN<input type="number" inputMode="decimal" value={fb[c] ?? ''} placeholder="brak"
-          onChange={e => setMeta('fxFallback', { ...fb, [c]: e.target.value === '' ? undefined : +e.target.value })} /></label>))}</div>
+        <label key={c}>{c}/PLN<input type="number" inputMode="decimal" min={0} step="any" data-fx-fallback={c} value={draft[c] ?? (validFxRate(fb[c]) ? fb[c] : '')} placeholder="brak" onBlur={() => setDraft({})}
+          onChange={e => { setDraft({ ...draft, [c]: e.target.value }); set(c, e.target.value) }} /></label>))}</div>
+      {bad && <p className="small warn" role="alert" data-fx-error>{bad}</p>}
+      {Object.entries(fb).some(([, v]) => v !== undefined && v !== null && !validFxRate(v)) && <p className="small warn" data-fx-stale>Zapisany wcześniej kurs zapasowy jest błędny (zero albo liczba ujemna). Wpisz poprawny kurs albo wyczyść pole.</p>}
     </div>
   )
 }
@@ -160,6 +170,7 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
         <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
         <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
       </>}
+      {c.repaired.length > 0 && <div className="small" id="naprawione-ustawienia">⚠ <b>Ustawienia z błędną wartością w kopii:</b>{c.repaired.map((x, i) => <div key={i}>{x}.</div>)}Reszta kopii zostanie przywrócona normalnie.</div>}
       {keptMissing.length > 0 && <p className="small" id="sekcje-zostaja">Kopia powstała przed dodaniem sekcji: {keptMissing.map(t => `${TABLE_LABEL[t]} (${local[t]} na urządzeniu)`).join(', ')}. Te wpisy zostaną na urządzeniu bez zmian.</p>}
       {c.orphanEdits.length > 0 && <div className="small" id="osierocone-korekty">
         <p className="small">⚠ <b>Korekty bez wpisu w kopii: {c.orphanEdits.length}.</b> Kopia zawiera poprawki wpisów z importu, ale nie zawiera samych wpisów, których dotyczą. Korekty zostaną zachowane i nic nie zmienią, dopóki nie zaimportujesz ponownie pliku źródłowego z tymi wpisami.</p>
