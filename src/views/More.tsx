@@ -6,7 +6,7 @@ import { db, localCounts, wipe, getMeta, setMeta } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
-import { BackupInfo, openEncryptedBackup } from '../ui/Backup'
+import { BackupInfo, offerEncryption, openEncryptedBackup } from '../ui/Backup'
 import { CommitNumber } from '../ui/CommitNumber'
 import { isEncryptedBackup } from '../core/backupCrypto'
 import { checkBackup, validFxRate, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
@@ -128,7 +128,7 @@ const TABLE_LABEL: Record<TableName, string> = {
   tx: 'transakcje', accounts: 'rachunki', raw: 'dane źródłowe XTB', snapshots: 'raporty stanu', prices: 'ceny',
   losses: 'straty z lat ubiegłych', issues: 'rejestr problemów importu', valuations: 'dzienne wyceny', wealth: 'oszczędności, nieruchomości i zobowiązania',
 }
-export interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number> }
+export interface Restore { name: string; data: unknown; check: BackupCheck; local: Record<TableName, number>; /** Plik był zaszyfrowany hasłem (A11). */ encrypted?: boolean }
 
 /** Wybór pliku kopii: sprawdzony plik trafia do podglądu przywracania. */
 export function BackupPicker({ label, onPick }: { label: string; onPick: (r: Restore) => void }) {
@@ -138,10 +138,11 @@ export function BackupPicker({ label, onPick }: { label: string; onPick: (r: Res
       let d: unknown
       try { d = JSON.parse(await f.text()) } catch { alert('Plik nie jest poprawną kopią (uszkodzony JSON). Dane na urządzeniu bez zmian.'); return }
       // A11: kopia zaszyfrowana hasłem – pytanie o hasło, dalej zwykła kontrola i podgląd jak dla kopii bez hasła
+      const encrypted = isEncryptedBackup(d)
       if (isEncryptedBackup(d)) {
         try { const text = await openEncryptedBackup(d, f.name); if (text === null) return; d = JSON.parse(text) } catch (x: any) { alert(String(x?.message ?? x) + ' Dane na urządzeniu bez zmian.'); return }
       }
-      try { onPick({ name: f.name, data: d, check: checkBackup(d), local: await localCounts() }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
+      try { onPick({ name: f.name, data: d, check: checkBackup(d), local: await localCounts(), ...(encrypted ? { encrypted } : {}) }) } catch (x: any) { alert(x.message + ' Dane na urządzeniu bez zmian.') }
     }} /></label>)
 }
 
@@ -235,7 +236,7 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
       <button data-backup-first onClick={async () => downloadBackup('portfel_przed_przywroceniem')}>Najpierw pobierz kopię obecnych danych</button>{' '}
       <button className="danger" disabled={busy} onClick={async () => {
         setBusy(true); setErr(null)
-        try { const t = await restoreBackup(r.data, { v1Settings: v1, missing: miss }); onClose(t.notes) } catch (x: any) { setErr(x.message); setBusy(false) }
+        try { const t = await restoreBackup(r.data, { v1Settings: v1, missing: miss }); if (r.encrypted) await offerEncryption(); onClose(t.notes) } catch (x: any) { setErr(x.message); setBusy(false) }
       }}>{busy ? 'Sprawdzam kopię na osobnych danych…' : 'Przywróć i zastąp dane'}</button>{' '}
       <button ref={cancel} disabled={busy} onClick={() => onClose()}>Anuluj</button>
     </div>
