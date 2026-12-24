@@ -17,6 +17,8 @@ const data = () => ({
 test('15: tabela limitów jest pierwsza; kwota wpisana ręcznie pokazuje, co zastępuje, i daje się cofnąć', async ({ page }) => {
   await start(page, data())
   await tab(page, /IKE\/IKZE/)
+  await expect(page.locator('#limity')).toBeVisible()
+  await expect(page.locator('[data-simulation]')).toBeVisible()
   const heads = await page.locator('.card h3').allInnerTexts()
   expect(heads.indexOf('Limity wpłat')).toBe(0)
   expect(heads.indexOf('Efekt dotychczasowych zdarzeń')).toBeLessThan(heads.indexOf('Symulacja przy obecnych cenach'))
