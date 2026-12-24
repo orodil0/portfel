@@ -30,6 +30,7 @@ import { type ManualPaid } from '../core/wrappers'
 import { downloadBackup, groupSum } from './shared'
 import { ExpandRow } from '../ui/ExpandRow'
 import { useWide } from '../ui/useWide'
+import { Todo } from '../ui/Todo'
 import { topPositions } from '../core/topPositions'
 import { GOTO_POSITION } from '../ui/ResultMap'
 import { SHOW_EVENT } from '../ui/nav'
@@ -195,15 +196,18 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
       topbar)}
       {editing && <LayoutEditor layout={layout} view={view} onDone={() => setEditing(false)} />}
       {view === 'pulpit' && <>
-        <WrapperCheck m={m} />
-        {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
-        <MissingPrices holdings={hs} />
-        <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
-        <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
-        <MissingCosts holdings={hs} />
+        {/* jedna karta „Do zrobienia”: kolejność = pilność; widać pierwszą sprawę, reszta pod „+N inne” */}
+        <Todo>
+          <WrapperCheck m={m} />
+          {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
+          <MissingPrices holdings={hs} />
+          <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
+          <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
+          <MissingCosts holdings={hs} />
+          <StaleRates rows={m.fx.staleSummary()} />
+          <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
+        </Todo>
         <QuotesStatus symbols={[...new Set(m.holdings.map(h => h.symbol))]} />
-        <StaleRates rows={m.fx.staleSummary()} />
-        <AssetIdsCard m={m} onBackup={async () => { await downloadBackup('portfel_przed_identyfikatorami') }} />
         <ExtSlot name="dashboardTile" scope={scope} />
       </>}
       <Dashboard m={m} keep={keep} summary={scope === '*'} perf={p} bondsTogether={!bondsApart} onBonds={setBonds}

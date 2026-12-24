@@ -41,6 +41,8 @@ export const test = base.extend<{ net: Net; errors: string[] }>({
 export async function open(page: Page) {
   await page.goto('./')
   await expect(page.locator('.app')).toBeVisible()
+  // karta „Do zrobienia” pokazuje domyślnie tylko najpilniejszą sprawę; testy pojedynczych spraw widzą wszystkie (zwijanie sprawdza todo.e2e.ts)
+  await page.evaluate(() => { if (!sessionStorage.getItem('portfel:todo')) sessionStorage.setItem('portfel:todo', 'all') })
 }
 
 /** Wpisuje wiersze wprost do IndexedDB i otwiera aplikację od nowa (jak ponowne uruchomienie). */
