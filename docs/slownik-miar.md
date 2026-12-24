@@ -19,6 +19,8 @@ Nazwy są w `src/ui/labels.ts`, formaty liczb w `src/fmt.ts`. Nowy widok bierze 
 | Szacunek po koszcie | wartość pozycji bez ceny przyjęta po koszcie zakupu | wykres wartości, karta główna | zawsze z kwotą i liczbą pozycji |
 | Zysk niezrealizowany | wartość pozycji − koszt z prowizją | tabela pozycji, mapa | zastępuje „Zysk potencjalny” i „Wynik od zakupu” |
 | Zysk zrealizowany | przychód − koszt FIFO (PIT-38) | sprzedaże, podatek | |
+| Majątek netto | wartość wszystkich rachunków + oszczędności + nieruchomości − zobowiązania | pulpit | nie wchodzi do wyniku, TWR, XIRR ani podatku |
+| Dostępne środki | wolne środki na rachunkach + konta, gotówka i lokaty po terminie | pulpit | lokaty przed terminem osobno |
 | Porównanie z [indeks] | TWR portfela − zmiana indeksu, w p.p. | kafelek i wykres | zastępuje „vs” i „pp” |
 
 ## Formaty liczb

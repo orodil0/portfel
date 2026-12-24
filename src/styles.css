@@ -198,3 +198,6 @@ header .gear { margin-left: auto; align-self: center; min-width: 44px; min-heigh
 header .gear .ico { position: relative; font-size: 24px } header .gear.on { color: var(--link) }
 header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.networth-total { display: block; font-size: 26px; margin: 4px 0 8px }
+[data-networth] .bar.struct { cursor: default }
+[data-available] span + span { margin-top: 2px }
