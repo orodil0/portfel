@@ -16,7 +16,7 @@ test('A15: IKE +1000 zł i −400 zł – symulacja pokazuje 114,00 zł (nie 190
     buy(2, IKE, 'AAA', 10, 100), buy(3, IKE, 'BBB', 10, 100), buy(4, IKE, 'CCC', 1, 100)] })
   await tab(page, /IKE\/IKZE/)
   const kpi = page.locator('[data-unrealized]')
-  await expect(kpi).toContainText('Symulacja: podatek, gdyby sprzedać wszystko dziś na zwykłym rachunku')
+  await expect(kpi).toContainText('Podatek od obecnych zysków, gdyby sprzedać wszystko dziś na zwykłym rachunku')
   await expect(kpi.locator('b')).toHaveText('114,00 zł')
   await expect(kpi.locator('[data-unpriced]')).toHaveText(/bez wyceny: 1/)
 })
