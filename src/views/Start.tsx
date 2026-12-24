@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import { setMeta } from '../db'
 import { useLive } from '../model'
 import { BalanceChanged, createBalance, importLinks, previewAccountChoice, previewUndo, undoImportLink, UndoPlanChanged, type ChoicePreview, type LinkRow, type UndoPreview } from '../importLink'
-import { TEMPLATE, UnknownCsvLayout } from '../core/parsers/csv'
+import { TEMPLATE, UnknownCsvLayout, CsvRowErrors } from '../core/parsers/csv'
 import { TX_PL, type TxType } from '../core/types'
 import { zl, date, qty } from '../fmt'
 import { BUILD, reloadForNewVersion } from '../reload'
@@ -44,27 +44,32 @@ export function Welcome() {
 
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
+interface RowFail { file: string; rows: string[] }
 type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld | ManualHeld
 const importLog = (() => {
-  let lines: string[] = [], busy = false, held: Held[] = []
+  let lines: string[] = [], busy = false, held: Held[] = [], fails: RowFail[] = []
   const subs = new Set<() => void>()
-  let snap = { lines, busy, held }
-  const emit = () => { snap = { lines, busy, held }; subs.forEach(f => f()) }
+  let snap = { lines, busy, held, fails }
+  const emit = () => { snap = { lines, busy, held, fails }; subs.forEach(f => f()) }
   return {
     subscribe: (f: () => void) => { subs.add(f); return () => { subs.delete(f) } },
     get: () => snap,
-    set: (l: string[], b = busy) => { lines = l; busy = b; if (!l.length) held = []; emit() },
+    set: (l: string[], b = busy) => { lines = l; busy = b; if (!l.length) { held = []; fails = [] } emit() },
+    /** 05: plik z wadliwymi wierszami – osobna lista, po jednym komunikacie na wiersz. */
+    fail: (f: RowFail) => { fails = [...fails.filter(x => x.file !== f.file), f]; emit() },
+    clearFails: (names?: string[]) => { fails = names ? fails.filter(x => !names.includes(x.file)) : []; emit() },
     hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
     release: (h: Held, line: string) => { held = held.filter(x => x !== h); lines = [...lines, line]; emit() },
   }
 })()
 const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.get)
 
-async function importFiles(picked: File[]) {
+async function importFiles(picked: File[], replaces?: string) {
   // najpierw raporty stanu (PDF), potem historie – wtedy już pierwszy import porównuje historię z raportem,
   // a wynik nie zależy od kolejności wybrania plików
   const files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
   const out: string[] = []
+  importLog.clearFails(files.map(f => f.name))
   importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
   let imp: typeof import('../importer')
   try { imp = await import('../importer') } catch (e: any) {
@@ -75,7 +80,7 @@ async function importFiles(picked: File[]) {
   }
   for (const [i, f] of files.entries()) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
-    try { out.push('✓ ' + (await imp.importFile(f))) } catch (e: any) {
+    try { out.push('✓ ' + (await imp.importFile(f))); if (replaces && replaces !== f.name) await imp.closeWholeFile(replaces).catch(() => {}) } catch (e: any) {
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
@@ -83,6 +88,7 @@ async function importFiles(picked: File[]) {
       // plik tabelaryczny o nieznanym układzie: zamiast samego błędu – propozycja ręcznego mapowania
       if (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))) { importLog.hold({ file: f, reason: 'nieznany układ kolumn' }); out.push(`⏸ ${f.name}: nie rozpoznano układu pliku – możesz wskazać kolumny ręcznie (poniżej), nic nie zmieniono`); continue }
       await imp.recordFileFailure(f, msg).catch(() => {})
+      if (e instanceof CsvRowErrors) { importLog.fail({ file: f.name, rows: e.rows }); out.push(`⚠ ${f.name}: nie zaimportowano, nic nie zapisano – ${e.rows.length === 1 ? '1 wiersz' : `${e.rows.length} wierszy`} do poprawy (poniżej; wpis w Transakcje › Do poprawy)`); continue }
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)
     }
   }
@@ -92,13 +98,20 @@ async function importFiles(picked: File[]) {
 }
 
 /** Wynik ostatniego importu – widoczny na każdej zakładce, dopóki użytkownik go nie zamknie. */
+/** „wiersz 2: brak ilości” → „Wiersz 2 · brak ilości”. */
+const rowError = (r: string) => r.replace(/^wiersz (\d+): /, 'Wiersz $1 · ')
 export function ImportLog() {
-  const { lines, busy, held } = useImportLog()
+  const { lines, busy, held, fails } = useImportLog()
   if (!lines.length) return null
   return (
     <div className={`card small${lines.some(l => l.startsWith('⚠') || l.startsWith('⏸')) ? ' warn' : ''}`}>
       <div className="row"><b>{busy ? 'Import w toku' : 'Wynik importu'}</b>{!busy && <button onClick={() => importLog.set([], false)}>Zamknij</button>}</div>
       {lines.map((l, i) => <div key={i}>{l}</div>)}
+      {fails.map(f => <div key={f.file} className="row-fail" data-row-fail={f.file}>
+        <b>{f.file}: popraw w pliku i wybierz go ponownie</b>
+        <ul>{f.rows.slice(0, 20).map((r, i) => <li key={i} data-row-error>{rowError(r)}</li>)}{f.rows.length > 20 && <li className="muted">… i {f.rows.length - 20} kolejnych</li>}</ul>
+        {!busy && <label className="btn primary">Wybierz poprawiony plik<input type="file" hidden data-fixed-file accept=".csv,.txt" onChange={e => { const x = e.target.files?.[0]; e.target.value = ''; if (x) { importLog.clearFails([f.file]); void importFiles([x], f.file) } }} /></label>}
+      </div>)}
       {held.map(h => 'reason' in h ? <ManualImport key={h.file.name + h.file.size} h={h} /> : 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )

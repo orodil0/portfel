@@ -89,7 +89,7 @@ test('kopia zapasowa zawiera oszczędności; starsza kopia bez tej sekcji zostaw
   const { wealth: _w, ...old } = file
   await page.locator('label.btn', { hasText: 'Importuj kopię' }).locator('input[type=file]').setInputFiles({ name: 'stara.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(old)) })
   await expect(page.locator('#sekcje-zostaja')).toContainText('(1 na urządzeniu)')
-  await page.getByRole('button', { name: 'Przywróć', exact: true }).click()
+  await page.getByRole('button', { name: 'Przywróć i zastąp dane' }).click()
   await expect(page.locator('#kopia-przywrocona')).toBeVisible()
   expect(await read(page, 'wealth')).toHaveLength(1)
   await tab(page, /Majątek/)

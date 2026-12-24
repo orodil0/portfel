@@ -174,7 +174,9 @@ for (const c of CASES) test(`#8/#72: błąd zapisu w dowolnej tabeli podczas imp
     await expect(page.getByText(/wymuszony błąd zapisu|nowych transakcji/).first()).toBeVisible()
     const n = await hits(page)
     await fault(page, null)
-    if (n === 0) {
+    // 05: po udanym imporcie aplikacja zamyka wpis „cały plik” z wcześniejszej nieudanej próby; błąd samego zamknięcia nie cofa zapisanego importu
+    const closingOnly = store === 'issues' && await page.getByText(/nowych transakcji/).count() > 0
+    if (n === 0 || closingOnly) {
       // ta tabela nie jest zapisywana przy takim imporcie: import się udał – wracamy do stanu wyjściowego przed kolejną fazą
       expect((await state(page)).tx.length, `tabela ${store} bez zapisu: import powinien się udać`).toBe(before.tx.length + 3)
       await page.evaluate(() => new Promise<void>(res => { indexedDB.deleteDatabase('portfel').onsuccess = () => res() }))
