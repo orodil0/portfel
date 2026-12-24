@@ -48,7 +48,7 @@ async function assertNotArchived(account: string, fresh: number) {
 export interface MismatchScope { account: string; positions: boolean; cash: boolean }
 const AUTO_FIXED = 'uzgodnione z raportem'
 
-export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null) {
+export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null, kind?: string) {
   const at = new Date().toISOString()
   const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}`
   await db.transaction('rw', db.issues, async () => {
@@ -66,7 +66,7 @@ export async function recordIssues(file: string, broker: string, account: string
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
     // 05/#230: błąd wiersza, którego ponowny import pliku o tej nazwie na tym rachunku już nie zgłasza, zamyka się sam – o ile plik obejmuje datę wiersza
-    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account, cover)) await db.issues.update(i.id!, reimportClose(i, at))
+    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account, cover, kind)) await db.issues.update(i.id!, reimportClose(i, at))
     // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
     if (mismatchScope) {
       const inScope = (i: ImportIssue) => i.symbol ? mismatchScope.positions : mismatchScope.cash
@@ -862,7 +862,8 @@ async function importMbank(text: string, fileName: string): Promise<string> {
   // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
   ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
   mism = ran ? await mbankMismatches(account) : []
-  n = await recordIssues(fileName, 'mBank', account, [...f.unknown, ...mism], ran ? { account, positions: true, cash: false } : undefined, coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]))
+  // #230: historia transakcji i historia finansowa mają tę samą nazwę eksportu – błąd wiersza niesie rodzaj i zamyka go tylko plik tego samego rodzaju
+  n = await recordIssues(fileName, 'mBank', account, [...f.unknown.map(p => ({ ...p, kind: f.kind })), ...mism], ran ? { account, positions: true, cash: false } : undefined, coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]), f.kind)
   })
   const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
   const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)

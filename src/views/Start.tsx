@@ -48,7 +48,7 @@ interface RowFail { file: string; rows: string[] }
 type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld | ManualHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = [], fails: RowFail[] = []
-  const subs = new Set<() => void>(), replaces = new Map<string, string>()
+  const subs = new Set<() => void>(), replaces = new WeakMap<File, string>()
   let snap = { lines, busy, held, fails }
   const emit = () => { snap = { lines, busy, held, fails }; subs.forEach(f => f()) }
   return {
@@ -59,14 +59,20 @@ const importLog = (() => {
     fail: (f: RowFail) => { fails = [...fails.filter(x => x.file !== f.file), f]; emit() },
     clearFails: (names?: string[]) => { fails = names ? fails.filter(x => !names.includes(x.file)) : []; emit() },
     hold: (h: Held) => { held = [...held.filter(x => x.file !== h.file), h]; emit() },
-    /** #230: poprawiony plik wskazany z komunikatu o błędzie – wpis „cały plik” zamyka się także wtedy, gdy import najpierw pyta o rachunek, układ kolumn albo zastąpienie. */
-    replacing: (file: string, failed: string) => { replaces.set(file, failed) },
+    /**
+     * #230/#239: poprawiony plik wskazany z komunikatu o błędzie – wpis „cały plik” zamyka się także wtedy, gdy import najpierw pyta
+     * o rachunek, układ kolumn albo zastąpienie. Powiązanie dotyczy konkretnego pliku (obiektu), nie nazwy: inny plik o tej samej
+     * nazwie, wczytany w międzyczasie, niczego nie zamyka.
+     */
+    replacing: (file: File, failed: string) => { replaces.set(file, failed) },
+    /** Kreator ręcznego mapowania przekazuje do importu nowy plik (w układzie szablonu) – powiązanie idzie razem z nim. */
+    carry: (from: File, to: File) => { const failed = replaces.get(from); if (failed !== undefined && from !== to) { replaces.set(to, failed); replaces.delete(from) } },
     release: (h: Held, line: string) => {
       held = held.filter(x => x !== h); lines = [...lines, line]; emit()
       // ⏸ = import nadal czeka na decyzję (to samo powiązanie obowiązuje dalej); ✓ zamyka sprawę, każdy inny wynik ją zostawia
-      const failed = replaces.get(h.file.name)
+      const failed = replaces.get(h.file)
       if (failed === undefined || line.startsWith('⏸')) return
-      replaces.delete(h.file.name)
+      replaces.delete(h.file)
       if (line.startsWith('✓')) void import('../importer').then(imp => imp.closeWholeFile(failed)).catch(() => {})
     },
   }
@@ -91,7 +97,7 @@ async function importFiles(picked: File[], replaces?: string) {
     importLog.set([...out, `⟳ ${i + 1}/${files.length}: ${f.name}…`], true)
     try { out.push('✓ ' + (await imp.importFile(f))); if (replaces) await imp.closeWholeFile(replaces).catch(() => {}) } catch (e: any) {
       // wstrzymany import poprawionego pliku: sprawa zamknie się po jego zapisaniu
-      if (replaces && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f.name, replaces)
+      if (replaces && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f, replaces)
       if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
       if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
       if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
@@ -163,7 +169,7 @@ function ManualImport({ h }: { h: ManualHeld }) {
         importFile={async f => (await import('../importer')).importFile(f)}
         readXlsx={async f => (await (await import('read-excel-file/universal-single-thread')).default(f)) as unknown as { sheet: string; data: unknown[][] }[]}
         // pytanie o rachunek albo o zastąpienie historii: przejmują je istniejące karty decyzji
-        onHeld={e => { if (!(e instanceof Error) || !('unknown' in e || 'risk' in e)) return false; importLog.hold(e as Held); setHanded(true); return true }}
+        onHeld={e => { if (!(e instanceof Error) || !('unknown' in e || 'risk' in e)) return false; importLog.carry(h.file, (e as Held).file); importLog.hold(e as Held); setHanded(true); return true }}
         onClose={close} />
     </Suspense>
   )

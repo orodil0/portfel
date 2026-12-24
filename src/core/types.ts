@@ -111,6 +111,8 @@ export interface ImportProblem {
   reason: string
   /** 'error' = nie zaimportowano, 'warning' = zaimportowano, ale do sprawdzenia, 'mismatch' = niezgodność z raportem brokera. */
   level: 'error' | 'warning' | 'mismatch'
+  /** #230: rodzaj pliku u brokera, który ma kilka eksportów o wspólnej nazwie (mBank: 'transakcje' | 'finanse'). Błąd wiersza zamyka się sam tylko po imporcie pliku tego samego rodzaju. */
+  kind?: string
   /** Operacja dodana warunkowo (dla level = 'warning'). */
   extId?: string
   /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */

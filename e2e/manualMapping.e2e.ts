@@ -15,8 +15,8 @@ Trade Date,Action,Ticker,Shares,Price,Total,Ccy
 const rows = (s: Awaited<ReturnType<typeof state>>) => s.tx.map(t => [t.account, t.date, t.type, t.symbol ?? '', t.quantity, t.price, t.amount, t.currency, t.source]).sort()
 
 /** Od wybrania pliku do ekranu z trzema przykładowymi wierszami. */
-async function mapTo(page: Page, account: string) {
-  await importFiles(page, [{ name: 'broker.csv', text: BROKER }])
+async function mapTo(page: Page, account: string, pick?: () => Promise<void>) {
+  if (pick) await pick(); else await importFiles(page, [{ name: 'broker.csv', text: BROKER }])
   await expect(page.getByText('nie rozpoznano układu pliku')).toBeVisible()
   const mm = page.locator('.mm')
   await mm.getByRole('button', { name: 'Zmapuj ręcznie' }).click()
@@ -118,4 +118,23 @@ test('po mapowaniu działa zwykłe pytanie o rachunek: operacje trafiają na wyb
   await expect.poll(async () => (await state(page)).tx.map(t => t.account)).toEqual([A.key, A.key, A.key, A.key])
   await mm.getByRole('button', { name: 'Nie, dziękuję' }).click()
   await expect(page.getByText('mapowanie przyjęte, import czeka na wybór rachunku')).toBeVisible()
+})
+
+test('#239: poprawiony plik wskazany z komunikatu przechodzi przez ręczne mapowanie i pytanie o rachunek – sprawa błędnego pliku zamyka się dopiero po zapisie', async ({ page }) => {
+  const A = acc(1, 'Ręczny A')
+  await start(page, { accounts: [A] })
+  const BAD = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin;nazwa;notatka\n2026-03-02;D;A;BUY;ABC;;10;PLN;;100;;;\n'
+  await importFiles(page, [{ name: 'zly.csv', text: BAD }])
+  const fail = page.locator('[data-row-fail="zly.csv"]')
+  await expect(fail).toBeVisible()
+  const issues = async () => (await state(page)).issues.map(i => i.status)
+  const mm = await mapTo(page, 'ABC-1', () => fail.locator('[data-fixed-file]').setInputFiles({ name: 'broker.csv', mimeType: 'text/csv', buffer: Buffer.from(BROKER, 'utf8') }))
+  await mm.getByRole('button', { name: /załaduj wszystkie 4 wierszy/ }).click()
+  await expect(mm.getByText('import czeka na Twoją decyzję')).toBeVisible()
+  expect(await issues()).toEqual(['open'])
+  const card = page.locator('.held').filter({ hasText: 'Plik zawiera rachunek, którego nie ma jeszcze w aplikacji' })
+  await card.locator('select').selectOption(A.key)
+  await card.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await state(page)).tx.length).toBe(4)
+  await expect.poll(issues).toEqual(['fixed'])
 })
