@@ -7,6 +7,7 @@ import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
 import { BackupInfo } from '../ui/Backup'
+import { CommitNumber } from '../ui/CommitNumber'
 import { checkBackup, validFxRate, KEEP_IF_ABSENT, SETTING_LABEL, SETTINGS_KEYS, type BackupCheck, type TableName } from '../core/backup'
 import { useLive, type Model } from '../model'
 import { WRAPPERS, type Account } from '../core/types'
@@ -23,20 +24,15 @@ import { localDay } from '../core/day'
 /* ------------------------------------------------------------------ więcej */
 function FxCard() {
   const fb = useLive(() => getMeta<Record<string, number>>('fxFallback', {})) ?? {}
-  const [bad, setBad] = useState<string | null>(null), [draft, setDraft] = useState<Record<string, string>>({})
+  const [bad, setBad] = useState<string | null>(null)
   // kurs musi być dodatni: zero albo liczba ujemna zerowałyby wyceny, a kopii z taką wartością nie dałoby się odtworzyć
-  const set = (c: string, raw: string) => {
-    const { [c]: _, ...rest } = fb
-    if (raw === '') { setBad(null); return setMeta('fxFallback', rest) }
-    if (!validFxRate(+raw)) return setBad(`Kurs ${c}/PLN musi być liczbą większą od zera – nie zapisano „${raw}”.`)
-    setBad(null); return setMeta('fxFallback', { ...rest, [c]: +raw })
-  }
+  const set = (c: string, v: number | null) => { const { [c]: _, ...rest } = fb; return setMeta('fxFallback', v === null ? rest : { ...rest, [c]: v }) }
   return (
     <div className="card"><h3>Kursy walut</h3>
-      <p className="small muted">Kursy średnie NBP pobierane są automatycznie (api.nbp.pl). Kursy zapasowe są używane tylko wtedy, gdy NBP jest niedostępny – wynik będzie wtedy przybliżony.</p>
+      <p className="small muted">Kursy średnie NBP pobierane są automatycznie (api.nbp.pl). Kursy zapasowe są używane tylko wtedy, gdy NBP jest niedostępny – wynik będzie wtedy przybliżony. Kurs zapisuje się po wyjściu z pola; puste pole usuwa kurs.</p>
       <div className="three">{['EUR', 'USD', 'GBP'].map(c => (
-        <label key={c}>{c}/PLN<input type="number" inputMode="decimal" min={0} step="any" data-fx-fallback={c} value={draft[c] ?? (validFxRate(fb[c]) ? fb[c] : '')} placeholder="brak" onBlur={() => setDraft({})}
-          onChange={e => { setDraft({ ...draft, [c]: e.target.value }); set(c, e.target.value) }} /></label>))}</div>
+        <label key={c}>{c}/PLN<CommitNumber inputMode="decimal" min={0} step="any" data-fx-fallback={c} placeholder="brak" allowEmpty value={validFxRate(fb[c]) ? fb[c] : undefined} shown={v => String(v).replace('.', ',')}
+          valid={validFxRate} onCommit={v => set(c, v)} onReject={e => setBad(e && `Kurs ${c}/PLN musi być liczbą większą od zera – nie zapisano „${e.typed}”, zostaje ${e.kept === 'brak wartości' ? 'brak kursu' : e.kept}.`)} /></label>))}</div>
       {bad && <p className="small warn" role="alert" data-fx-error>{bad}</p>}
       {Object.entries(fb).some(([, v]) => v !== undefined && v !== null && !validFxRate(v)) && <p className="small warn" data-fx-stale>Zapisany wcześniej kurs zapasowy jest błędny (zero albo liczba ujemna). Wpisz poprawny kurs albo wyczyść pole.</p>}
     </div>
