@@ -27,6 +27,10 @@ export const MEASURES = {
   unrealized: 'Zysk niezrealizowany',
   /** Przychód − koszt FIFO (PIT-38). */
   realized: 'Zysk zrealizowany',
+  /** Inwestycje + oszczędności + nieruchomości − zobowiązania; poza wynikiem, TWR, XIRR i podatkiem. */
+  netWorth: 'Majątek netto',
+  /** Wolne środki na rachunkach + konta, gotówka i lokaty po terminie. */
+  availableCash: 'Dostępne środki',
 } as const
 export type Measure = keyof typeof MEASURES
 

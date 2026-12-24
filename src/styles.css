@@ -205,6 +205,10 @@ header .gear { margin-left: auto; align-self: center; min-width: 44px; min-heigh
 header .gear .ico { position: relative; font-size: 24px } header .gear.on { color: var(--link) }
 header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent) }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.networth-total { display: block; font-size: 26px; margin: 4px 0 8px }
+[data-networth] .bar.struct { cursor: default }
+[data-available] span + span { margin-top: 2px }
+@media (min-width: 900px) { .networth-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 0 10px; align-items: start } .networth-row > .kpi { margin: 10px 0 } }
 /* 17b: lista i szczegóły obok siebie od 1024 px – szczegóły mają własne przewijanie i zostają na ekranie przy przewijaniu listy */
 .split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 0 10px; align-items: start }
 .split-detail { --top: calc(var(--bar-top, 0px) + var(--nav-h, 48px) + 64px); position: sticky; top: var(--top); max-height: calc(100vh - var(--top) - 12px); overflow-y: auto; overscroll-behavior: contain; border-radius: 12px }

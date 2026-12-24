@@ -36,6 +36,7 @@ import { SHOW_EVENT } from '../ui/nav'
 import { TxForm, blank, deleteTx } from './Transactions'
 import { ReportStates } from './More'
 import { localDay } from '../core/day'
+import { NetWorthCard } from './NetWorth'
 
 /* ------------------------------------------------------------------ portfel */
 /** Paski struktury: szerokość = udział w podstawie (nie w największej kategorii), kwota i udział zawsze widoczne; dotknięcie pokazuje skład. */
@@ -69,14 +70,14 @@ function useStored(key: string, def: string): [string, (v: string) => void] {
 
 /** Sekcje pulpitu, które użytkownik może ukryć i przestawić. Wartość portfela (góra) jest zawsze widoczna. */
 const SECTIONS: [string, string][] = [
-  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['top', 'Największe pozycje'], ['map', 'Mapa wyników'],
+  ['tiles', 'Kafelki (benchmark, podatek, najlepsza/najsłabsza)'], ['networth', 'Majątek netto i dostępne środki'], ['trend', 'Porównanie z indeksem (stopa zwrotu w okresie)'], ['value', 'Wartość portfela w czasie (wpłaty, wypłaty, waluta)'], ['top', 'Największe pozycje'], ['map', 'Mapa wyników'],
   ['open', 'Aktualne pozycje (zysk niezrealizowany)'], ['closed', 'Sprzedaże i wynik zrealizowany'], ['dividends', 'Dywidendy (wypłaty, udział walorów)'], ['result', 'Wynik od początku'],
   ['leaders', 'Największe wzrosty i spadki'], ['stocks', 'Ekspozycja akcji: rynek/indeks i branża'], ['fx', 'Waluty i wpływ kursów'], ['structure', 'Struktura portfela'],
 ]
 type Layout = { id: string; on: boolean }[]
 /** 06: sekcje dawnej zakładki „Portfel” rozdzielone na trzy widoki; zapisany układ (kolejność, ukrycie) jest wspólny i bez zmian. */
 export type PortfolioView = 'pulpit' | 'pozycje' | 'analizy'
-const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', trend: 'pulpit', value: 'pulpit', top: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
+const VIEW_OF: Record<string, PortfolioView> = { tiles: 'pulpit', networth: 'pulpit', trend: 'pulpit', value: 'pulpit', top: 'pulpit', map: 'pozycje', open: 'pozycje', closed: 'pozycje',
   dividends: 'analizy', result: 'analizy', leaders: 'analizy', stocks: 'analizy', fx: 'analizy', structure: 'analizy' }
 const VIEW_LABEL: Record<PortfolioView, string> = { pulpit: 'Pulpit', pozycje: 'Pozycje', analizy: 'Analizy' }
 /** Cele odnośników, które leżą w sekcjach możliwych do ukrycia. */
@@ -165,6 +166,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
   const extra: Record<string, ReactNode> = {
     ukryta: shown && <div key="ukryta" className="card warn" id="ukryta-sekcja" role="status"><p>Sekcja „{SECTIONS.find(s => s[0] === shown.section)?.[1]}” jest ukryta w układzie widoku. Poniżej jej podgląd.</p>
       <button className="primary" onClick={enable}>Włącz</button> <button onClick={() => setPeek(null)}>Zamknij podgląd</button></div>,
+    networth: <NetWorthCard key="networth" m={m} />,
     result: <div key="result" style={{ display: 'contents' }}><Result m={m} p={p} keep={keep} /><CapitalCard m={m} keep={keep} manual={capManual ?? {}} jdg={!!capJdg} /></div>,
     top: <TopPositionsCard hs={hs} bondsApart={bondsApart} />,
     open: <OpenPositions m={m} hs={hs} cash={p.cash} bondsApart={bondsApart} setBonds={setBonds} />,
