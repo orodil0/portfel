@@ -73,6 +73,7 @@ beforeAll(async () => {
     model: () => model, now: () => NOW,
     setting: async <T,>(key: string, def: T) => (key === 'wrapperPaid' ? {} as T : def),
     series: async symbol => (symbol === 'ABC.PL' ? series : null),
+    price: async symbol => (await db.prices.get(symbol)) ?? null, wealth: async () => ({ items: [], rates: {}, index: null }),
     storage: { get: async <T,>(k: string) => kv.get(k) as T | undefined, set: async (k, v) => { kv.set(k, v) }, delete: async k => { kv.delete(k) }, keys: async () => [...kv.keys()] },
     onChange: () => { changes++; return () => { changes-- } }, openView: () => { opened++ },
   })
@@ -82,15 +83,16 @@ describe('HostApi: kształt zgodny z plikiem typów', () => {
   it('plik typów jest samowystarczalny i opisuje wszystkie części interfejsu', () => {
     expect(source).not.toMatch(/^\s*import\s/m)
     expect(source).not.toMatch(/\bfrom\s+['"]/)
-    expect(Object.keys(SHAPES.HostApi).sort()).toEqual(['fx', 'prices', 'snapshot', 'storage', 'tax', 'ui', 'version', 'wrappers'])
+    expect(Object.keys(SHAPES.HostApi).sort()).toEqual(['fx', 'prices', 'snapshot', 'storage', 'tax', 'ui', 'version', 'wealth', 'wrappers'])
     for (const name of ['HostAccount', 'HostPosition', 'HostLot', 'HostClassification', 'HostCash', 'HostExcluded', 'PortfolioSnapshot', 'HostTaxYear', 'SaleRequest', 'SaleSimulation',
-      'HostWrapperLimit', 'HostPriceSeries', 'HostPricePoint', 'HostFxRate', 'HostTax', 'HostWrappers', 'HostPrices', 'HostFx', 'HostStorage', 'HostUi', 'ExtManifest', 'SlotContext', 'ExtInstance', 'ExtModule'])
+      'HostWrapperLimit', 'HostPriceSeries', 'HostPricePoint', 'HostFxRate', 'HostTax', 'HostWrappers', 'HostPrices', 'HostFx', 'HostStorage', 'HostUi', 'ExtManifest', 'SlotContext', 'ExtInstance', 'ExtModule',
+      'HostOki', 'HostQuote', 'HostSaving', 'HostInstallment', 'HostLoan', 'HostRentYear', 'HostProperty', 'HostNetWorth', 'HostWealth', 'HostWealthApi'])
       expect(SHAPES[name], name).toBeDefined()
   })
   it('obiekt interfejsu i jego części mają dokładnie zadeklarowane pola', () => {
     conforms(host, 'HostApi')
     conforms(host.tax, 'HostTax'); conforms(host.wrappers, 'HostWrappers'); conforms(host.prices, 'HostPrices')
-    conforms(host.fx, 'HostFx'); conforms(host.storage, 'HostStorage'); conforms(host.ui, 'HostUi')
+    conforms(host.fx, 'HostFx'); conforms(host.storage, 'HostStorage'); conforms(host.ui, 'HostUi'); conforms(host.wealth, 'HostWealthApi')
     expect(host.version).toBe(API_VERSION)
   })
   it('stan portfela: rachunki, pozycje z partiami, gotówka', () => {

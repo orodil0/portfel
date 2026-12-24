@@ -12,7 +12,7 @@ const tick = () => new Promise(r => setTimeout(r, 0))
 const mod = (over: Partial<ExtModule> = {}, requires = '^1.0'): ExtModule => ({ manifest: { id: 'atrapa', name: 'Atrapa', version: '0.0.1', requires }, activate: () => ({ slots: {} }), ...over })
 function rt(file: unknown, devSwitch: string | null = './m.js') {
   const load = vi.fn(async (_url: string) => file)
-  const r = createRuntime({ devSwitch: () => devSwitch, base: () => BASE, load, setting: async (_k, d) => d, series: async () => null })
+  const r = createRuntime({ devSwitch: () => devSwitch, base: () => BASE, load, setting: async (_k, d) => d, series: async () => null, price: async () => null, wealth: async () => ({ items: [], rates: {}, index: null }) })
   return { r, load }
 }
 
@@ -95,7 +95,7 @@ describe('uruchomienie modułu', () => {
       expect(st.status).toBe('failed')
       expect(st.status === 'failed' && st.message).toMatch(msg)
     }
-    const r = createRuntime({ devSwitch: () => './m.js', base: () => BASE, load: async () => { throw new Error('404') }, setting: async (_k, d) => d, series: async () => null })
+    const r = createRuntime({ devSwitch: () => './m.js', base: () => BASE, load: async () => { throw new Error('404') }, setting: async (_k, d) => d, series: async () => null, price: async () => null, wealth: async () => ({ items: [], rates: {}, index: null }) })
     r.setModel(model); await tick()
     expect(r.getState()).toMatchObject({ status: 'failed', message: '404' })
     quiet.mockRestore()
@@ -132,5 +132,10 @@ describe('uruchomienie modułu', () => {
     const l = vi.fn(), stop = host.ui.onChange(l)
     stop(); r.setModel(model)
     expect(l).not.toHaveBeenCalled()
+    // zmiana danych poza modelem (majątek poza rachunkami) daje to samo powiadomienie
+    const w = vi.fn()
+    host.ui.onChange(w)
+    r.notify()
+    expect(w).toHaveBeenCalledTimes(1)
   })
 })
