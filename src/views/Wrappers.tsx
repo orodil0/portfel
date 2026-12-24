@@ -1,6 +1,8 @@
 import { ExpandRow } from '../ui/ExpandRow'
 import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
+import { validPitRate } from '../core/backup'
+import { CommitNumber } from '../ui/CommitNumber'
 import { getMeta, setMeta } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
@@ -22,6 +24,7 @@ export function Wrappers({ m }: { m: Model }) {
   const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
   const years = [...new Set([YEAR, YEAR + 1, ...Object.keys(LIMITS).map(Number)])].filter(y => LIMITS[y]).sort((a, b) => b - a)
   const [y, setY] = useState(YEAR)
+  const [fieldErr, setFieldErr] = useState<string | null>(null)
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {}))
   const [edit, setEdit] = useState<Record<string, string>>({})
   const marks = useLive(() => getMeta<FlowMarks>('wrapperFlows', {})) // A14
@@ -103,11 +106,16 @@ export function Wrappers({ m }: { m: Model }) {
           <select value={PIT_RATES.some(([, r]) => r === pitRate) ? pitRate : 'inna'} onChange={e => e.target.value !== 'inna' && setMeta('pitRate', +e.target.value)}>
             {PIT_RATES.map(([l, r]) => <option key={l} value={r}>{l}</option>)}<option value="inna">Inna stawka…</option></select></div>
         <div className="row"><span>Stawka w % (możesz wpisać własną)</span>
-          <input type="number" inputMode="decimal" min={0} max={50} step={0.5} value={+(pitRate * 100).toFixed(2)} onChange={e => e.target.value !== '' && setMeta('pitRate', +e.target.value / 100)} /></div>
+          <CommitNumber inputMode="decimal" min={0} max={100} step={0.5} data-pit-rate value={validPitRate(pitRate) ? +(pitRate * 100).toFixed(2) : undefined} shown={v => `${String(v).replace('.', ',')}%`}
+            valid={v => validPitRate(v / 100)} onCommit={v => v !== null && setMeta('pitRate', v / 100)} onReject={e => setFieldErr(e && `Stawka podatku musi być w zakresie 0–100% – nie zapisano „${e.typed}”, zostaje ${e.kept}.`)} /></div>
+        {!validPitRate(pitRate) && <p className="small warn" data-pit-rate-stale>Zapisana wcześniej stawka jest spoza zakresu 0–100%. Wybierz albo wpisz poprawną stawkę.</p>}
         <div className="row"><span>Lata do emerytury (kalkulator i kolejność wpłat)</span>
-          <input type="number" inputMode="numeric" min={1} max={60} step={1} aria-label="Lata do emerytury" value={retire} onChange={e => { const v = Math.round(+e.target.value); if (e.target.value !== '' && v >= 1 && v <= 60) setMeta('retireYears', v) }} /></div>
+          <CommitNumber inputMode="numeric" min={1} max={60} step={1} aria-label="Lata do emerytury" data-retire-years value={retire} shown={v => `${v}`}
+            valid={v => Number.isInteger(v) && v >= 1 && v <= 60} onCommit={v => v !== null && setMeta('retireYears', v)} onReject={e => setFieldErr(e && `Lata do emerytury to liczba całkowita od 1 do 60 – nie zapisano „${e.typed}”, zostaje ${e.kept}.`)} /></div>
         <div className="row"><span>Stopa referencyjna NBP w % (podatek OKI od 2028 r.)</span>
-          <input type="number" inputMode="decimal" min={0} max={30} step={0.25} aria-label="Stopa referencyjna NBP w procentach" value={+(refRate * 100).toFixed(4)} onChange={e => { const v = +e.target.value; if (e.target.value !== '' && v >= 0 && v <= 30) setMeta('okiRefRate', Math.round(v * 1e4) / 1e6) }} /></div>
+          <CommitNumber inputMode="decimal" min={0} max={30} step={0.25} aria-label="Stopa referencyjna NBP w procentach" data-ref-rate value={+(refRate * 100).toFixed(4)} shown={v => `${String(v).replace('.', ',')}%`}
+            valid={v => v >= 0 && v <= 30} onCommit={v => v !== null && setMeta('okiRefRate', Math.round(v * 1e4) / 1e6)} onReject={e => setFieldErr(e && `Stopa referencyjna musi być w zakresie 0–30% – nie zapisano „${e.typed}”, zostaje ${e.kept}.`)} /></div>
+        {fieldErr && <p className="small warn" role="alert" data-setting-error>{fieldErr}</p>}
         <p className="small muted" data-oki-rate>Podatek OKI od wartości ponad limit: {ratePct(OKI.firstRate)} w {OKI.from} r., od 2028 r. 19% stopy referencyjnej NBP z 31 października poprzedniego roku, nie mniej niż {ratePct(OKI.minRate)}. Przy stopie {ratePct(refRate)} to {ratePct(okiRate(OKI.from + 1, refRate))} rocznie. Domyślna stopa {ratePct(OKI.refRate)} sprawdzona {date(OKI.refVerified)} – zmień ją, gdy NBP zmieni stopy.</p>
         <p className="small muted">Na ryczałcie wpłatę na IKZE odliczasz od przychodu, więc zwrot to stawka ryczałtu. Na skali liczy się Twój najwyższy próg.</p>
       </div>
@@ -147,7 +155,7 @@ function Calculator({ m, pitRate, jdg, retire, refRate, okiValue }: { m: Model; 
       <label>Skąd pieniądze<select value={src} onChange={e => setSrc(+e.target.value)}>
         <option value={-1}>Nowa kwota</option>
         {taxed.map((x, i) => <option key={i} value={i}>Przeniesienie: {symLabel(x.symbol)} – {x.label} ({zl(x.value)})</option>)}</select></label>
-      <div className="three"><label>Kwota dziś (zł){num(amount, setAmount, 100)}</label><label>Dopłata co rok (zł){num(yearly, setYearly, 100)}</label><label>Lata{num(years, setYears)}</label></div>
+      <div className="three"><label>Kwota dziś (zł){num(amount, setAmount, 100)}</label><label>Dopłata co rok (zł){num(yearly, setYearly, 100)}</label><label>Lata<CommitNumber inputMode="numeric" min={1} max={60} step={1} data-calc-years value={years} valid={v => Number.isInteger(v) && v >= 1 && v <= 60} onCommit={v => v !== null && setYears(v)} onReject={() => {}} /></label></div>
       <div className="three"><label>Wzrost ceny % rocznie{num(ret, setRet, 0.5)}</label><label>Dywidenda % rocznie{num(div, setDiv, 0.5)}</label>
         <label>Kwalifikuje się do OKI<select value={qual ? '1' : '0'} onChange={e => setQual(e.target.value === '1')}><option value="1">Tak (aktywa PL w PLN)</option><option value="0">Nie</option></select></label></div>
       <label>Obecna wartość OKI (zł)<input type="number" inputMode="decimal" min={0} step={100} aria-label="Obecna wartość OKI (zł)" value={okiNow} onChange={e => setOkiOwn(e.target.value === '' ? 0 : Math.max(0, +e.target.value))} /></label>

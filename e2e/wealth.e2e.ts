@@ -67,7 +67,7 @@ test('przypomnienie o saldzie starszym niż 31 dni; waluta bez kursu zostaje poz
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('26 000,00 zł')
   // kurs zapasowy z „Dane i ustawienia” wystarcza do przeliczenia
   await tab(page, /Dane i ustawienia/)
-  await page.getByLabel('EUR/PLN').fill('4')
+  await page.getByLabel('EUR/PLN').fill('4'); await page.getByLabel('EUR/PLN').press('Enter') // #229: zapis po Enter albo wyjściu z pola
   await page.reload()
   await tab(page, /Majątek/)
   await expect(card.locator('[data-kpi=dostepne]')).toContainText('28 000,00 zł')
