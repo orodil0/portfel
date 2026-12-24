@@ -291,3 +291,98 @@ test('#240: trzy kolejne błędne poprawki, obok niezależny błędny plik – u
   await page.reload()
   expect(await wholeFile(page)).toEqual(['open', 'fixed', 'fixed', 'fixed', 'fixed'])
 })
+
+/** #242: A ma błąd, poprawka B też; lista wcześniejszych prób nie ginie przy ponownym zwykłym imporcie, a sukces zdejmuje wszystkie karty łańcucha. */
+type P = import('@playwright/test').Page
+const fixFrom = (page: P, card: string, name: string, text: string) =>
+  page.locator(`[data-row-fail="${card}"] [data-fixed-file]`).setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(text, 'utf8') })
+/** A (a.csv) błędny, poprawka B (b.csv) też błędna: dwie otwarte sprawy, jedna karta (B). */
+async function aThenB(page: P, seed: Record<string, unknown[]> = {}) {
+  await start(page, seed)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await fixFrom(page, 'a.csv', 'b.csv', BAD_B)
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await expect(page.locator('[data-row-fail="a.csv"]')).toHaveCount(0)
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'open'])
+}
+const settled = async (page: P, states: string[], cards: number, tx: number) => {
+  await expect.poll(() => wholeFile(page)).toEqual(states)
+  await expect(page.locator('[data-row-fail]')).toHaveCount(cards)
+  expect(await read(page, 'tx')).toHaveLength(tx)
+  await page.reload()
+  expect(await wholeFile(page)).toEqual(states)
+}
+
+test('#242: po B ponownie B zwykłym importem, potem dobra poprawka C – obie sprawy zamknięte, bez kart', async ({ page }) => {
+  await aThenB(page)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  expect(await wholeFile(page)).toEqual(['open', 'open'])
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: samo ponowienie B, bez C – obie sprawy otwarte, karta B', async ({ page }) => {
+  await aThenB(page)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await settled(page, ['open', 'open'], 1, 0)
+})
+
+test('#242: po B ponownie A (karta A wraca), potem C z karty B – obie sprawy zamknięte i obie karty znikają', async ({ page }) => {
+  await aThenB(page)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect(page.locator('[data-row-fail]')).toHaveCount(2)
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: po B ponownie B, a poprawka C pyta o rachunek – po zatwierdzeniu obie sprawy zamknięte, bez kart', async ({ page }) => {
+  await aThenB(page, { accounts: [acc(1, 'Pierwszy')] })
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  const held = page.locator('.held')
+  await expect(held).toHaveCount(1)
+  expect(await wholeFile(page)).toEqual(['open', 'open'])
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await settled(page, ['fixed', 'fixed'], 0, 2)
+})
+
+test('#242: jak wyżej, obok inny błędny plik o nazwie B – jego sprawa zostaje otwarta z własną kartą', async ({ page }) => {
+  await aThenB(page)
+  const OTHER_B = HEAD + '2026-06-02;D;A;BUY;QQQ;;10;PLN;;100;;;\n2026-06-03;D;A;BUY;QQQ;;11;PLN;;100;;;\n2026-06-04;D;A;BUY;QQQ;;12;PLN;;100;;;\n'
+  await importFiles(page, [{ name: 'b.csv', text: OTHER_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(2)
+  await importFiles(page, [{ name: 'b.csv', text: BAD_B }])
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(2)
+  // karta poprawki B ma jeden błąd, karta niezależnego pliku trzy
+  const cardB = page.locator('[data-row-fail="b.csv"]').filter({ hasNot: page.locator('[data-row-error]').nth(1) })
+  await expect(cardB).toHaveCount(1)
+  await cardB.locator('[data-fixed-file]').setInputFiles({ name: 'c.csv', mimeType: 'text/csv', buffer: Buffer.from(GOOD, 'utf8') })
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed', 'open'])
+  await expect(page.locator('[data-row-fail]')).toHaveCount(1)
+  await expect(page.locator('[data-row-fail="b.csv"] [data-row-error]')).toHaveCount(3)
+})
+
+test('#242: „Anuluj” na pytaniu o rachunek przy poprawce – sprawy zostają otwarte, a karta błędnego pliku wraca', async ({ page }) => {
+  await aThenB(page, { accounts: [acc(1, 'Pierwszy')] })
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  const held = page.locator('.held')
+  await expect(held).toHaveCount(1)
+  await expect(page.locator('[data-row-fail]')).toHaveCount(0)
+  await held.getByRole('button', { name: /Anuluj/ }).click()
+  await expect(page.locator('[data-row-fail="b.csv"]')).toHaveCount(1)
+  expect(await wholeFile(page)).toEqual(['open', 'open'])
+  expect(await read(page, 'tx')).toHaveLength(0)
+  // karta nadal pamięta łańcuch: dobra poprawka zamyka obie sprawy
+  await fixFrom(page, 'b.csv', 'c.csv', GOOD)
+  await page.locator('.held').locator('select').selectOption('Test|1')
+  await page.locator('.held').getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
+  await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'fixed'])
+  await expect(page.locator('[data-row-fail]')).toHaveCount(0)
+})
