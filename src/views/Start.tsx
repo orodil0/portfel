@@ -46,9 +46,17 @@ export function Welcome() {
 /** Wyniki importu trzymamy poza komponentem: po pierwszym pliku ekran startowy znika (są już dane),
  *  a komunikaty o kolejnych plikach muszą zostać widoczne. */
 /** Błędny plik na ekranie importu; `chain` = wcześniejsze błędne próby, które ten plik miał poprawić (#240: udana poprawka zamyka cały łańcuch). */
-interface RowFail { file: string; print: string; rows: string[]; chain: FailedFile[] }
+interface RowFail extends FailedFile { rows: string[]; chain: FailedFile[] }
 const sameFail = (a: FailedFile, b: FailedFile) => a.file === b.file && a.print === b.print
-const uniqFails = (list: FailedFile[]) => list.filter((x, i) => list.findIndex(y => sameFail(x, y)) === i).map(({ file, print }) => ({ file, print }))
+// z powtórzonych powiązań tego samego pliku obowiązuje najnowsze otwarcie sprawy (#243)
+const uniqFails = (list: FailedFile[]) => list.filter((x, i) => list.findIndex(y => sameFail(x, y)) === i)
+  .map(x => ({ file: x.file, print: x.print, opened: list.filter(y => sameFail(x, y)).map(y => y.opened ?? '').sort().at(-1) || undefined }))
+/** Zamyka sprawy z łańcucha poprawek i zwraca pliki, których karty można zdjąć – bez tych, których sprawa zostaje otwarta (#243). */
+async function closeChain(imp: typeof import('../importer'), chain: FailedFile[]): Promise<FailedFile[]> {
+  const done: FailedFile[] = []
+  for (const x of chain) if (!await imp.closeWholeFile(x).catch(() => true)) done.push(x)
+  return done
+}
 const failKey = (f: FailedFile) => `${f.print}\n${f.file}`
 /** Powiązanie wstrzymanego importu z błędnymi próbami, które ma poprawić; `card` = błędny plik, z którego karty wskazano poprawkę (#242: karta wraca po „Anuluj” albo błędzie, jeśli jego sprawa nadal czeka). */
 interface FixLink { chain: FailedFile[]; card?: FailedFile }
@@ -91,8 +99,7 @@ const importLog = (() => {
       replaces.delete(h.file)
       if (line.startsWith('✓')) {
         // #242: razem ze sprawami znikają karty i powiązania wszystkich prób z łańcucha
-        settle(link.chain); emit()
-        void import('../importer').then(async imp => { for (const x of link.chain) await imp.closeWholeFile(x) }).catch(() => {})
+        void import('../importer').then(async imp => { settle(await closeChain(imp, link.chain)); emit() }).catch(() => {})
       } else if (link.card) { show(link.card); emit() } // „Anuluj” albo błąd: karta wraca tylko, gdy jej sprawa nadal czeka na poprawkę
     },
   }
@@ -119,11 +126,12 @@ async function importFiles(picked: File[], from?: RowFail) {
     const print = await imp.filePrint(f), self = { file: f.name, print }
     // #242: ponowny import tego samego błędnego pliku nie gubi listy prób, które miał poprawić – odtworzona karta ją przejmuje
     const prev = importLog.take(self)
-    const chain = uniqFails([...(prev?.chain ?? []), ...(from ? [...from.chain, from] : [])]).filter(x => !sameFail(x, self))
+    // #243: wskazując poprawkę z karty, użytkownik dotyczy sprawy otwartej teraz (także ponownie w rejestrze); wcześniejsze próby zachowują swoje otwarcie
+    const source = from && { ...from, opened: await imp.openedStamp(from.file, from.print) }
+    const chain = uniqFails([...(prev?.chain ?? []), ...(source ? [...source.chain, source] : [])]).filter(x => !sameFail(x, self))
     try {
       out.push('✓ ' + (await imp.importFile(f)))
-      for (const x of chain) await imp.closeWholeFile(x).catch(() => {})
-      importLog.settle([...chain, self])
+      importLog.settle([...await closeChain(imp, chain), self])
     } catch (e: any) {
       // wstrzymany import poprawionego pliku: sprawa zamknie się po jego zapisaniu
       if ((chain.length || from || prev) && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f, { chain, card: from ?? prev })
@@ -135,7 +143,7 @@ async function importFiles(picked: File[], from?: RowFail) {
       if (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))) { importLog.hold({ file: f, reason: 'nieznany układ kolumn' }); out.push(`⏸ ${f.name}: nie rozpoznano układu pliku – możesz wskazać kolumny ręcznie (poniżej), nic nie zmieniono`); continue }
       await imp.recordFileFailure(f, msg, print).catch(() => {})
       // poprawka, która sama ma błąd: jej karta pamięta wcześniejsze próby, żeby udany import zamknął wszystkie
-      if (e instanceof CsvRowErrors) { importLog.fail({ file: f.name, print, rows: e.rows, chain }); out.push(`⚠ ${f.name}: nie zaimportowano, nic nie zapisano – ${e.rows.length === 1 ? '1 wiersz' : `${e.rows.length} wierszy`} do poprawy (poniżej; wpis w Transakcje › Do poprawy)`); continue }
+      if (e instanceof CsvRowErrors) { importLog.fail({ file: f.name, print, opened: await imp.openedStamp(f.name, print), rows: e.rows, chain }); out.push(`⚠ ${f.name}: nie zaimportowano, nic nie zapisano – ${e.rows.length === 1 ? '1 wiersz' : `${e.rows.length} wierszy`} do poprawy (poniżej; wpis w Transakcje › Do poprawy)`); continue }
       // poprawka nie dała się wczytać z innego powodu: karta błędnego pliku wraca
       if (from ?? prev) importLog.restore((from ?? prev)!)
       out.push(`⚠ ${f.name}: nie zaimportowano – ${msg} (wpis w Transakcje › Do poprawy)`)

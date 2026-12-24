@@ -449,3 +449,48 @@ test('#242: w trakcie pytania o C ponownie A, „Anuluj” C, potem C z karty B 
   await expect.poll(async () => (await read(page, 'tx')).length).toBe(2)
   await settled(page, ['fixed', 'fixed'], 0, 2)
 })
+
+/** #243: zakończona wcześniej poprawka nie zamyka sprawy otwartej później. */
+const GOOD_D = HEAD + '2026-05-02;D;A;DEPOSIT;;;;PLN;;70;;;\n'
+const cardA = (page: P) => page.locator('[data-row-fail="a.csv"]')
+/** A → błędny B; ponownie A i dobra poprawka C z karty A (A poprawiony, B otwarty); potem ponownie A – obie sprawy otwarte. */
+async function reopenedByImport(page: P) {
+  await aThenB(page)
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await fixFrom(page, 'a.csv', 'c.csv', GOOD)
+  await expect.poll(() => wholeFile(page)).toEqual(['fixed', 'open'])
+  await importFiles(page, [{ name: 'a.csv', text: BAD }])
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'open'])
+  await expect(cardA(page)).toHaveCount(1)
+}
+
+test('#243: poprawka B nie zamyka ponownie otwartej sprawy A – karta A zostaje', async ({ page }) => {
+  await reopenedByImport(page)
+  await fixFrom(page, 'b.csv', 'd.csv', GOOD_D)
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed'])
+  await expect(page.locator('[data-row-fail]')).toHaveCount(1)
+  await expect(cardA(page)).toHaveCount(1)
+  await page.reload()
+  expect(await wholeFile(page)).toEqual(['open', 'fixed'])
+  expect((await read(page, 'issues')).find(i => i.file === 'a.csv')!.history.map((h: { status: string }) => h.status)).toEqual(['open', 'fixed', 'open'])
+  expect(await read(page, 'tx')).toHaveLength(3)
+})
+
+test('#243: poprawka wstrzymana przed ponownym błędem A, zatwierdzona po nim – A zostaje otwarta', async ({ page }) => {
+  await aThenB(page, { accounts: [acc(1, 'Pierwszy')] })
+  await fixFrom(page, 'b.csv', 'd.csv', GOOD_D)
+  const held = page.locator('.held')
+  await expect(held).toHaveCount(1)
+  // w trakcie pytania: A poprawiona z karty w rejestrze i otwarta ponownie – to już inne otwarcie niż w chwili wskazania D
+  await tab(page, /Transakcje/)
+  const a = page.locator('.issue', { hasText: 'a.csv' })
+  await a.getByRole('button', { name: 'Pomiń' }).click()
+  await page.locator('.card', { hasText: 'Do poprawy' }).getByRole('combobox').first().selectOption('all')
+  await a.getByRole('button', { name: 'Otwórz ponownie' }).click()
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'open'])
+  await tab(page, /Pulpit/)
+  await held.locator('select').selectOption('Test|1')
+  await held.getByRole('button', { name: 'Zaimportuj' }).click()
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(1)
+  await expect.poll(() => wholeFile(page)).toEqual(['open', 'fixed'])
+})

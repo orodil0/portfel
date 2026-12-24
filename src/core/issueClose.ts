@@ -51,8 +51,11 @@ export function resolvedByReimport(all: ImportIssue[], file: string, seen: Reado
   })
 }
 
-/** #240: błędny plik wskazany nazwą i odciskiem zawartości. */
-export interface FailedFile { file: string; print: string }
+/** #240: błędny plik wskazany nazwą i odciskiem zawartości. #243: `opened` = chwila otwarcia sprawy, której dotyczy wskazana poprawka. */
+export interface FailedFile { file: string; print: string; opened?: string }
+
+/** #243: od kiedy sprawa jest otwarta – czas ostatniego otwarcia z historii; ponowne wykrycie otwartej sprawy go nie zmienia. */
+export const openedAt = (i: Pick<ImportIssue, 'history'>) => i.history?.filter(h => h.status === 'open').at(-1)?.at
 
 /** Odcisk zawartości pliku: długość i skrót FNV-1a bajtów. W rejestrze i w kopii jest tylko ten skrót, bez treści pliku. */
 export function contentPrint(bytes: Uint8Array): string {
@@ -67,9 +70,11 @@ export const fallbackPrint = (size: number, lastModified: number) => `x${size}-$
  * Wpisy „cały plik” (plik nie dał się wczytać) dla tej nazwy i tej zawartości. Zamykane tylko wtedy, gdy użytkownik sam wskazał
  * poprawioną wersję („Wybierz poprawiony plik”); zwykły import pliku o tej samej nazwie ich nie zamyka (#230), a naprawa jednego
  * błędnego pliku nie zamyka sprawy innego pliku o tej samej nazwie (#240). Starszy wpis bez odcisku zostaje do ręcznego zamknięcia.
+ * #243: powiązanie z wcześniejszym, zakończonym wystąpieniem błędu nie zamyka sprawy otwartej później (ponownym importem albo w rejestrze).
  */
 export const resolvedWholeFile = (all: ImportIssue[], failed: FailedFile) =>
-  all.filter(i => i.file === failed.file && i.status === 'open' && i.level === 'error' && i.account === undefined && i.print === failed.print)
+  all.filter(i => i.file === failed.file && i.status === 'open' && i.level === 'error' && i.account === undefined && i.print === failed.print
+    && (failed.opened === undefined || openedAt(i) === failed.opened))
 
 /** #230: sprawa zamknięta samoczynnie przez import (nie przez użytkownika) – wraca do otwartych, gdy ten sam błąd pojawi się ponownie. */
 export const closedByReimport = (i: Pick<ImportIssue, 'status' | 'manual' | 'history'>) => i.status === 'fixed' && !i.manual && !!i.history?.at(-1)?.why.startsWith(REIMPORT_FIXED)
