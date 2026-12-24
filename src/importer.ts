@@ -17,7 +17,7 @@ import { openingChanges } from './core/opening'
 import { undoneOf, type UndoneMap } from './core/undone'
 import { bookTx } from './core/bookDay'
 import { safeEdit } from './core/validate'
-import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, contentPrint, fallbackPrint, type Cover, type FailedFile } from './core/issueClose'
+import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, openedAt, contentPrint, fallbackPrint, type Cover, type FailedFile } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -326,11 +326,21 @@ const zoneUnsure = (t: Tx) => t.source === 'csv' && t.clock !== 'pl'
 /** Czy `t` może być tym samym wierszem zapisanym w innej strefie: różnica godzin do 14 h, wielokrotność kwadransa. */
 const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.parse(t.date) - Date.parse(date)); return d > 0 && d <= ZONE_SPAN_MS && d % QUARTER_MS === 0 }
 
-/** 05/#230/#240: zamyka otwartą sprawę „cały plik” tego błędnego pliku (nazwa i odcisk zawartości) – wywoływane tylko, gdy użytkownik wskazał poprawiony plik z komunikatu o błędzie. */
+/** #243: chwila otwarcia otwartej sprawy „cały plik” tego błędnego pliku – zapamiętywana przy wskazywaniu poprawki. */
+export async function openedStamp(file: string, print: string): Promise<string | undefined> {
+  const [i] = resolvedWholeFile(await db.issues.filter(x => x.file === file).toArray(), { file, print })
+  return i && openedAt(i)
+}
+
+/** 05/#230/#240: zamyka otwartą sprawę „cały plik” tego błędnego pliku (nazwa i odcisk zawartości) – wywoływane tylko, gdy użytkownik wskazał poprawiony plik z komunikatu o błędzie.
+ *  Zwraca true, gdy sprawa tego pliku nadal jest otwarta (otwarta później niż powiązanie, #243). */
 export async function closeWholeFile(failed: FailedFile) {
   const at = new Date().toISOString()
-  await db.transaction('rw', db.issues, async () => {
-    for (const i of resolvedWholeFile(await db.issues.filter(x => x.file === failed.file).toArray(), failed)) await db.issues.update(i.id!, reimportClose(i, at))
+  return db.transaction('rw', db.issues, async () => {
+    const rows = await db.issues.filter(x => x.file === failed.file).toArray()
+    const closing = resolvedWholeFile(rows, failed)
+    for (const i of closing) await db.issues.update(i.id!, reimportClose(i, at))
+    return resolvedWholeFile(rows, { file: failed.file, print: failed.print }).length > closing.length
   })
 }
 
