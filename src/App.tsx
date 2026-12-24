@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useMemo } from 'react'
 import { db, getMeta } from './db'
 import { cleanupTrials } from './restore'
 import { BackupOutcome, BackupReminder, usePersist } from './ui/Backup'
@@ -11,6 +11,7 @@ import { SHOW_EVENT, useTabHistory } from './ui/nav'
 import { readStore, writeStore } from './ui/viewStore'
 import { ImportLog, Welcome } from './views/Start'
 import { Begin, NoOperations } from './views/Begin'
+import { NetWorthCard } from './views/NetWorth'
 import { Portfolio, type PortfolioView } from './views/Portfolio'
 import { TaxView } from './views/Tax'
 import { Optimize } from './views/Optimize'
@@ -135,8 +136,12 @@ export default function App() {
   // moduł dodatkowy (jeśli jest): dostaje każde przeliczenie; bez modułu to wywołanie nic nie robi
   useExtHost(model, () => setTab('dane'))
   const empty = model && model.tx.length === 0 && model.snapshots.length === 0 && model.accounts.size === 0
+  // majątek poza rachunkami to też dane do zabezpieczenia, choć model inwestycji go nie czyta
+  const wealthRows = useLive(() => db.wealth.toArray())
+  const hasWealth = !!wealthRows?.length
+  const backupDep = useMemo(() => [model, wealthRows], [model, wealthRows])
   // A04: gdy są już dane (po pierwszym imporcie albo wpisie), prosimy przeglądarkę o trwałe przechowywanie
-  usePersist(!!model && !empty)
+  usePersist(!!model && (!empty || hasWealth))
   if (accepted === undefined) return null
   if (!accepted) return <Welcome />
 
@@ -150,7 +155,7 @@ export default function App() {
         ))}
       </nav>
       <div ref={setTopbar} style={{ display: 'contents' }} />
-      <header><h1>{empty ? 'Portfel' : TITLE[tab]}</h1>{busy && <span className="muted small">liczę…</span>}
+      <header><h1>{empty && !hasWealth ? 'Portfel' : TITLE[tab]}</h1>{busy && <span className="muted small">liczę…</span>}
         <button className={'gear' + (tab === 'dane' ? ' on' : '')} aria-label="Dane i ustawienia" aria-current={tab === 'dane' ? 'page' : undefined} onClick={() => setTab('dane')}
           title={newVersion ? 'Jest nowa wersja aplikacji – zobacz kafelek „Wersja aplikacji”' : 'Dane i ustawienia: import, kopia zapasowa, rachunki'}>
           <span className="ico" aria-hidden="true">⚙{newVersion && <i className="badge" />}</span>{newVersion && <span className="sr">nowa wersja aplikacji</span>}</button></header>
@@ -162,10 +167,12 @@ export default function App() {
       <main>
         <ImportLog />
         <SettingsCheckBanner />
-        {model && !empty && <BackupReminder dep={model} onBackup={async () => { await downloadBackup() }} />}
+        {model && (!empty || hasWealth) && <BackupReminder dep={backupDep} onBackup={async () => { await downloadBackup() }} />}
         <BackupOutcome />
         {model && <UnpricedCard m={model} />}
         {/* #03: stan startowy jest w jednym stałym miejscu, więc kreator i podgląd kopii nie znikają, gdy pojawi się pierwszy rachunek */}
+        {/* bez operacji inwestycyjnych pulpit nie ma Portfolio, więc kartę majątku netto pokazujemy tutaj */}
+        {tab === 'pulpit' && model && hasWealth && model.tx.length === 0 && model.snapshots.length === 0 && model.unpriced.length === 0 && <NetWorthCard m={model} />}
         {tab === 'pulpit' && <Begin empty={!!empty} />}
         {/* majątek poza rachunkami nie zależy od modelu inwestycji: dostępny także bez żadnego rachunku */}
         {wealth && <WealthSection />}

@@ -1,5 +1,5 @@
 import { isAssetId, symLabel } from '../core/assetId'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
 import { db, localCounts, wipe, getMeta, setMeta } from '../db'
@@ -76,6 +76,8 @@ function DataCard({ m, accounts }: { m: Model | null; accounts: Account[] }) {
 export function More({ m, newVersion }: { m: Model | null; newVersion: string | null }) {
   const accounts = useLive(() => db.accounts.toArray()) ?? []
   const prices = useLive(() => db.prices.toArray()) ?? []
+  const wealthRows = useLive(() => db.wealth.toArray())
+  const backupDep = useMemo(() => [m, wealthRows], [m, wealthRows])
   const [restore, setRestore] = useState<Restore | null>(null)
   const [restored, setRestored] = useState<string[] | null>(null)
   return (
@@ -101,7 +103,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
       <DataCard m={m} accounts={accounts} />
       <div className="card"><h3>Kopia zapasowa i inne urządzenia</h3>
         <p className="small muted">Dane są tylko na tym urządzeniu. Aby przenieść je na telefon, wyeksportuj plik i zaimportuj go tam.</p>
-        <BackupInfo dep={m} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0)} />
+        <BackupInfo dep={backupDep} hasData={!!m && (m.tx.length > 0 || m.snapshots.length > 0 || !!wealthRows?.length)} />
         <button onClick={async () => downloadBackup('portfel')}>Eksportuj dane</button>{' '}
         <BackupPicker label="Importuj kopię" onPick={setRestore} />{' '}
         <button className="danger" onClick={() => confirm('Usunąć wszystkie dane z tego urządzenia? Tej operacji nie da się cofnąć.') && wipe()}>Usuń wszystkie dane</button>
