@@ -148,3 +148,13 @@ test('18: „Twoje dane” w Dane i ustawienia pokazuje liczbę rachunków, oper
   await expect(card.locator('[data-count=ostatnia] b')).toHaveText('03.02.2025')
   await expect(card).toContainText('tylko w tej przeglądarce')
 })
+
+test('A21: na szerokim ekranie pięć kafli Pulpitu stoi w jednym rzędzie', async ({ page }) => {
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 800 })
+    await start(page, DATA)
+    const tops = await page.locator('.tiles > .kpi').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top)))
+    expect(tops).toHaveLength(5)
+    expect(new Set(tops).size, `${width} px: ${tops.join(', ')}`).toBe(1)
+  }
+})
