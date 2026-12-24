@@ -5,13 +5,22 @@
  */
 import type { Model } from '../model'
 import { accountCurrency } from '../core/accounts'
+import { classify, type Cls } from '../core/classify'
+import { localDay } from '../core/day'
+import { loansSummary } from '../core/loans'
+import { netWorth } from '../core/netWorth'
+import { propertiesSummary, rentMonths, type PriceIndex } from '../core/property'
+import type { Price } from '../core/types'
+import { savingsSummary, type WealthItem } from '../core/wealth'
 import { FX } from '../core/fx'
 import { performance } from '../core/performance'
 import type { Series } from '../core/sources/types'
 import { scopeKeep } from '../core/view'
-import { contributions, type FlowMarks, type ManualPaid } from '../core/wrappers'
-import type { HostAccount, HostApi, HostCash, HostFxRate, HostLot, HostPosition, HostPriceSeries, HostStorage, HostTaxYear, HostWrapperLimit, PortfolioSnapshot, SaleSimulation } from './api-v1'
+import { OKI, contributions, okiKind, okiRate, okiTax, type FlowMarks, type ManualPaid, type OkiKind } from '../core/wrappers'
+import type { HostAccount, HostApi, HostCash, HostFxRate, HostLoan, HostLot, HostOki, HostPosition, HostPriceSeries, HostProperty, HostQuote, HostSaving, HostStorage, HostTaxYear, HostWealth, HostWrapperLimit, PortfolioSnapshot, SaleSimulation } from './api-v1'
 import { API_VERSION } from './version'
+
+export type { PriceIndex }
 
 export interface HostDeps {
   /** Ostatni policzony model aplikacji. */
@@ -20,6 +29,12 @@ export interface HostDeps {
   setting<T>(key: string, def: T): Promise<T>
   /** Notowania dzienne waloru z pliku notowań. */
   series(symbol: string): Promise<Series | null>
+  /** Cena waloru zapisana w aplikacji (tabela cen); null, gdy jej nie ma. */
+  price(symbol: string): Promise<Price | null>
+  /** Majątek poza rachunkami: wpisy, bieżące kursy ich walut (null = brak kursu) i plik cen mieszkań (null = brak). */
+  wealth(): Promise<{ items: WealthItem[]; rates: Record<string, number | null>; index: PriceIndex | null }>
+  /** Dzień kalendarzowy użytkownika (RRRR-MM-DD); domyślnie według zegara urządzenia. */
+  today?(): string
   storage: HostStorage
   onChange(listener: () => void): () => void
   openView(): void
@@ -95,12 +110,34 @@ export function createHost(deps: HostDeps): HostApi {
         const [jdg, manual, marks] = await Promise.all([deps.setting('jdg', false), deps.setting<ManualPaid>('wrapperPaid', {}), deps.setting<FlowMarks>('wrapperFlows', {})])
         return freeze(contributions(deps.model().engine, finite(year, 'Rok'), jdg, manual, marks).map(r => ({ wrapper: r.wrapper, year: r.year, limit: r.limit, paid: r.paid, left: r.left })))
       },
+      async oki(year = Math.max(yearNow(), OKI.from)): Promise<HostOki> {
+        const [overrides, refRate] = await Promise.all([deps.setting<Record<string, OkiKind>>('okiOverrides', {}), deps.setting<number>('okiRefRate', OKI.refRate)])
+        // te same reguły co karta „OKI: co się kwalifikuje”: pozycje z ceną na rachunkach OKI według kwalifikacji z poprawkami użytkownika
+        const on = { inwestycyjne: 0, bezpieczne: 0, niekwalifikowane: 0 }
+        for (const h of deps.model().holdings) if (h.wrapper === 'OKI' && h.value !== null) on[okiKind(h, overrides[h.symbol])] += h.value
+        const taxRate = okiRate(finite(year, 'Rok'), refRate), t = okiTax(on, taxRate)
+        const safeIn = Math.min(Math.max(0, on.bezpieczne), OKI.safeAvg)
+        return freeze({ year, active: year >= OKI.from, exemptLimit: OKI.exemptAvg, safeLimit: OKI.safeAvg, investment: on.inwestycyjne, safe: on.bezpieczne, nonQualifying: on.niekwalifikowane,
+          freeInvestment: Math.max(0, OKI.exemptAvg - safeIn - on.inwestycyjne), freeSafe: Math.max(0, OKI.safeAvg - on.bezpieczne), taxRate, taxBase: t.base, tax: t.tax })
+      },
     },
     prices: {
       async history(symbol, from): Promise<HostPriceSeries | null> {
         const s = await deps.series(symbol)
         if (!s || s.unit !== 'price') return null
         return freeze({ symbol, currency: s.currency ?? null, points: s.points.filter(p => !from || p.date >= from).map(p => ({ date: p.date, close: p.value })) })
+      },
+      async quote(symbol): Promise<HostQuote | null> {
+        const [classes, oki] = await Promise.all([deps.setting<Record<string, Partial<Cls>>>('classOverrides', {}), deps.setting<Record<string, OkiKind>>('okiOverrides', {})])
+        const make = (price: number, currency: string, asOf: string, source: HostQuote['source']): HostQuote => {
+          const held = deps.model().holdings.find(h => h.symbol === symbol)
+          const c = classify(symbol, held?.broker ?? '', currency, classes)
+          return freeze({ symbol, price, currency, asOf, source, classification: { assetClass: c.assetClass, region: c.region, exposure: c.exposure, market: c.market ?? null, sector: c.sector ?? null }, okiKind: okiKind(c, oki[symbol]) })
+        }
+        const p = await deps.price(symbol)
+        if (p && Number.isFinite(p.price) && p.currency) return make(p.price, p.currency, p.asOf, 'app')
+        const s = await deps.series(symbol), last = s?.points[s.points.length - 1]
+        return s && s.unit === 'price' && s.currency && last ? make(last.value, s.currency, last.date, 'feed') : null
       },
     },
     fx: {
@@ -110,6 +147,36 @@ export function createHost(deps: HostDeps): HostApi {
         let fx = rates.get(m)
         if (!fx) { fx = new FX(m.fx.cache, m.fx.fallback, null); rates.set(m, fx) }
         try { const r = fx.lookup(currency, date, purpose === 'tax'); return freeze({ rate: r.rate, source: r.source, day: r.day ?? null }) } catch { return null }
+      },
+    },
+    wealth: {
+      async summary(): Promise<HostWealth> {
+        const { items, rates, index } = await deps.wealth()
+        const m = deps.model(), day = deps.today?.() ?? localDay(), rate = (c: string) => rates[c.toUpperCase()] ?? null
+        const sv = savingsSummary(items, day, rate), ln = loansSummary(items, day, rate)
+        const pr = propertiesSummary(items, index, day, id => ln.rows.filter(r => r.item.collateral === id).reduce((t, r) => t + (r.pln ?? 0), 0))
+        // inwestycje: zawsze wszystkie rachunki, jak karta „Majątek netto”
+        const perf = performance(m.engine, m.tx, m.holdings, m.fx, () => true, undefined, m.reports, m.capital, m.capitalConfirmed)
+        const n = netWorth({ investments: perf.endValue, cash: perf.cash.reduce((t, c) => t + c.pln, 0), savings: sv, properties: pr.value, loans: ln.total })
+        const savings: HostSaving[] = sv.rows.map(r => ({ id: r.item.id, name: r.item.name, type: r.item.type, bank: r.item.bank ?? null, currency: r.item.currency, amount: r.amount, asOf: r.asOf, pln: r.pln,
+          locked: r.locked, until: r.item.until ?? null, ratePct: r.item.rate ?? null, interestNetYearPln: r.interestNet }))
+        const loans: HostLoan[] = ln.rows.map(r => {
+          const upcoming = r.state.rows.filter(x => x.date > day).slice(0, 12).map(x => ({ date: x.date, payment: x.payment, interest: x.interest, capital: x.capital }))
+          // bieżąca stopa: z najbliższej raty harmonogramu, a bez harmonogramu – ostatnia zmiana stopy nie późniejsza niż dziś
+          const past = [...r.item.rates].sort((a, b) => a.from.localeCompare(b.from)).filter(x => x.from <= day)
+          const ratePct = r.state.next?.rate ?? past[past.length - 1]?.rate ?? r.item.rates[0]?.rate ?? null
+          return { id: r.item.id, name: r.item.name, type: r.item.type, currency: r.item.currency, balance: r.state.balance, pln: r.pln, ratePct, upcoming, nextPaymentPln: r.paymentPln,
+            end: r.state.end, interestYear: r.state.interestYear, collateral: r.item.collateral ?? null }
+        })
+        const properties: HostProperty[] = pr.rows.map(r => {
+          const months = rentMonths(r.item, day), last = months[months.length - 1], t = r.item.rentTax
+          return { id: r.item.id, name: r.item.name, city: r.item.city, sharePct: r.item.share, valuePln: r.value, valuationMethod: r.valuation.method, costPln: r.cost,
+            rentYear: { income: r.rentYear.income, costs: r.rentYear.costs, tax: r.rentYear.tax, net: r.rentYear.net }, rentMonthlyIncome: last?.income ?? 0, rentMonthlyCosts: last?.costs ?? 0,
+            rentTax: t.mode, rentTaxRatePct: t.mode === 'stawka' ? t.rate : null, debtPln: r.debt, ltv: r.ltv, taxFreeSaleFrom: r.taxFreeFrom }
+        })
+        return freeze({ asOf: day, savings, loans, properties,
+          netWorth: { total: n.total, investments: perf.endValue, savings: sv.total, properties: pr.value, loans: ln.total, available: n.available, locked: n.locked },
+          unconverted: [...sv.unconverted.map(r => r.item.id), ...ln.unconverted.map(r => r.item.id)], propertyPrices: index !== null })
       },
     },
     storage: deps.storage,

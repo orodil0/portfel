@@ -27,7 +27,14 @@ export default {
           el('b', `Atrapa (${name})`),
           el('div', `zakres ${s.scope} · rachunki ${s.accounts.length} · pozycje ${s.positions.length} · wartość ${Math.round(value)} zł · podatek ${host.tax.year().taxTotal} zł`, { 'data-stub': 'summary' }),
         )
-        if (name === 'dashboardTile') { const b = el('button', 'Otwórz widok atrapy'); b.addEventListener('click', () => host.ui.openView()); box.append(b) }
+        if (name === 'dashboardTile') {
+          const b = el('button', 'Otwórz widok atrapy'); b.addEventListener('click', () => host.ui.openView()); box.append(b)
+          // interfejs 1.1: majątek poza rachunkami (moduł wymagający ^1.0 sprawdza, czy aplikacja już go podaje)
+          if (host.wealth) {
+            const out = el('div', '', { 'data-stub': 'wealth' }); box.append(out)
+            void host.wealth.summary().then(w => { out.textContent = `majątek netto ${Math.round(w.netWorth.total)} zł · oszczędności ${w.savings.length} · dostępne ${Math.round(w.netWorth.available)} zł` })
+          }
+        }
         else {
           const out = el('span', '', { 'data-stub': 'saved' }), b = el('button', 'Zapisz w danych atrapy')
           const show = async () => { out.textContent = ` zapisano: ${(await host.storage.get('licznik')) ?? 0}` }

@@ -33,11 +33,25 @@ Bez modułu aplikacja działa i wygląda dokładnie tak samo – nic nie pobiera
    Test poda właściwy skrót.
 3. Zmiana obliczeń, które `host.ts` wystawia, bez zmiany ich znaczenia nie wymaga nowej wersji; zmiana znaczenia liczby – wymaga.
 
-Do wydania pierwszego modułu wersja 1.0 nie ma odbiorców – pola można jeszcze doprecyzować nowym wpisem 1.0.x.
+## Wersje
+
+- **1.0** – stan portfela, podatek, limity wpłat, historia notowań, kursy, dane modułu, zdarzenia interfejsu.
+- **1.1** (zgodna wstecz, same dodatki):
+  - `wealth.summary()` – oszczędności, zobowiązania (z najbliższymi 12 ratami), nieruchomości i majątek netto, tylko do odczytu.
+    Liczone tymi samymi funkcjami co karty aplikacji (`savingsSummary`, `loansSummary`, `propertiesSummary`, `netWorth`), na dzień lokalny użytkownika,
+    zawsze dla wszystkich rachunków. Wynik inwestycji, stopy zwrotu i podatek nie zależą od tych danych.
+  - `prices.quote(symbol)` – ostatnia cena, waluta i klasyfikacja waloru, także takiego, którego nie ma na żadnym rachunku
+    (najpierw cena zapisana w aplikacji, potem ostatni punkt ze źródła notowań).
+  - `wrappers.oki(year?)` – wartości części OKI i wolne limity zwolnienia, według reguł karty „OKI: co się kwalifikuje”.
+  - `ui.onChange` zgłasza też zmianę wpisów majątku (nie przebudowuje ona modelu aplikacji).
+
+Moduł z `requires: '^1.0'` działa w aplikacji 1.0 i 1.1; z dodatków 1.1 korzysta po sprawdzeniu `host.wealth` (albo `host.version`).
+Moduł z `requires: '^1.1'` nie uruchomi się w aplikacji 1.0.
 
 ## Testy zgodności
 
 - `test/ext/contract.test.ts` – `HostApi` zbudowany z danych testowych ma dokładnie pola z pliku typów i liczby z silnika; strażnik wersji.
+- `test/ext/api11.test.ts` – części dodane w 1.1 (majątek poza rachunkami, notowanie dowolnego waloru, wolny limit OKI): kształt i liczby z funkcji rdzenia.
 - `test/ext/runtime.test.ts`, `storage.test.ts` – ładowanie, wersje, błędy, osobna baza.
 - `test/ext/boundary.test.ts` – aplikacja nie importuje kodu modułu, a z `src/ext` korzysta tylko przez `index.ts`.
 - `e2e/ext.e2e.ts` – zbudowana aplikacja bez modułu (zero śladów i zapytań) oraz z atrapą `test/ext/stub-module`

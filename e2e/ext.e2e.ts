@@ -52,7 +52,7 @@ test('z modułem: kafelek na pulpicie dostaje dane z aplikacji i zakres pulpitu,
   await start(page, DATA)
   // wartość: 10 szt. × 120 zł + gotówka 4000 zł + 700 zł na drugim rachunku
   await expect(tile(page)).toContainText('zakres * · rachunki 2 · pozycje 1 · wartość 5900 zł · podatek 0 zł')
-  expect((await events(page))[0]).toBe('activate 1.0.0')
+  expect((await events(page))[0]).toBe('activate 1.1.0')
   // zmiana zakresu pulpitu: slot jest sprzątany i montowany od nowa z nowym zakresem
   await page.getByRole('combobox').first().selectOption({ label: 'B' })
   await expect(tile(page)).toContainText('zakres Test|2 · rachunki 1 · pozycje 0 · wartość 700 zł')
@@ -137,4 +137,21 @@ test('dane modułu trafiają do kopii zapasowej, a „Usuń wszystkie dane” ka
   await page.getByRole('button', { name: 'Usuń wszystkie dane' }).click()
   await expect(page.getByRole('button', { name: /Rozumiem|Zaczynam|Dalej|Akceptuj/ }).first()).toBeVisible()
   expect(await page.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).not.toContain('portfel-premium')
+})
+
+test('z modułem (interfejs 1.1): majątek poza rachunkami trafia do modułu, a zmiana salda oszczędności go powiadamia', async ({ page }) => {
+  await withStub(page)
+  await start(page, { ...DATA, wealth: [{ id: 'a', kind: 'saving', type: 'konto oszczędnościowe', name: 'Konto', currency: 'PLN', balances: [{ date: '2026-01-05', amount: 1000 }] }] })
+  // rachunki 5900 zł + oszczędności 1000 zł; od ręki: wolne środki 4700 zł + 1000 zł
+  await expect(tile(page).locator('[data-stub=wealth]')).toHaveText('majątek netto 6900 zł · oszczędności 1 · dostępne 5700 zł')
+  const before = (await events(page)).filter(e => e === 'change').length
+  await tab(page, /Majątek/)
+  const line = page.locator('#oszczednosci [data-saving="Konto"]')
+  await line.getByRole('button', { name: 'Aktualizuj saldo' }).click()
+  await line.getByLabel(/Nowe saldo/).fill('2500')
+  await line.getByRole('button', { name: 'Zapisz saldo' }).click()
+  await expect(page.locator('#oszczednosci [data-kpi=dostepne]')).toContainText('2500,00 zł')
+  await expect.poll(async () => (await events(page)).filter(e => e === 'change').length).toBeGreaterThan(before)
+  await tab(page, /Portfel/)
+  await expect(tile(page).locator('[data-stub=wealth]')).toHaveText('majątek netto 8400 zł · oszczędności 1 · dostępne 7200 zł')
 })
