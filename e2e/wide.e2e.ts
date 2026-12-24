@@ -88,3 +88,63 @@ test('390 px: pasek zakładek zostaje na dole, filtry historii są zwinięte nad
   const f = await rect(page, '#tx-filtry'), l = await rect(page, '.card.list')
   expect(f.bottom).toBeLessThanOrEqual(l.top)
 })
+
+// 18: dużo pozycji
+const MANY = Array.from({ length: 120 }, (_, i) => `W${String(i).padStart(3, '0')}.PL`)
+const big = (n: number) => ({
+  accounts: [acc(1, 'Alfa')],
+  tx: [tx('Test|1', '2025-01-02', 'DEPOSIT', { amount: 5_000_000 }), ...MANY.slice(0, n).map((s, i) => tx('Test|1', '2025-02-03', 'BUY', { symbol: s, quantity: 10, price: 100 + i }))],
+  prices: MANY.slice(0, n).map((s, i) => ({ symbol: s, price: 100.37 + i * 3.11, currency: 'PLN', asOf: '2026-12-18T16:00:00.000Z', source: 'ręcznie' })),
+})
+const cents = (s: string) => Math.round(parseFloat(s.replace(/[^0-9,−-]/g, '').replace(',', '.')) * 100)
+
+test('18: wysokość Pulpitu nie rośnie z liczbą pozycji (8 i 120: do 100 px różnicy; 1 i 120: do 300 px); pięć największych + Pozostałe = Razem co do grosza', async ({ page }) => {
+  const heights: number[] = []
+  for (const n of [1, 8, 120]) {
+    await page.goto('./'); await page.evaluate(() => new Promise(r => { const q = indexedDB.deleteDatabase('portfel'); q.onsuccess = q.onerror = q.onblocked = () => r(null) }))
+    await start(page, big(n))
+    const card = page.locator('#najwieksze-pozycje')
+    await expect(card.locator('[data-top]')).toHaveCount(Math.min(n, 5))
+    await expect(card.locator('[data-top-rest]')).toHaveCount(n > 5 ? 1 : 0)
+    if (n > 5) await expect(card.locator('[data-top-rest]')).toContainText(`Pozostałe (${n - 5})`)
+    const rows = await card.locator('[data-top] .num, [data-top-rest] .num').allInnerTexts()
+    const total = cents((await card.locator('[data-top-total] .num').innerText()))
+    expect(rows.map(r => cents(r.split('·')[0])).reduce((a, b) => a + b, 0)).toBe(total)
+    await expect(card.getByRole('link', { name: `Wszystkie pozycje (${n}) ›` })).toBeVisible()
+    // wykresy dorysowują się po wczytaniu notowań – mierzymy, gdy wysokość strony przestanie się zmieniać
+    await expect(page.locator('.app')).not.toContainText('Wczytuję notowania')
+    let h = 0
+    await expect.poll(async () => { const prev = h; h = await page.evaluate(() => document.documentElement.scrollHeight); return h === prev }, { intervals: [400] }).toBe(true)
+    heights.push(h)
+  }
+  // powyżej pięciu pozycji wysokość nie zależy od ich liczby; jedna pozycja ma kartę krótszą o cztery wiersze i „Pozostałe”
+  expect(Math.abs(heights[2] - heights[1]), `wysokości: ${heights.join(', ')}`).toBeLessThanOrEqual(100)
+  expect(Math.max(...heights) - Math.min(...heights), `wysokości: ${heights.join(', ')}`).toBeLessThanOrEqual(300)
+})
+
+test('18: „Wszystkie pozycje” prowadzi do Pozycji; „Szukaj waloru” znajduje walor po symbolu, wiersz Razem bez zmian', async ({ page }) => {
+  await start(page, big(120))
+  await page.locator('#najwieksze-pozycje').getByRole('link', { name: /Wszystkie pozycje/ }).click()
+  await expect(page.locator('h1')).toHaveText('Pozycje')
+  const body = page.locator('#pozycje table.positions tbody')
+  await expect(body.locator('tr[data-walor]')).toHaveCount(120)
+  const total = await page.locator('#pozycje-razem [data-col="wartosc"]').innerText()
+  await page.getByRole('searchbox', { name: 'Szukaj waloru' }).fill('w07')
+  await expect(body.locator('tr[data-walor]')).toHaveCount(10)
+  await expect(page.locator('[data-find] [role=status]')).toContainText('Pokazano 10 z 120')
+  await page.getByRole('searchbox', { name: 'Szukaj waloru' }).fill('W119.PL')
+  await expect(body.locator('tr[data-walor]')).toHaveCount(1)
+  await expect(page.locator('#pozycje-razem [data-col="wartosc"]')).toHaveText(total)
+  await page.getByRole('searchbox', { name: 'Szukaj waloru' }).fill('nie ma takiego')
+  await expect(page.locator('[data-find] [role=status]')).toContainText('brak waloru o takiej nazwie')
+})
+
+test('18: „Twoje dane” w Dane i ustawienia pokazuje liczbę rachunków, operacji i datę ostatniej operacji', async ({ page }) => {
+  await start(page, DATA)
+  await tab(page, /Dane i ustawienia/)
+  const card = page.locator('#twoje-dane')
+  await expect(card.locator('[data-count=rachunki] b')).toHaveText('1')
+  await expect(card.locator('[data-count=operacje] b')).toHaveText('13')
+  await expect(card.locator('[data-count=ostatnia] b')).toHaveText('03.02.2025')
+  await expect(card).toContainText('tylko w tej przeglądarce')
+})
