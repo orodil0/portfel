@@ -166,3 +166,69 @@ test('strata z ubiegłego roku nie ma jeszcze zeznania, w którym mogła być od
   await expect(page.locator('#straty [data-loss-pending="2025"]')).toBeVisible()
   await expect(page.locator('#straty').getByRole('button', { name: 'Już rozliczona…' })).toHaveCount(0)
 })
+
+test('#213: zmiana rozliczenia częściowego (3000 zł za 2025 r.) na „w całości” za 2024 r. pokazuje konflikt przed zapisem; anulowanie nic nie zmienia, „zostaw” ostrzega w każdym roku i nie liczy ponad stratę, „usuń” czyści wpis – także po przeładowaniu', async ({ page }) => {
+  const part = { year: 2023, amount: 8000, origin: 'zeznanie', filed: { 2025: 3000 } }
+  await start(page, { accounts: [A], tx: [...result(1, 2024, 12000), ...result(3, 2025, 12000), ...result(5, 2026, 12000)], losses: [part] })
+  await tab(page, /Podatek/)
+  const card = page.locator('#straty'), form = card.locator('[data-loss-settled-form="2023"]'), clash = card.locator('[data-loss-clash]')
+  const openWhole = async (year: string) => {
+    await card.locator('[data-loss-actions="2023"]').getByRole('button', { name: 'Już rozliczona…' }).click()
+    await form.getByLabel('w całości').check()
+    await form.locator('[data-loss-settled-year]').selectOption(year)
+    await form.locator('[data-loss-settled-save]').click()
+  }
+  // rok wcześniejszy: konflikt przed zapisem, anulowanie zostawia wszystko
+  await openWhole('2024')
+  await expect(clash).toContainText(/3000,00 zł za 2025 r\./)
+  expect(await read(page, 'losses')).toEqual([part])
+  await clash.locator('[data-loss-clash-cancel]').click()
+  await expect(form).toHaveCount(0)
+  expect(await read(page, 'losses')).toEqual([part])
+
+  // „zostaw do wyjaśnienia”: zapis sprzeczny, ale suma nie przekracza straty i ostrzeżenie jest w bieżącym roku
+  await openWhole('2024')
+  await clash.locator('[data-loss-clash-keep]').click()
+  expect(await read(page, 'losses')).toEqual([{ ...part, settled: { all: true, year: 2024 } }])
+  await reopen(page)
+  const row = card.locator('[data-loss-row="2023"]')
+  await expect(row.locator('td').nth(3)).toContainText(zł('8 000,00')) // wykorzystano do teraz – nie 11 000
+  await expect(row.locator('[data-loss-conflict="2023"]')).toBeVisible()
+  await expect(row).toContainText(/w zeznaniu za 2025 r\. odliczono 3000,00 zł/) // wpis znów widoczny
+  await expect(card.locator('[data-loss-warnings]')).toContainText(/rozliczona w całości w zeznaniu za 2024 r\., a zapisano też odliczenia: 3000,00 zł za 2025 r\./)
+  await page.locator('select').first().selectOption('2025')
+  await expect(summary(page, 'Odliczenie strat z lat ubiegłych')).toContainText(zł('0,00'))
+  await expect(summary(page, 'Podatek od zbycia')).toContainText(zł('2 280,00'))
+  await page.locator('select').first().selectOption('2026')
+
+  // ten sam zapis ponownie: „usuń te kwoty i zapisz”
+  await openWhole('2024')
+  await clash.locator('[data-loss-clash-drop]').click()
+  expect(await read(page, 'losses')).toEqual([{ year: 2023, amount: 8000, origin: 'zeznanie', settled: { all: true, year: 2024 } }])
+  await reopen(page)
+  await expect(card.locator('[data-loss-conflict]')).toHaveCount(0)
+  await expect(card.locator('[data-loss-warnings]')).toHaveCount(0)
+})
+
+test('#213: „w całości” w tym samym albo późniejszym roku niż zapisana kwota nie jest konfliktem; 5000 + 5000 zł w odliczeniach z zeznań dla straty 8000 zł jest odrzucane', async ({ page }) => {
+  const part = { year: 2022, amount: 8000, origin: 'zeznanie', filed: { 2024: 3000 } }
+  await start(page, { accounts: [A], tx: [...result(1, 2024, 12000), ...result(3, 2025, 12000), ...result(5, 2026, 12000)], losses: [part] })
+  await tab(page, /Podatek/)
+  const card = page.locator('#straty'), form = card.locator('[data-loss-settled-form="2022"]'), actions = card.locator('[data-loss-actions="2022"]')
+  for (const year of ['2024', '2025']) {
+    await actions.getByRole('button', { name: 'Już rozliczona…' }).click()
+    await form.getByLabel('w całości').check()
+    await form.locator('[data-loss-settled-year]').selectOption(year)
+    await form.locator('[data-loss-settled-save]').click()
+    await expect(form).toHaveCount(0)
+    expect(await read(page, 'losses')).toEqual([{ ...part, settled: { all: true, year: +year } }])
+    await expect(card.locator('[data-loss-conflict]')).toHaveCount(0)
+  }
+  await actions.getByRole('button', { name: 'Cofnij rozliczenie' }).click()
+  await actions.getByRole('button', { name: 'Wpisz odliczenia z zeznań' }).click()
+  await card.locator('[data-loss-filed="2024"]').fill('5000')
+  await card.locator('[data-loss-filed="2025"]').fill('5000')
+  await card.getByRole('button', { name: 'Zapisz odliczenia z zeznań' }).click()
+  await expect(card.locator('[data-loss-error]')).toContainText(/przekraczają stratę/)
+  expect(await read(page, 'losses')).toEqual([{ year: 2022, amount: 8000, origin: 'zeznanie' }])
+})

@@ -5,7 +5,7 @@
  */
 import type { Wrapper } from './types'
 import { RATE, type TaxEngine } from './tax'
-import { checkTransfers, pairCandidates } from './transfers'
+import { checkTransfers, pairingEffect } from './transfers'
 
 export const VERIFIED = '2026-12-15'
 export const SOURCES = [
@@ -81,22 +81,23 @@ export const paidKey = (w: Wrapper, year: number) => `${w}|${year}`
 export type FlowMark = 'wpłata' | 'przeniesienie' | 'zwrot nadpłaty'
 export type FlowMarks = Record<string, FlowMark>
 export interface WrapperFlow { key: string; date: string; account: string; label: string; pln: number; kind: 'przelew' | 'wypłata'; mark?: FlowMark
-  /** #195: przelew ma zapisaną decyzję, a w danych są wypływy z innych rachunków tego opakowania, które wyglądają na jego drugą stronę –
-   *  w kolejności dobierania par (pierwszy zostałby połączony); do sprawdzenia przez użytkownika. */
-  pairs?: { date: string; label: string; pln: number }[] }
+  /** #195: przelew ma zapisaną decyzję, a po jej zdjęciu dobieranie par połączyłoby go z wypływem z innego rachunku tego opakowania.
+   *  `lost` – wpływy, które straciłyby wtedy parę i czekałyby na potwierdzenie. Tylko informacja do sprawdzenia przez użytkownika. */
+  pair?: FlowSide & { lost: FlowSide[] } }
+export interface FlowSide { date: string; label: string; pln: number }
 
 /**
  * Przelewy przychodzące i wypłaty na rachunkach danego opakowania w roku. Przelew między dwoma rachunkami tego samego opakowania
  * (np. podkonta walutowe jednego IKE) nie jest wpłatą z zewnątrz i nie wymaga decyzji – pomijamy stronę, która ma parę w tym zbiorze.
  * #195: zapisana decyzja („wpłata” albo „przeniesienie”) ma pierwszeństwo przed podpowiedzią pary – taki przelew nie bierze udziału
- * w dobieraniu par i zawsze jest na liście; możliwa para jest tylko wskazywana (`pairs`).
+ * w dobieraniu par i zawsze jest na liście; możliwa para jest tylko wskazywana (`pair`).
  */
 export function wrapperFlows(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}): WrapperFlow[] {
   const inside = engine.cash.filter(e => e.wrapper === w)
   const decided = (e: { type: string; amount: number; key?: string }) => { const m = e.type === 'TRANSFER' && e.amount > 0 && e.key ? marks[e.key] : undefined; return m === 'wpłata' || m === 'przeniesienie' ? m : undefined }
   const leg = (e: { account: string; date: string; currency: string; amount: number; pln: number }) => ({ account: e.account, date: e.date, currency: e.currency, amount: e.amount, pln: e.pln })
   const all = checkTransfers(inside.filter(e => e.type === 'TRANSFER' && !decided(e)).map(leg), () => true).lone
-  const lone = all.filter(l => l.amount > 0), loneOut = all.filter(l => l.amount < 0)
+  const lone = all.filter(l => l.amount > 0)
   const isLone = (e: { account: string; date: string; amount: number; currency: string }) => { const i = lone.findIndex(l => l.account === e.account && l.date === e.date && l.amount === e.amount && l.currency === e.currency); if (i < 0) return false; lone.splice(i, 1); return true }
   const out: WrapperFlow[] = []
   for (const e of inside) {
@@ -104,8 +105,10 @@ export function wrapperFlows(engine: TaxEngine, w: Wrapper, year: number, marks:
     const mark = marks[e.key], base = { key: e.key, date: e.date, account: e.account, label: engine.label(e.account), pln: Math.abs(e.pln) }
     const kept = decided(e)
     if (kept) {
-      const pairs = pairCandidates(leg(e), loneOut).map(o => ({ date: o.date, label: engine.label(o.account), pln: Math.abs(o.pln) }))
-      out.push({ ...base, kind: 'przelew', mark: kept, ...(pairs.length ? { pairs } : {}) })
+      const legs = inside.filter(x => x.type === 'TRANSFER' && (!decided(x) || x === e))
+      const { out: o, lost } = pairingEffect(legs, legs.indexOf(e))
+      const side = (x: typeof legs[number]): FlowSide => ({ date: x.date, label: engine.label(x.account), pln: Math.abs(x.pln) })
+      out.push({ ...base, kind: 'przelew', mark: kept, ...(o ? { pair: { ...side(o), lost: lost.map(side) } } : {}) })
     }
     else if (e.type === 'TRANSFER' && e.amount > 0 && isLone(e)) out.push({ ...base, kind: 'przelew' })
     else if (e.type === 'WITHDRAWAL' && e.amount < 0) out.push({ ...base, kind: 'wypłata', ...(mark === 'zwrot nadpłaty' ? { mark } : {}) })

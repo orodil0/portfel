@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { type Model } from '../model'
 import { zl, zlSigned, qty, date, sign } from '../fmt'
 import { YEAR } from './shared'
+import { localDay } from '../core/day'
 
 /* ------------------------------------------------------------------ optymalizacja */
 export function Optimize({ m }: { m: Model }) {
@@ -11,7 +12,7 @@ export function Optimize({ m }: { m: Model }) {
   const losses = taxed.filter(h => h.gain! < 0)
   // 14: ta sama funkcja silnika co kafelek podatku na pulpicie – różnica dwóch wyliczeń PIT-38, nie 19% z kwoty strat
   const hv = m.engine.harvest(YEAR, m.holdings)
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDay()
   const [sel, setSel] = useState(0)
   const h = m.holdings[sel]
   const [q, setQ] = useState<number | ''>('')
