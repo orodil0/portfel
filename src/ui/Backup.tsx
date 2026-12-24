@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { confirmBackup, exportWithMark, getMeta, holdBackup, persistStorage, setMeta, sharedBackupStatus, verifyBackupFile } from '../db'
 import { OUTCOME_PL, fileDigest, saveFile, type PendingBackup, type SaveEnv, type SaveResult } from '../core/backupSave'
+import { BackupPasswordError, MIN_PASSWORD, decryptBackup, encryptBackup, envelopeProblem, type EncryptedBackup } from '../core/backupCrypto'
 import { useLive } from '../model'
 import { PERSIST_PL, SNOOZE_DAYS, changesPl, daysPl, type BackupStatus, type PersistState } from '../core/backupState'
 
@@ -54,8 +55,13 @@ export function usePersist(hasData: boolean): [PersistState | null, () => void] 
 export function BackupInfo({ dep, hasData }: { dep: unknown; hasData: boolean }) {
   const s = useBackupStatus(dep)
   const [persist, ask] = usePersist(hasData)
+  const encrypt = useLive(() => getMeta('backupEncrypt', false))
   return (
     <>
+      <label className="check small" id="szyfrowanie-kopii"><input type="checkbox" checked={!!encrypt} onChange={e => setMeta('backupEncrypt', e.target.checked)} /> Szyfruj plik kopii hasłem</label>
+      <p className="small muted" style={{ marginTop: 0 }}>{encrypt
+        ? 'Przy każdym zapisie kopii aplikacja zapyta o hasło. Hasło nie jest nigdzie zapisywane – zapomnianego nie da się odzyskać, a pliku bez hasła nie odczyta nikt.'
+        : 'Bez hasła plik kopii da się odczytać każdym edytorem tekstu. Z hasłem można go bezpieczniej trzymać np. w chmurze.'}</p>
       {s && s.hasData && <p className={'small ' + (s.never || s.changed ? 'warn' : 'muted')} id="stan-kopii">{line(s)}</p>}
       {persist && <p className={'small ' + (persist === 'granted' ? 'muted' : 'warn')} id="stan-przechowywania">{PERSIST_PL[persist]}{' '}
         {persist === 'denied' && <button className="small" onClick={ask}>Poproś ponownie</button>}</p>}
@@ -83,7 +89,15 @@ const tell = (r: SaveResult | null) => listeners.forEach(f => f(r))
  * anulowanie i błąd nie zmieniają niczego, a pobranie bez potwierdzenia czeka na wskazanie pliku.
  */
 export async function runBackup(prefix = 'portfel', env: SaveEnv = browserEnv()): Promise<SaveResult> {
-  const { text, mark } = await exportWithMark()
+  // A11: przy włączonym szyfrowaniu najpierw pytanie o hasło; anulowanie pytania = anulowany zapis, nic się nie zmienia
+  let password: string | null = null
+  if (await getMeta('backupEncrypt', false)) {
+    password = await askPassword({ kind: 'save' })
+    if (password === null) { const r: SaveResult = { outcome: 'cancelled', name: '' }; tell(r); return r }
+  }
+  const { text: plain, mark } = await exportWithMark()
+  // do pliku trafia tekst zaszyfrowany; odcisk danych i znacznik kopii opisują te same dane co przy kopii bez hasła
+  const text = password === null ? plain : await encryptBackup(plain, password, mark.at)
   const r = await saveFile(`${prefix}_${mark.at.slice(0, 10)}.json`, text, env)
   if (r.outcome === 'saved') await confirmBackup(mark)
   else if (r.outcome === 'unknown') await holdBackup({ name: r.name, fileDigest: fileDigest(text), mark })
@@ -91,8 +105,64 @@ export async function runBackup(prefix = 'portfel', env: SaveEnv = browserEnv())
   return r
 }
 
-/** Wynik ostatniego eksportu i kopia czekająca na potwierdzenie – widoczne w każdej zakładce. */
+/** Pytanie o hasło kopii: przy zapisie (z powtórzeniem i ostrzeżeniem) albo przy odczycie zaszyfrowanego pliku. */
+type Ask = { kind: 'save' } | { kind: 'open'; file: EncryptedBackup; name: string }
+let asking: { ask: Ask; done: (v: string | null) => void } | null = null
+const askListeners = new Set<() => void>()
+function askPassword(ask: Ask): Promise<string | null> {
+  asking?.done(null)
+  return new Promise(res => { asking = { ask, done: v => { asking = null; askListeners.forEach(f => f()); res(v) } }; askListeners.forEach(f => f()) })
+}
+/**
+ * A11: odczyt zaszyfrowanej kopii – pyta o hasło do skutku albo do anulowania. Zwraca odszyfrowany tekst kopii albo null (anulowano).
+ * Rzuca błąd, gdy koperta jest w nieznanej wersji albo niepełna.
+ */
+export async function openEncryptedBackup(file: EncryptedBackup, name: string): Promise<string | null> {
+  const bad = envelopeProblem(file)
+  if (bad) throw new Error(bad)
+  return askPassword({ kind: 'open', file, name })
+}
+
+function PasswordDialog() {
+  const [, bump] = useState(0)
+  const [pw, setPw] = useState(''), [pw2, setPw2] = useState(''), [err, setErr] = useState<string | null>(null), [busy, setBusy] = useState(false), [show, setShow] = useState(false)
+  useEffect(() => { const f = () => { setPw(''); setPw2(''); setErr(null); setBusy(false); bump(n => n + 1) }; askListeners.add(f); return () => { askListeners.delete(f) } }, [])
+  const a = asking
+  if (!a) return null
+  const save = a.ask.kind === 'save'
+  const submit = async () => {
+    if (save) {
+      if (pw.length < MIN_PASSWORD) return setErr(`Hasło musi mieć co najmniej ${MIN_PASSWORD} znaków.`)
+      if (pw !== pw2) return setErr('Hasła nie są takie same.')
+      return a.done(pw)
+    }
+    if (a.ask.kind !== 'open') return
+    setBusy(true); setErr(null)
+    try { const text = await decryptBackup(a.ask.file, pw); a.done(text) }
+    catch (e: any) { setBusy(false); setErr(e instanceof BackupPasswordError ? 'Błędne hasło albo plik jest uszkodzony. Dane na urządzeniu bez zmian.' : String(e?.message ?? e)) }
+  }
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="haslo-kopii-tytul" id="haslo-kopii" style={{ position: 'fixed', inset: 0, zIndex: 50, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+      <form className="card" style={{ maxWidth: 420, width: '100%', margin: 0, maxHeight: '100%', overflow: 'auto' }} onSubmit={e => { e.preventDefault(); submit() }}>
+        <h3 id="haslo-kopii-tytul">{save ? 'Hasło do kopii zapasowej' : 'Kopia zaszyfrowana hasłem'}</h3>
+        {a.ask.kind === 'open' && <p className="small">Plik {a.ask.name} jest zaszyfrowany. Podaj hasło ustawione przy jego zapisie.</p>}
+        <label>Hasło<input type={show ? 'text' : 'password'} autoFocus autoComplete={save ? 'new-password' : 'current-password'} data-backup-password value={pw} onChange={e => setPw(e.target.value)} /></label>
+        {save && <label>Powtórz hasło<input type={show ? 'text' : 'password'} autoComplete="new-password" data-backup-password2 value={pw2} onChange={e => setPw2(e.target.value)} /></label>}
+        <label className="check small"><input type="checkbox" checked={show} onChange={e => setShow(e.target.checked)} /> pokaż hasło</label>
+        {save && <p className="small warn" data-backup-password-warning style={{ padding: 8, borderRadius: 8 }}><b>Zapomnianego hasła nie da się odzyskać.</b> Aplikacja nigdzie go nie zapisuje. Bez hasła tego pliku nie odczyta nikt – ani Ty, ani autor aplikacji. Zapisz hasło w bezpiecznym miejscu, np. w menedżerze haseł.</p>}
+        {err && <p className="small warn" role="alert" data-backup-password-error>{err}</p>}
+        <div className="row" style={{ gap: 8, justifyContent: 'flex-start' }}>
+          <button type="submit" className="primary" disabled={busy} data-backup-password-ok>{save ? 'Zaszyfruj i zapisz kopię' : busy ? 'Odszyfrowuję…' : 'Odszyfruj'}</button>
+          <button type="button" disabled={busy} onClick={() => a.done(null)}>Anuluj</button></div>
+      </form>
+    </div>)
+}
+
+/** Wynik ostatniego eksportu i kopia czekająca na potwierdzenie – widoczne w każdej zakładce. Tu też pytanie o hasło kopii (A11). */
 export function BackupOutcome() {
+  return <><PasswordDialog /><BackupOutcomeCard /></>
+}
+function BackupOutcomeCard() {
   const [last, setLast] = useState<SaveResult | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const pending = useLive(() => getMeta<PendingBackup | null>('backupPending', null))
