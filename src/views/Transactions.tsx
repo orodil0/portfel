@@ -20,6 +20,7 @@ import { readStore, writeStore } from '../ui/viewStore'
 import { buildIndex, search, NO_FILTERS, SOURCE_PL, type Filters } from '../core/txSearch'
 import { classify, type Cls } from '../core/classify'
 import { TxFilters, activeChips, clearFilters } from '../ui/TxFilters'
+import { useWide } from '../ui/useWide'
 
 /* ------------------------------------------------------------------ transakcje */
 const PAGE = 100
@@ -166,6 +167,7 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
 /** Zalecenie 01: jak długo widać potwierdzenie zapisu i wyróżnienie pokazanego wpisu. */
 const SAVED_MS = 8000, HIGHLIGHT_MS = 2000
 export function Transactions({ m }: { m: Model }) {
+  const wide = useWide()
   const [edit, setEdit] = useState<Tx | null>(null)
   const [fixing, setFixing] = useState<ImportIssue | null>(null)
   // #04: filtry i strona zostają w sesji (zmiana zakładki, przeładowanie)
@@ -245,13 +247,16 @@ export function Transactions({ m }: { m: Model }) {
       <YearEdgeCard m={m} onShow={t => { setTyped(''); setFilters({ ...NO_FILTERS, account: acc ? t.account : '' }); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
       {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
         <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
+      {/* 17b: od 1024 px wyszukiwanie i filtry w kolumnie z lewej, lista z prawej; węziej oba pojemniki są przezroczyste dla układu */}
+      <div className="hist"><div className="hist-side">
       <div className="card row">
         <input type="search" aria-label="Szukaj operacji" placeholder="Szukaj: rodzaj, symbol, kwota, data…" value={typed} onChange={e => setTyped(e.target.value)} />
         <select aria-label="Rachunek" value={acc} onChange={e => set({ account: e.target.value })}><option value="">Wszystkie rachunki</option>
           {[...m.accounts.values()].map(a => <option key={a.key} value={a.key}>{a.label}{a.archived ? ' (archiwum)' : ''}</option>)}</select>
         <button className="primary" disabled={!anyActive} title={!anyActive ? 'Najpierw dodaj rachunek w Dane i ustawienia (⚙)' : first ? `Nowa operacja na rachunku ${m.accounts.get(first)?.label ?? ''}` : 'Rachunek wybierzesz w formularzu'} onClick={() => open(blank(first ?? ''))}>+ Dodaj</button>
       </div>
-      <TxFilters f={filters} set={set} tx={m.tx} classes={classes} count={chips.length} />
+      <TxFilters f={filters} set={set} tx={m.tx} classes={classes} count={chips.length} wide={wide} />
+      </div><div className="hist-main">
       {chips.length > 0 && <div className="seg" id="tx-chipy">{chips.map(([label, patch]) => <button key={label} aria-label={`Usuń filtr ${label}`} onClick={() => set(patch)}>{label} ✕</button>)}
         <button onClick={() => { setTyped(''); setFilters(clearFilters()); setPage(1) }}>Wyczyść wszystko</button></div>}
       <p className="small muted" id="tx-licznik">Znaleziono {list.length} z {m.tx.length} transakcji. Transakcje z XTB odtwarzane są z eksportów (tylko podgląd).</p>
@@ -271,6 +276,7 @@ export function Transactions({ m }: { m: Model }) {
         {pages > 1 && <div className="row" id="tx-strony"><button disabled={current === 1} onClick={() => setPage(current - 1)}>Poprzednia</button>
           <span className="small">Strona {current} z {pages}</span><button disabled={current === pages} onClick={() => setPage(current + 1)}>Następna</button></div>}
       </div>
+      </div></div>
     </>
   )
 }

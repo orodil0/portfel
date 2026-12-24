@@ -11,12 +11,12 @@ const PERIODS: [string, (y: number, today: string) => [string, string]][] = [
 ]
 const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'pl'))
 
-export function TxFilters({ f, set, tx, classes, count }: { f: Filters; set: Set; tx: Tx[]; classes: string[]; count: number }) {
+export function TxFilters({ f, set, tx, classes, count, wide }: { f: Filters; set: Set; tx: Tx[]; classes: string[]; count: number; /** 17b: w kolumnie obok listy filtry są stale rozwinięte */ wide?: boolean }) {
   const today = localDay()
   const select = (label: string, value: string, options: [string, string][], key: keyof Filters) => (
     <label>{label}<select value={value} onChange={e => set({ [key]: e.target.value })}><option value="">wszystkie</option>{options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>)
   return (
-    <details className="card" id="tx-filtry"><summary>Filtry{count > 0 ? ` (${count})` : ''}</summary>
+    <details className="card" id="tx-filtry" open={wide ? true : undefined}><summary>Filtry{count > 0 ? ` (${count})` : ''}</summary>
       <label>Tytuł lub nazwa waloru<input list="tx-walory" value={f.name} onChange={e => set({ name: e.target.value })} /></label>
       <datalist id="tx-walory">{uniq(tx.flatMap(t => [t.symbol, t.name])).map(s => <option key={s} value={s} />)}</datalist>
       <div className="two">

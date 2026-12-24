@@ -36,7 +36,7 @@ export function NetWorthCard({ m }: { m: Model }) {
   ]
   const lockedUntil = savings.rows.filter(r => r.locked && r.amount > 0 && r.item.until).map(r => r.item.until!).sort()[0]
   return (
-    <>
+    <div className="networth-row">
       <div className="card" data-networth>
         <h3>{MEASURES.netWorth} <span className="muted small">– wszystkie rachunki i majątek poza nimi</span></h3>
         <b className="num networth-total" data-networth-total>{zl(n.total)}</b>
@@ -51,6 +51,6 @@ export function NetWorthCard({ m }: { m: Model }) {
         <span>wolne środki na rachunkach {zl(cash)} + konta i gotówka {zl(savings.available)}</span>
         {n.locked > 0 && <span data-locked>zablokowane na lokatach {zl(n.locked)}{lockedUntil ? `, najbliższy koniec ${date(lockedUntil)}` : ''}</span>}
       </section>
-    </>
+    </div>
   )
 }

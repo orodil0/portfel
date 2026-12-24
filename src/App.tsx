@@ -143,6 +143,12 @@ export default function App() {
   return (
     <div className={'app' + (newVersion ? ' has-update' : '')}>
       <UpdateBar next={newVersion} />
+      {/* 17b: na telefonie pasek jest przypięty do dołu ekranu, na szerokim ekranie stoi na górze nad paskiem widoku */}
+      <nav className="tabbar">
+        {TABS.map(([k, label, icon]) => (
+          <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}><span className="ico" aria-hidden="true">{icon}</span>{label}</button>
+        ))}
+      </nav>
       <div ref={setTopbar} style={{ display: 'contents' }} />
       <header><h1>{empty ? 'Portfel' : TITLE[tab]}</h1>{busy && <span className="muted small">liczę…</span>}
         <button className={'gear' + (tab === 'dane' ? ' on' : '')} aria-label="Dane i ustawienia" aria-current={tab === 'dane' ? 'page' : undefined} onClick={() => setTab('dane')}
@@ -178,11 +184,6 @@ export default function App() {
         {tab === 'dane' && <More m={model ?? null} newVersion={newVersion} />}
       </main>
       <UndoBar />
-      <nav className="tabbar">
-        {TABS.map(([k, label, icon]) => (
-          <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}><span className="ico" aria-hidden="true">{icon}</span>{label}</button>
-        ))}
-      </nav>
     </div>
   )
 }
