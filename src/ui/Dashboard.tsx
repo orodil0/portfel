@@ -24,6 +24,9 @@ import { moneyShort, zl, zlSigned, inCcy, pct as pc, pp, sign as cls, zero } fro
 import { MEASURES, dateRange, valueLabel, versus, periodLabel as periodName } from './labels'
 import { dataGaps, gapText } from '../core/dataGaps'
 import { viewCurrency } from '../core/accounts'
+import { QuoteJumpsCard } from './QuoteJumps'
+import { markBadQuote } from '../feedData'
+import { offerUndo } from './Undo'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
 import { localDay } from '../core/day'
@@ -367,11 +370,13 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
       </div>
       <SignCheckNote m={m} keep={keep} />
       <SplitCashCard m={m} keep={keep} />
+      <QuoteJumpsCard m={m} keep={keep} prices={data?.prices} views={views} hints={hints} />
       {hints.length > 0 && <div className="card" id="mozliwy-podzial"><h3>Możliwy podział akcji</h3>
         <p className="small muted">Kurs zmienił się jednego dnia o okrągłą krotność, a w Twojej historii nie ma podziału. Bez niego liczba sztuk, wartość pozycji i podatek są liczone ze starej liczby akcji. Potwierdź tylko wtedy, gdy spółka faktycznie podzieliła albo scaliła akcje i broker nie zapisał tego w historii.</p>
         {hints.map(h => <div key={hintKey(h)} className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <span className="small"><b>{symLabel(h.symbol)}</b> · {m.engine.label(h.account)} · {dayPl(h.date)} · {h.ratio >= 1 ? 'podział' : 'scalenie'} {ratioLabel(h.ratio)} · z {+h.held.toFixed(6)} szt. zrobi się {+(h.held * h.ratio).toFixed(6)}</span>
-          <span><button className="primary" onClick={() => db.tx.add(splitTx(h))}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
+          <span><button className="primary" onClick={async () => { const id = await db.tx.add(splitTx(h)); offerUndo(`Dodano podział ${symLabel(h.symbol)} ${ratioLabel(h.ratio)}`, () => db.tx.delete(id)) }}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
+            {data?.prices.get(h.symbol) && <><button onClick={async () => offerUndo(`Ukryto kurs ${symLabel(h.symbol)} z ${dayPl(h.date)}`, await markBadQuote(data.prices.get(h.symbol)!.id, h.date, [h.symbol]))}>To błędny kurs</button>{' '}</>}
             <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
       </div>}
       {/* szeroki ekran: wykres wartości i największe pozycje obok siebie (8 + 4 z 12 kolumn), gdy sąsiadują w układzie; węziej jedno pod drugim */}

@@ -22,6 +22,7 @@ import { buildIndex, search, NO_FILTERS, SOURCE_PL, type Filters } from '../core
 import { classify, type Cls } from '../core/classify'
 import { TxFilters, activeChips, clearFilters } from '../ui/TxFilters'
 import { useWide } from '../ui/useWide'
+import { BadQuotesCard } from '../ui/QuoteJumps'
 
 /* ------------------------------------------------------------------ transakcje */
 const PAGE = 100
@@ -259,6 +260,7 @@ export function Transactions({ m }: { m: Model }) {
     <>
       <SignCheckCard m={m} keep={() => true} />
       <Issues m={m} onFix={fix} />
+      <BadQuotesCard />
       <YearEdgeCard m={m} onShow={t => { setTyped(''); setFilters({ ...NO_FILTERS, account: acc ? t.account : '' }); setSaved(null); setPin(t.id!); scrollBack.current = null }} />
       {saved && <div className="card row saved" role="status"><span>{saved.text}</span>
         <span><button className="small primary" onClick={show}>Pokaż wpis</button>{' '}<button className="small" aria-label="Zamknij potwierdzenie" onClick={() => { setSaved(null); setPin(null) }}>×</button></span></div>}
@@ -285,6 +287,7 @@ export function Transactions({ m }: { m: Model }) {
             className={'row tap' + (t.id === pin && flash ? ' pinned' : '')} onClick={() => t.source !== 'xtb' && open(t)}>
             <div><b>{TX_PL[t.type]} {t.symbol ?? ''}</b><div className="muted small">{date(t.date)} · {m.engine.label(t.account)} · {t.source === 'opening' ? 'bilans otwarcia' : t.source === 'manual' ? 'Ręcznie' : t.source}</div></div>
             <div className="right">{t.type === 'SPLIT' ? <>{t.quantity >= 1 ? `1 : ${+t.quantity.toFixed(4)}` : `${+(1 / t.quantity).toFixed(4)} : 1`}</> : ['BUY', 'SELL'].includes(t.type) ? <>{qty(t.quantity)} × {n2(t.price)} {t.currency}</> : <>{n2(t.amount)} {t.currency}</>}
+              {t.type === 'SPLIT' && t.id && t.source !== 'xtb' && <div><button className="small" onClick={e => { e.stopPropagation(); void deleteTx(t.id!) }}>Cofnij podział</button></div>}
               {t.note?.includes('KOSZT = WYCENA') && <div className="small warn">uzupełnij koszt</div>}</div>
           </div>
         ))}
