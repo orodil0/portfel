@@ -361,7 +361,7 @@ function ImportJournal() {
     setBusy(true)
     try {
       const out = await undoImport(r.id, p.print)
-      setMsg(`✓ Cofnięto import pliku ${r.file}: usunięto ${out.removed} operacji${out.kept ? `, ${out.kept} zostaje, bo zawierał je także inny import` : ''}. Ręczne korekty usuniętych operacji zostały zapamiętane i wrócą po ponownym imporcie pliku.`)
+      setMsg(`✓ Cofnięto import pliku ${r.file}: usunięto ${out.removed} operacji${out.kept ? `, ${out.kept} zostaje, bo jest także w innym imporcie` : ''}. Ręczne korekty usuniętych operacji zostały zapamiętane i wrócą po ponownym imporcie pliku.`)
       setAsk(null)
     } catch (e: any) {
       if (e instanceof ImportUndoChanged && !e.gone) await load(r.id, 'Dane zmieniły się od wyświetlenia podglądu (np. w innej karcie). Nic nie zmieniono – poniżej nowy podgląd; sprawdź go i zdecyduj jeszcze raz.')

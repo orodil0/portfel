@@ -44,7 +44,7 @@ const plural = (n: number, one: string, few: string, many: string) => `${n} ${n 
 interface Plan {
   /** Operacje usuwane: dodane przez ten import i niepotwierdzone przez żaden inny. */
   remove: Tx[]
-  /** Operacje, które zostają, bo zawierał je także inny import – tracą tylko znacznik tego importu. */
+  /** Operacje, które zostają, bo jest także w innym imporcie – tracą tylko znacznik tego importu. */
   unlink: Tx[]
   /** Wiersze przywracane do stanu sprzed importu. */
   revert: JournalChange[]
@@ -106,7 +106,7 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   if (kept.issues) stays.push(`sprawy w „Do poprawy” z Twoją decyzją albo zmienione później: ${kept.issues}`)
   if (kept.accounts) stays.push('rachunek: zmieniony po tym imporcie')
   if (kept.tx) stays.push(`wpisy zmienione później: ${kept.tx}`)
-  if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo zawierał je także inny import`)
+  if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
   const print = hash(stable({ id: e.id, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after]), pass: pass.map(x => [x.to, x.change.table, x.change.key]), stays }))
   return { remove, unlink, revert, pass, restore, stays, print }
 }
@@ -131,7 +131,7 @@ const valueOf = (m: Awaited<ReturnType<typeof buildModel>>, today: string) => pe
 const stateText = (m: Awaited<ReturnType<typeof buildModel>>, key: string) => {
   if (!m.accounts.has(key)) return 'rachunku nie będzie'
   const s = accountState(m, key)
-  const cash = s.cashUnknown ? 'gotówka nieznana' : s.cash.length ? `gotówka ${s.cash.map(c => `${c.amount.toFixed(2)} ${c.currency}`).join(', ')}` : 'bez gotówki'
+  const cash = s.cashUnknown ? 'gotówka nieznana' : s.cash.length ? `gotówka ${s.cash.map(c => `${c.amount.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${c.currency}`).join(', ')}` : 'bez gotówki'
   return `${plural(s.positions.length, 'pozycja', 'pozycje', 'pozycji')}, ${cash}`
 }
 
