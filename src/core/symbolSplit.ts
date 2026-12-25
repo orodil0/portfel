@@ -35,10 +35,10 @@ export interface SymbolSplit {
   /** Kiedy zapisano decyzję. */
   at: string
   /**
-   * Cena wspólnego wpisu bilansu otwarcia sprzed rozdziału (klucz: stały identyfikator wpisu). Rozdział nadaje temu wpisowi
-   * koszt samego waloru przy symbolu; „Cofnij rozdział” przywraca cenę stąd. Wypełnia aplikacja przy zapisie decyzji.
+   * Wspólny wpis bilansu otwarcia sprzed rozdziału (klucz: stały identyfikator wpisu), dla rachunków z kilkoma walorami.
+   * Rozdział nadaje temu wpisowi koszt samego waloru przy symbolu; „Cofnij rozdział” przywraca treść stąd. Wypełnia aplikacja.
    */
-  openings?: Record<string, number>
+  openings?: Record<string, OpeningStash>
 }
 /** Symbol → decyzja. */
 export type SymbolSplits = Record<string, SymbolSplit>
@@ -78,7 +78,8 @@ export function validSplits(v: unknown): v is SymbolSplits {
       if (!m || typeof m !== 'object' || Array.isArray(m)) return false
       if (!Object.entries(m).every(([k, to]) => !!k && str(to) && (to === '' || mine.has(to)))) return false
     }
-    if (s.openings !== undefined && (!s.openings || typeof s.openings !== 'object' || Array.isArray(s.openings) || !Object.values(s.openings).every(x => typeof x === 'number' && Number.isFinite(x) && x >= 0))) return false
+    if (s.openings !== undefined && (!s.openings || typeof s.openings !== 'object' || Array.isArray(s.openings) || !Object.values(s.openings).every(x => !!x && typeof x === 'object' && typeof x.price === 'number' && Number.isFinite(x.price) && x.price >= 0 && str(x.date) && str(x.currency)
+      && (x.note === undefined || str(x.note)) && (x.hand === undefined || x.hand === true)))) return false
   }
   // identyfikator wydzielonego waloru nie może być zarazem rozdzielanym symbolem
   return ![...ids].some(id => Object.prototype.hasOwnProperty.call(v, id))
@@ -184,35 +185,66 @@ const reportUnit = (snap: Snapshot, symbol: string): number | null => {
   for (const p of snap.positions) if (p.symbol === symbol) { q += p.quantity; v += p.value; cost = cost === null || p.cost === null ? null : cost + p.cost }
   return q > 1e-9 ? (cost ?? v) / q : null
 }
+/** Wspólny wpis bilansu otwarcia sprzed rozdziału – to, co mógł ustawić użytkownik albo raport. */
+export interface OpeningStash { price: number; date: string; currency: string; note?: string; /** Wpis był już zmieniony ręcznie. */ hand?: true }
+const STASHED = ['price', 'date', 'currency', 'note'] as const
+
 /**
- * Bilans otwarcia a zmiana decyzji. Wspólny wpis bilansu (jeden na rachunek i symbol) niesie koszt jednostkowy obu walorów
- * razem – taki, jaki miał raport w chwili tworzenia bilansu, niekoniecznie bieżący.
- * - Rozdział: cena wspólnego wpisu jest zapamiętywana w decyzji (`openings`), a wpis – odtąd bilans waloru przy symbolu –
- *   dostaje koszt jednostkowy tego waloru z bieżącego raportu rachunku. Bez raportu cena zostaje.
- * - Cofnięcie: wpis wraca do zapamiętanej ceny, także gdy raport się w międzyczasie zmienił albo zniknął.
- * Wpisu zmienionego przez użytkownika (znacznik ręcznej zmiany albo korekta) nie ruszamy w żadną stronę; obligacji detalicznych
- * (stałe 100 zł) też nie. `tx`, `snapshots` – dane z bazy.
+ * Bilans otwarcia a zmiana decyzji. Wpis bilansu (jeden na rachunek i walor) leży w bazie pod symbolem z pliku; do którego
+ * waloru należy, mówi jego stały identyfikator. Zasada: wpisu nie tworzymy od nowa, jeśli da się go przepiąć – cena, data
+ * i ręczne poprawki użytkownika zostają.
+ *
+ * Rozdział (dla wspólnego wpisu rachunku):
+ * - rachunek tylko z walorem przy symbolu – nic się nie zmienia;
+ * - rachunek tylko z jednym wydzielonym walorem – wpis przechodzi do niego (zmiana samego identyfikatora);
+ * - rachunek z kilkoma walorami albo bez raportu – wpis zostaje bilansem waloru przy symbolu, a jego treść sprzed rozdziału jest zapamiętana
+ *   w decyzji. Nietknięty przez użytkownika dostaje koszt tego waloru z bieżącego raportu rachunku; zmieniony ręcznie albo bez
+ *   raportu zostaje, jak był (`kept` – do sprawdzenia przez użytkownika).
+ * Walor, który przestaje istnieć (cofnięcie): jego wpis wraca do wspólnego – sam zmienia identyfikator, a gdy wpisów jest
+ * kilka, łączą się w jeden: z treścią zapamiętaną przy rozdziale (o ile użytkownik nie zmienił wpisu później), inaczej ze
+ * średnią ważoną kosztu i najwcześniejszą datą. Działa bez raportu. `tx`, `snapshots` – dane z bazy.
  */
-export function repriceOpenings(tx: Tx[], snapshots: Snapshot[], before: SymbolSplits, after: SymbolSplits, symbol: string, touched: (t: Tx) => boolean):
-  { update: { id: number; changes: Partial<Tx> }[]; stash: Record<string, number>; /** Wspólne wpisy, których kosztu nie dało się rozdzielić (zmienione ręcznie albo bez raportu). */ kept: number } {
+export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplits, after: SymbolSplits, symbol: string, edited: (t: Tx) => boolean):
+  { update: { id: number; changes: Partial<Tx> }[]; remove: number[]; openings: Record<string, OpeningStash>; kept: number } {
   const was = own(before, symbol), now = own(after, symbol)
-  const stash: Record<string, number> = { ...(was?.openings ?? {}) }, update: { id: number; changes: Partial<Tx> }[] = []
+  const openings: Record<string, OpeningStash> = { ...(was?.openings ?? {}) }, update = new Map<number, Partial<Tx>>(), remove: number[] = []
   let kept = 0
-  if ((!was && !now) || bondInfo(symbol)) return { update, stash, kept }
-  for (const t of tx) {
-    if (t.source !== 'opening' || t.type !== 'BUY' || t.symbol !== symbol || t.id === undefined || t.extId !== openingId(t.account, symbol)) continue
-    if (now) {
-      const snap = snapshots.find(s => s.account === t.account)
-      const unit = snap ? reportUnit(paperSnapshots([snap], after)[0]!, symbol) : null
-      // wpis dotyczy obu walorów tylko wtedy, gdy raport rachunku pokazuje też wydzielony
-      const shared = !!snap && paperSnapshots([snap], after)[0]!.positions.some(p => now.parts.some(x => x.id === p.symbol))
-      if (touched(t) || unit === null) { if (!was && (shared || !snap)) kept++; continue }
-      if (!was) stash[t.extId] = t.price
-      if (Math.abs(unit - t.price) > 1e-12) update.push({ id: t.id, changes: { price: unit } })
-    } else {
-      const old = own(was!.openings ?? {}, t.extId)
-      if (old !== undefined && !touched(t) && Math.abs(old - t.price) > 1e-12) update.push({ id: t.id, changes: { price: old } })
+  const set = (t: Tx, ch: Partial<Tx>) => update.set(t.id!, { ...update.get(t.id!), ...ch })
+  const mine = tx.filter(t => t.source === 'opening' && t.type === 'BUY' && t.symbol === symbol && t.id !== undefined && !!t.extId)
+  const family = [symbol, ...(was?.parts ?? []).map(p => p.id), ...(now?.parts ?? []).map(p => p.id)]
+  const nowIds = new Set(now?.parts.map(p => p.id) ?? [])
+  for (const account of new Set(mine.map(t => t.account))) {
+    const joint = openingId(account, symbol)
+    const rows = mine.filter(t => t.account === account && family.some(id => t.extId === openingId(account, id)))
+    let main = rows.find(t => t.extId === joint)
+    // 1. wpisy walorów, które przestają istnieć, wracają do wspólnego
+    const gone = rows.filter(t => t !== main && !nowIds.has(t.extId!.slice(openingId(account, '').length)))
+    if (gone.length) {
+      const all = main ? [main, ...gone] : gone, target = all[0]!
+      const stash = own(openings, joint), restore = !!stash && !(main && main.handEdited && !stash.hand)
+      if (all.length > 1) {
+        const q = all.reduce((a, t) => a + t.quantity, 0), sameCurrency = all.every(t => t.currency === target.currency)
+        set(target, { quantity: q, ...(restore ? {} : { ...(sameCurrency && q > 0 ? { price: all.reduce((a, t) => a + t.quantity * t.price, 0) / q } : {}), date: all.map(t => t.date).sort()[0]! }) })
+        for (const t of all.slice(1)) remove.push(t.id!)
+      }
+      if (restore) set(target, Object.fromEntries(STASHED.filter(k => stash![k] !== undefined && stash![k] !== target[k]).map(k => [k, stash![k]])))
+      if (target.extId !== joint) set(target, { extId: joint })
+      main = { ...target, ...update.get(target.id!) }
     }
+    if (!now) { delete openings[joint]; continue }
+    if (!main || own(openings, joint)) continue // wpis wspólny już rozdzielony wcześniej (poprawka decyzji) albo go nie ma
+    // 2. wspólny wpis a walory, które rachunek ma po rozdziale (raport i operacje, bez samego bilansu)
+    const snap = snapshots.find(s => s.account === account), mapped = snap ? paperSnapshots([snap], after)[0]! : undefined
+    const papers = new Set<string>([...(mapped?.positions ?? []).map(p => p.symbol), ...paperTx(tx.filter(t => t.account === account && t.source !== 'opening' && t.symbol === symbol), after).map(t => t.symbol!)].filter(id => family.includes(id)))
+    const parts = [...papers].filter(id => id !== symbol)
+    // bez raportu rachunku nie wiadomo, czyje sztuki niesie wpis – zostaje, jak był, do sprawdzenia
+    if (snap && !parts.length) continue
+    if (snap && papers.size === 1) { set(main, { extId: openingId(account, parts[0]!) }); continue }
+    openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
+    const unit = mapped && papers.has(symbol) && !bondInfo(symbol) ? reportUnit(mapped, symbol) : null
+    if (edited(main) || unit === null) { kept++; continue }
+    if (Math.abs(unit - main.price) > 1e-12) set(main, { price: unit })
   }
-  return { update, stash, kept }
+  // decyzja nie trzyma zapamiętanych wpisów rachunków, na których wspólnego wpisu już nie ma i nie będzie
+  return { update: [...update].filter(([id]) => !remove.includes(id)).map(([id, changes]) => ({ id, changes })), remove, openings, kept }
 }

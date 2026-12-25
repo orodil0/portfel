@@ -11,8 +11,8 @@
 import { db, getMeta } from './db'
 import { buildModel, readModelData, type Model, type ModelData } from './model'
 import { ledger, openingFor, type Reading } from './core/ledger'
-import { needsAutoOpening, openingId, type OpeningChanges } from './core/opening'
-import { SPLITS_KEY, repriceOpenings, unassigned, validSplits, type SymbolSplit, type SymbolSplits, type Unassigned } from './core/symbolSplit'
+import { needsAutoOpening, type OpeningChanges } from './core/opening'
+import { SPLITS_KEY, openingPlan, unassigned, validSplits, type SymbolSplit, type SymbolSplits, type Unassigned } from './core/symbolSplit'
 import type { Snapshot, Tx } from './core/types'
 import { hash } from './brokers/hash'
 import { stable } from './brokers/journal'
@@ -44,22 +44,10 @@ interface Change { tx: Tx[]; update: { id: number; changes: Partial<Tx> }[]; add
  */
 function openingChange(raw: Tx[], snapshots: Snapshot[], txEdits: unknown, before: SymbolSplits, after: SymbolSplits, symbol: string): Change {
   const edits = (txEdits ?? {}) as Record<string, unknown>
-  const priced = repriceOpenings(raw, snapshots, before, after, symbol, t => !!t.handEdited || (!!t.extId && edits[t.extId] != null))
-  // cena wspólnego wpisu sprzed rozdziału zostaje w decyzji – także przy jej późniejszej poprawie
-  if (after[symbol]) after = { ...after, [symbol]: { ...after[symbol]!, ...(Object.keys(priced.stash).length ? { openings: priced.stash } : {}) } }
-  const update = priced.update, remove: number[] = []
-  // Walor, który przestaje istnieć: jego wpis bilansu wraca do wspólnego wpisu symbolu – od razu, bez czekania na raport
-  // (raportu może już nie być, a dwa wpisy bilansu pod jednym symbolem dałyby inny koszt niż przed rozdziałem).
-  const goneParts = (before[symbol]?.parts ?? []).map(p => p.id).filter(id => !(after[symbol]?.parts ?? []).some(p => p.id === id))
-  for (const t of raw) {
-    const id = t.source === 'opening' && t.type === 'BUY' && t.symbol === symbol && t.id !== undefined ? goneParts.find(g => t.extId === openingId(t.account, g)) : undefined
-    if (!id) continue
-    const main = raw.find(x => x.source === 'opening' && x.type === 'BUY' && x.id !== undefined && x.extId === openingId(t.account, symbol))
-    if (!main) { update.push({ id: t.id!, changes: { extId: openingId(t.account, symbol) } }); continue }
-    const prev = update.find(u => u.id === main.id), q = ((prev?.changes.quantity as number | undefined) ?? main.quantity) + t.quantity
-    if (prev) prev.changes = { ...prev.changes, quantity: q }; else update.push({ id: main.id!, changes: { quantity: q } })
-    remove.push(t.id!)
-  }
+  const priced = openingPlan(raw, snapshots, before, after, symbol, t => !!t.handEdited || (!!t.extId && edits[t.extId] != null))
+  // treść wspólnych wpisów sprzed rozdziału zostaje w decyzji – także przy jej późniejszej poprawie
+  if (after[symbol]) { const { openings: _old, ...rest } = after[symbol]!; after = { ...after, [symbol]: { ...rest, ...(Object.keys(priced.openings).length ? { openings: priced.openings } : {}) } } }
+  const update = priced.update, remove: number[] = [...priced.remove]
   const patch = new Map(update.map(u => [u.id, u.changes]))
   let tx = raw.filter(t => !remove.includes(t.id!)).map(t => (t.id !== undefined && patch.has(t.id) ? { ...t, ...patch.get(t.id)! } : t))
   const add: Tx[] = []
