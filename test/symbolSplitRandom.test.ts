@@ -47,7 +47,7 @@ const O2=async()=>(await db.tx.toArray()).filter(t=>t.source==='opening'&&t.type
 it('I: poprawka decyzji zmieniająca identyfikator drugiego waloru',async()=>{ await acc('P|9'); await db.snapshots.put(pr('2025-01-10',[20,200],[30,40])); await db.tx.add(op('P|9','2025-03-10','SELL',4,60,B)); await createOpening(['P|9']); await save(decision()); await save(decision({parts:[{id:'ABC~inny',name:'x',isins:[B]}]})); expect((await H2()).map(x=>x.slice(1))).toEqual([['ABC',20,4000],['ABC~inny',26,1040]]); await save(null); expect((await H2()).map(x=>x.slice(1))).toEqual([['ABC',46,4784]]) })
 it('losowe: rozdział i natychmiastowe cofnięcie = stan sprzed; podgląd = skutek; po cofnięciu jeden wpis; ręczna poprawka zostaje',async()=>{
  const fs=await import('node:fs' as any); const bad:string[]=[]; let n1=0
- for(let s=1;s<=220;s++){ let x=s*7919; const r=()=>{x=(x*1103515245+12345)&0x7fffffff;return x/0x7fffffff}; r();r(); await Promise.all(db.tables.map(t=>t.clear())); await acc('P|9'); const log:string[]=[]; let on=false
+ for(let s=1;s<=500;s++){ let x=s*7919; const r=()=>{x=(x*1103515245+12345)&0x7fffffff;return x/0x7fffffff}; r();r(); await Promise.all(db.tables.map(t=>t.clear())); await acc('P|9'); const log:string[]=[]; let on=false
   const z=():Z=>r()<0.25?null:[5+Math.floor(r()*30),20+Math.floor(r()*200)]
   for(let i=0;i<8;i++){ const k=r(), d=`2025-0${1+i}-10`
    if(k<0.3){ const a=z(),b=z(),ni=r()<0.2; await db.snapshots.put(pr(d,a,b,ni)); log.push(`raport ${a}/${b}${ni?' bezISIN':''}`) }

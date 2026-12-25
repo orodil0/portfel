@@ -72,7 +72,9 @@ function openingChange(raw: Tx[], snapshots: Snapshot[], txEdits: unknown, befor
   if (after[symbol]) { const { openings: _old, ...rest } = after[symbol]!; after = { ...after, [symbol]: { ...rest, ...(Object.keys(priced.openings).length ? { openings: priced.openings } : {}) } } }
   const update = [...renamed, ...priced.update], remove: number[] = [...priced.remove]
   const patch = new Map(update.map(u => [u.id, u.changes]))
-  let tx = raw.filter(t => !remove.includes(t.id!)).map(t => (t.id !== undefined && patch.has(t.id) ? { ...t, ...patch.get(t.id)! } : t))
+  // nowe wpisy bilansu z planu dostają na czas uzgadniania tymczasowy numer (ujemny), żeby uzgodnienie z raportem mogło je poprawić albo usunąć
+  const fresh = priced.add.map((t, i) => ({ ...t, id: -1 - i }))
+  let tx = [...raw.filter(t => !remove.includes(t.id!)).map(t => (t.id !== undefined && patch.has(t.id) ? { ...t, ...patch.get(t.id)! } : t)), ...fresh]
   const add: Tx[] = []
   const reading: Reading = { txEdits, symbolSplits: after }
   // tylko rachunki, na których raport albo operacje znają ten symbol
@@ -86,7 +88,9 @@ function openingChange(raw: Tx[], snapshots: Snapshot[], txEdits: unknown, befor
     remove.push(...c.remove); add.push(...c.add)
     for (const u of c.update) { const prev = update.find(x => x.id === u.id); if (prev) prev.changes = { ...prev.changes, ...u.changes }; else update.push(u) }
   }
-  return { tx, update: update.filter(u => !remove.includes(u.id)), add, remove: [...new Set(remove)], after, kept: priced.kept, snapshots, put, gone }
+  const kept = fresh.filter(t => !remove.includes(t.id)).map(t => { const { id, ...row } = { ...t, ...update.find(u => u.id === t.id)?.changes }; return row as Tx })
+  return { tx: tx.map(t => (t.id !== undefined && t.id < 0 ? (({ id: _id, ...row }) => row as Tx)(t) : t)), update: update.filter(u => u.id > 0 && !remove.includes(u.id)), add: [...kept, ...add],
+    remove: [...new Set(remove)].filter(id => id > 0), after, kept: priced.kept, snapshots, put, gone }
 }
 
 export interface PaperRow { account: string; symbol: string; name?: string; quantity: number; /** Koszt nabycia w zł. */ cost: number }
