@@ -17,6 +17,8 @@ import { performance } from './core/performance'
 import { accountState } from './core/accountState'
 import type { Account, Price, Snapshot, Tx } from './core/types'
 import { hash } from './brokers/hash'
+import { confirmedBy, keepImports } from './core/instruments'
+import { readRegistry, writeRegistry } from './brokers/instruments'
 import { JOURNAL_KEY, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
 export type { JournalEntry }
@@ -107,7 +109,10 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   if (kept.accounts) stays.push('rachunek: zmieniony po tym imporcie')
   if (kept.tx) stays.push(`wpisy zmienione później: ${kept.tx}`)
   if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
-  const print = hash(stable({ id: e.id, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after]), pass: pass.map(x => [x.to, x.change.table, x.change.key]), stays }))
+  // spis walorów: cofnięcie zdejmuje potwierdzenia tego importu (po identyfikatorze, niezależnie od `revert`)
+  const facts = confirmedBy(await readRegistry(), e.id)
+  if (facts.gone) restore.push(`ISIN, rynek i waluta zapamiętane z tego pliku: ${facts.gone}`)
+  const print = hash(stable({ id: e.id, facts, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after]), pass: pass.map(x => [x.to, x.change.table, x.change.key]), stays }))
   return { remove, unlink, revert, pass, restore, stays, print }
 }
 
@@ -188,6 +193,7 @@ export async function undoImport(id: string, print: string): Promise<{ removed: 
       if (c.table === 'tx') { const cur = await db.tx.get(c.key as number); await db.tx.put({ ...(c.before as Tx), ...(cur?.imports ? { imports: cur.imports } : {}) }); continue }
       await t.put(c.before)
     }
+    await writeRegistry(keepImports(await readRegistry(), x => x !== id))
     const entries = j.entries.map(x => {
       if (x.id === id) { const { changes: _c, ...rest } = x; return { ...rest, undone: new Date().toISOString() } }
       const got = p.pass.filter(h => h.to === x.id)

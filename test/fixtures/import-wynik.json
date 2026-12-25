@@ -601,7 +601,75 @@
     "total": 103226.34
    }
   ],
-  "meta": [],
+  "meta": [
+   {
+    "key": "instruments",
+    "value": {
+     "ALFA": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "WWA-GPW"
+      }
+     ],
+     "ETFX": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "EUR"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "DEU-XETRA"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "isin",
+       "from": "raport",
+       "imports": 1,
+       "value": "IE0000000001"
+      }
+     ],
+     "PZU": [
+      {
+       "broker": "Inny",
+       "day": "2025-03-10",
+       "field": "isin",
+       "from": "operacja",
+       "imports": 1,
+       "value": "PLPZU0000011"
+      }
+     ]
+    }
+   }
+  ],
   "konta": {
    "Inny|5": {
     "cash": [
@@ -1347,7 +1415,75 @@
     "total": 103226.34
    }
   ],
-  "meta": [],
+  "meta": [
+   {
+    "key": "instruments",
+    "value": {
+     "ALFA": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "WWA-GPW"
+      }
+     ],
+     "ETFX": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "EUR"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "DEU-XETRA"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "isin",
+       "from": "raport",
+       "imports": 1,
+       "value": "IE0000000001"
+      }
+     ],
+     "PZU": [
+      {
+       "broker": "Inny",
+       "day": "2025-03-10",
+       "field": "isin",
+       "from": "operacja",
+       "imports": 1,
+       "value": "PLPZU0000011"
+      }
+     ]
+    }
+   }
+  ],
   "konta": {
    "Inny|5": {
     "cash": [
@@ -2103,7 +2239,75 @@
     "total": 103226.34
    }
   ],
-  "meta": [],
+  "meta": [
+   {
+    "key": "instruments",
+    "value": {
+     "ALFA": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "WWA-GPW"
+      }
+     ],
+     "ETFX": [
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "EUR"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "currency",
+       "from": "raport",
+       "imports": 1,
+       "value": "PLN"
+      },
+      {
+       "broker": "mBank",
+       "day": "2024-12-31",
+       "field": "exchange",
+       "from": "raport",
+       "imports": 1,
+       "value": "DEU-XETRA"
+      },
+      {
+       "broker": "PKO",
+       "day": "2026-12-14",
+       "field": "isin",
+       "from": "raport",
+       "imports": 1,
+       "value": "IE0000000001"
+      }
+     ],
+     "PZU": [
+      {
+       "broker": "Inny",
+       "day": "2025-03-10",
+       "field": "isin",
+       "from": "operacja",
+       "imports": 1,
+       "value": "PLPZU0000011"
+      }
+     ]
+    }
+   }
+  ],
   "konta": {
    "Inny|5": {
     "cash": [
