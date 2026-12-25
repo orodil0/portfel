@@ -2,7 +2,7 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir, appendFile } from 'node:fs/promises'
-import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, dropSpikes, keepStored, flatRun, gpwUsable, GPW_ETF_TYPES, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
+import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, dropSpikes, keepStored, flatRun, gpwUsable, GPW_ETF_TYPES, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange, dropCurrencyMix, nbpTableName, nbpEurUsd } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
@@ -135,6 +135,29 @@ for (const ins of [...cfg.extra, ...listed.filter(e => !seen.has(e.id))]) {
   if (used.length || fromGpw.length) { freshExtra++; const d = mergeSeries(fromGpw, extra[ins.id].points).at(-1)?.date; if (d && d > extraLast) extraLast = d }
 }
 
+// ETF-y notowane w euro: w nich Yahoo bywa w dolarach (dropCurrencyMix). Kurs EUR/USD z tabeli NBP pobieramy tylko dla podejrzanych dni.
+// `stocks` = akcje dopisane do listy ETF: ich kursy naprawdę skaczą o kilka procent, więc reguła ich nie obejmuje.
+const eurEtfs = new Set([...(cfg.lists ?? []).filter(l => l.kind === 'ETF' && l.currency === 'EUR').flatMap(l => Object.keys(l.symbols).filter(k => !l.stocks?.includes(k)).map(k => k + (l.suffix ?? ''))),
+  ...cfg.extra.filter(e => e.currency === 'EUR' && e.kind !== 'akcja' && e.sources.some(x => x.yahoo)).map(e => e.id)])
+const nbpText = async path => {
+  const r = await fetch(`https://static.nbp.pl/dane/kursy/xml/${path}`, { headers: UA })
+  if (!r.ok) throw new Error('NBP HTTP ' + r.status)
+  return r.text()
+}
+const nbpDirs = new Map(), nbpRates = new Map()
+// brak kursu (NBP nie odpowiada) = punkt zostaje: lepiej zostawić podejrzany niż usunąć prawdziwy
+async function eurUsd(date) {
+  if (!nbpRates.has(date)) {
+    try {
+      const file = date.slice(0, 4) === today.slice(0, 4) ? 'dir.txt' : `dir${date.slice(0, 4)}.txt`
+      if (!nbpDirs.has(file)) nbpDirs.set(file, await nbpText(file))
+      const name = nbpTableName(nbpDirs.get(file), date)
+      nbpRates.set(date, name ? nbpEurUsd(await nbpText(`${name}.xml`)) : null)
+    } catch (e) { log('NBP EUR/USD', date, String(e)); return null }
+  }
+  return nbpRates.get(date)
+}
+
 // 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
 const index = []
 const flat = [], FLAT_WARN = 10
@@ -158,9 +181,11 @@ for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const gpwStored = new Set(prev?.gpw)
   const official = gpwUsable(mergeSeries(fromGpw, (prev?.points ?? []).filter(p => gpwStored.has(p.date))), base, splits)
   const merged = mergeSeries(official, base)
-  const points = yahoo ? dropSpikes(merged, splits, new Set(official.map(p => p.date))) : merged
+  const spiked = yahoo ? dropSpikes(merged, splits, new Set(official.map(p => p.date))) : merged
+  const points = yahoo && eurEtfs.has(s.id) ? await dropCurrencyMix(spiked, eurUsd, splits) : spiked
+  if (points.length < spiked.length) log(`${s.id}: odrzucono ${spiked.length - points.length} kurs(y) wyższe o kurs EUR/USD (podane w dolarach)`)
   if (!points.length) continue
-  if (points.length < merged.length) log(`${s.id}: odrzucono ${merged.length - points.length} kurs(y) odbiegające co najmniej dwukrotnie od sąsiednich`)
+  if (spiked.length < merged.length) log(`${s.id}: odrzucono ${merged.length - spiked.length} kurs(y) odbiegające co najmniej dwukrotnie od sąsiednich`)
   if (yahoo && flatRun(points) >= FLAT_WARN) flat.push(s.id)
   // archiwum GPW i FRED podają kurs zamknięcia bez korekt, więc od początku są zgodne z bieżącą metodą
   const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, method: PRICE_METHOD,

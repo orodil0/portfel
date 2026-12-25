@@ -99,6 +99,41 @@ export function dropSpikes(points, splits = [], safe = new Set()) {
 }
 
 /**
+ * Yahoo potrafi podać w serii w euro pojedynczy dzień w dolarach (widoczne przy ETF-ach z Xetry: kurs wyższy o 7–18%, czyli o EUR/USD).
+ * To za mało na próg SPIKE, więc takie dni rozpoznajemy po tym, że nadwyżka nad sąsiadami zgadza się z kursem EUR/USD z tego dnia (NBP).
+ * Ostatni punkt ma jednego sąsiada, dlatego wymaga dokładniejszej zgodności; prawdziwy ruch wróci z kolejnym pobraniem.
+ * Dwóch i więcej takich dni z rzędu ta reguła nie wykrywa.
+ */
+export const FX_JUMP = 1.05
+const FX_TOL = 0.03, FX_TOL_LAST = 0.02, FX_NEIGHBOURS = 0.08
+export async function dropCurrencyMix(points, rateOf, splits = [], safe = new Set()) {
+  const out = []
+  for (const [i, p] of points.entries()) {
+    const prev = out.at(-1), next = points[i + 1]
+    const calm = prev && !safe.has(p.date) && !splits.some(s => s.date > prev.date && s.date <= (next ?? p).date)
+      && p.value / prev.value >= FX_JUMP && (!next || (p.value / next.value >= FX_JUMP && Math.abs(next.value / prev.value - 1) <= FX_NEIGHBOURS))
+    if (calm) {
+      const rate = await rateOf(p.date)
+      if (rate > 0 && Math.abs(p.value / (next ? Math.sqrt(prev.value * next.value) : prev.value) / rate - 1) <= (next ? FX_TOL : FX_TOL_LAST)) continue
+    }
+    out.push(p)
+  }
+  return out
+}
+
+/** Nazwa ostatniej tabeli A NBP nie późniejszej niż `date`, ze spisu dir.txt / dirRRRR.txt. */
+export function nbpTableName(dir, date) {
+  const want = date.slice(2, 4) + date.slice(5, 7) + date.slice(8, 10)
+  return dir.split(/\r?\n/).map(l => l.match(/a\d{3}z(\d{6})/)).filter(m => m && m[1] <= want).sort((a, b) => a[1].localeCompare(b[1])).at(-1)?.[0] ?? null
+}
+/** EUR/USD z tabeli A NBP (XML): kurs średni EUR przez kurs średni USD; null, gdy któregoś brak. */
+export function nbpEurUsd(xml) {
+  const rate = code => Number(xml.match(new RegExp(`<kod_waluty>${code}</kod_waluty>\\s*<kurs_sredni>([0-9,]+)`))?.[1]?.replace(',', '.') ?? NaN)
+  const r = rate('EUR') / rate('USD')
+  return Number.isFinite(r) ? r : null
+}
+
+/**
  * Źródło potrafi przy ponownym pobraniu podać za wiele dni jeden i ten sam, dawno nieaktualny kurs. Gdy nowa wartość to taka
  * powtarzana stała (co najmniej FROZEN razy wśród ostatnich zapisanych sesji), a na ten dzień mamy zapisany inny kurs – zostaje zapisany.
  */
