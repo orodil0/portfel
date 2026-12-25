@@ -8,6 +8,8 @@ export const NOW = '2027-01-15T12:00:00.000Z'
 const TABLES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'issues', 'valuations', 'meta'] as const
 /** Pamięć odtwarzalna – nie jest wynikiem importu. */
 const CACHE = ['fx', 'feedIndex', 'hicp:', 'feed:']
+/** Dziennik importów i pochodzenie operacji opisują przebieg importu (kolejność, chwile), nie jego wynik – sprawdza je test cofania. */
+const JOURNAL = 'importJournal'
 
 /** Stałe kursy NBP: wynik nie zależy od sieci ani od dnia uruchomienia. */
 const RATES: Record<string, number> = { EUR: 4.3, USD: 4, GBP: 5, CHF: 4.6 }
@@ -65,8 +67,8 @@ async function result(log: string[]) {
   const dump: Record<string, unknown> = {}
   for (const t of TABLES) {
     let rows = (await (db as any)[t].toArray()) as any[]
-    if (t === 'meta') rows = rows.filter(r => !CACHE.some(c => (c.endsWith(':') ? r.key.startsWith(c) : r.key === c)))
-    dump[t] = sorted(rows.map(({ id, ...r }) => (t === 'tx' || t === 'issues' ? r : { ...r, ...(id !== undefined ? { id } : {}) })))
+    if (t === 'meta') rows = rows.filter(r => r.key !== JOURNAL && !CACHE.some(c => (c.endsWith(':') ? r.key.startsWith(c) : r.key === c)))
+    dump[t] = sorted(rows.map(({ id, imports: _imports, ...r }) => (t === 'tx' || t === 'issues' ? r : { ...r, ...(id !== undefined ? { id } : {}) })))
   }
   const m = await buildModel(db)
   const accounts = [...m.accounts.keys()].sort()

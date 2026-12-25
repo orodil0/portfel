@@ -219,7 +219,7 @@ export async function undoImportLink(from: string, to: string, pick: number[], p
     const aliases = await getMeta<Record<string, string>>('accountAliases', {})
     if (aliases[from] === to) { const { [from]: _gone, ...keep } = aliases; await setMeta('accountAliases', keep) }
     const ch = await getMeta<{ aliasKept?: string[]; skipped?: string[] }>('importChoices', {})
-    if (ch.aliasKept?.includes(from)) await setMeta('importChoices', { aliasKept: ch.aliasKept.filter(k => k !== from), skipped: ch.skipped ?? [] })
+    if (ch.aliasKept?.includes(from)) await setMeta('importChoices', { ...ch, aliasKept: ch.aliasKept.filter(k => k !== from), skipped: ch.skipped ?? [] })
     const undone = await getMeta<UndoneMap>(UNDONE_KEY, {})
     await setMeta(UNDONE_KEY, { ...undone, [from]: undoneAfter(undone[from], to) }) // każdy dawny cel zostaje – kolejne cofnięcie nie nadpisuje poprzedniego
     const gone = new Set(p.remove.map(t => t.id!))

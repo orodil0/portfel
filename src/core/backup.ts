@@ -65,7 +65,9 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   /** #71: rachunek z pliku importu dopisywany do istniejącego rachunku (rachunek z pliku → rachunek docelowy). */
   accountAliases: mapOf(x => typeof x === 'string'),
   /** #71 B: decyzje przy sprzecznym przypisaniu rachunku z pliku (potwierdzone przekierowania i wiersze pominięte jako już zapisane gdzie indziej). */
-  importChoices: v => isObj(v) && ['aliasKept', 'skipped'].every(k => Array.isArray((v as any)[k]) && (v as any)[k].every((x: unknown) => typeof x === 'string')),
+  importChoices: v => isObj(v) && ['aliasKept', 'skipped'].every(k => Array.isArray((v as any)[k]) && (v as any)[k].every((x: unknown) => typeof x === 'string'))
+    // etap 3: wiersze pominięte jako zbieżne z operacją z pliku CSV – pole nieobowiązkowe
+    && (v.passed === undefined || (Array.isArray(v.passed) && v.passed.every((x: unknown) => typeof x === 'string'))),
   /** #71: powiązania rachunku z pliku z rachunkiem docelowym – do cofnięcia samego dopisania. */
   importLinks: v => Array.isArray(v) && v.every(x => isObj(x) && typeof (x as any).from === 'string' && typeof (x as any).to === 'string' && typeof (x as any).at === 'string' && Array.isArray((x as any).batches)),
   /** #71: rachunek z pliku → rachunki, z których cofnięto dopisanie (lista; starsza kopia: jeden rachunek jako napis); kolejny import wskazuje zbieżne wpisy, które tam zostały. */
