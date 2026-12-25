@@ -25,8 +25,10 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const mapOf = (check: (v: unknown) => boolean) => (v: unknown) => isObj(v) && Object.values(v).every(x => x === null || check(x))
 
 /** Schemat ręcznego mapowania na tyle poprawny, żeby kreator mógł go użyć. */
+const validSource = (s: unknown) => isObj(s) && (Number.isInteger(s.col) && (s.col as number) >= 0 || typeof s.value === 'string')
 const validMapping = (x: unknown) => isObj(x) && typeof x.at === 'string' && isObj(x.mapping) && typeof x.mapping.sheet === 'string'
-  && typeof x.mapping.header === 'number' && isObj(x.mapping.fields) && isObj(x.mapping.types)
+  && typeof x.mapping.header === 'number' && isObj(x.mapping.fields) && Object.values(x.mapping.fields).every(validSource)
+  && isObj(x.mapping.types) && Object.values(x.mapping.types).every(t => typeof t === 'string')
 /** Ustawienia dodane do kopii później: plik bez nich nie kasuje tego, co jest na urządzeniu. */
 export const KEEP_SETTINGS_IF_ABSENT = ['manualMappings']
 /**

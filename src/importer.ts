@@ -471,7 +471,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     }
     const s = detectPko(t) ? parsePko(t) : detectMbank(t) ? parseMbank(t) : null
     if (!s) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
-    let note = ''
+    let note = '', later = ''
     await atomic(async () => {
     await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
     await saveSnapshot(s)
@@ -479,13 +479,16 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     if (s.broker === 'mBank') {
       const cur = await db.snapshots.get(s.account)
       const txs = await db.tx.where('account').equals(s.account).toArray()
-      if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
+      // w paczce kontrolę robimy po zapisaniu wszystkich plików – historia z tej samej paczki może jeszcze nie być w bazie
+      if (cur && cur.asOf === s.asOf && opt.batch) later = s.account
+      else if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
         const mism = await mbankMismatches(s.account)
         const n = await recordIssues(file.name, 'mBank', s.account, mism, { account: s.account, positions: true, cash: false })
         note = (mism.length ? `; ${mism.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(n)
       }
     }
     })
+    if (later) opt.batch!.noteReport(later, file.name)
     return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${note}`
   }
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
@@ -870,27 +873,36 @@ async function importPkoOrders(text: string, file: File, decided: AccountAliases
 
 /**
  * Historie mBanku z jednej paczki plików. Kontrola w trakcie paczki porównywałaby raport z niepełną historią (kolejność lat),
- * więc zbieramy rachunki z historią transakcji i sprawdzamy je na końcu – także gdy paczka została przerwana.
+ * więc zbieramy rachunki z historią transakcji albo raportem i sprawdzamy każdy raz na końcu – także gdy paczka została przerwana.
  */
 export class MbankBatch {
   /** Rachunek → plik historii transakcji o najpóźniejszym końcu zakresu. */
   private read = new Map<string, { file: string; to: string }>()
+  /** Rachunek → raport PDF z paczki (sam raport wystarcza, gdy zapisana historia sięga jego daty). */
+  private reports = new Map<string, string>()
+  noteReport(account: string, file: string) { this.reports.set(account, file) }
   note(account: string, file: string, to: string) { const cur = this.read.get(account); if (!cur || to > cur.to) this.read.set(account, { file, to }) }
   async finish(): Promise<string[]> {
     const out: string[] = []
-    for (const [account, { file, to }] of this.read) {
+    for (const account of new Set([...this.read.keys(), ...this.reports.keys()])) {
+      const history = this.read.get(account), report = this.reports.get(account)
       let day = '', mism: ImportProblem[] = [], n = 0
       await atomic(async () => {
         const snap = await db.snapshots.get(account)
         // tylko pełny zakres: historia musi sięgać daty raportu, inaczej to nie kontrola (#10 B)
-        if (!snap || to < snap.asOf.slice(0, 10)) return
+        if (!snap) return
+        const asOf = snap.asOf.slice(0, 10)
+        let file = history && history.to >= asOf ? history.file : undefined
+        // ta sama reguła co dla pojedynczego raportu: zapisane transakcje sięgają daty raportu
+        if (!file && report && (await db.tx.where('account').equals(account).toArray()).some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= asOf)) file = report
+        if (!file) return
         day = snap.asOf.slice(0, 10)
         mism = await mbankMismatches(account)
         n = await recordIssues(file, 'mBank', account, mism, { account, positions: true, cash: false })
       })
       if (day) out.push(`mBank …${account.slice(-4)}: ${mism.length ? `${mism.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}`)
     }
-    this.read.clear()
+    this.read.clear(); this.reports.clear()
     return out
   }
 }
