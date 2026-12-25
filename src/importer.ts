@@ -6,13 +6,12 @@ import { db, getMeta, setMeta } from './db'
 import type { Sheet } from './core/parsers/xtb'
 import { learnAliases, type Aliases } from './core/parsers/columns'
 import { parseXtbLedger, reconcileXtb, resolveXtb, xtbReplaceRisk, xtbWrapper, XTB_CASH, XTB_OPEN, type XtbLayout, type XtbNeed, type XtbReplaceRisk } from './core/parsers/xtbLedger'
-import { detectPko, linesFromItems, parsePko } from './core/parsers/pdf'
+import { linesFromItems } from './core/parsers/pdf'
 import { parseCsv, type CsvRow } from './core/parsers/csv'
 import { rowProposal, spinOffProposal } from './core/issues'
-import { detectPkoRaport, detectPkoWycena, parsePkoRaport, parsePkoWycena } from './core/parsers/pko'
-import { detectPkoOrders, parsePkoOrders } from './core/parsers/pkoOrders'
 import { recognize, ImportBatch } from './brokers'
-import { atomic, hash, ensureAccount, assertNotArchived, recordIssues, issuesNote, saveSnapshot, putPrice } from './brokers/store'
+import { atomic, hash, ensureAccount, assertNotArchived, recordIssues, issuesNote, putPrice, saveSnapshot, openingInTx } from './brokers/store'
+import { ImportNeedsAccount, type AccountAliases, type NewFileAccount, type ManualTarget } from './brokers/account'
 import { decodeText } from './core/decode'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
 import { openingChanges } from './core/opening'
@@ -24,7 +23,8 @@ import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport,
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 export { ImportBatch }
-export { ensureAccount, recordIssues }
+export { ensureAccount, recordIssues, ImportNeedsAccount }
+export type { AccountAliases, NewFileAccount, ManualTarget }
 export type { MismatchScope } from './brokers/store'
 
 /** #240: odcisk zawartości pliku; gdy pliku nie da się odczytać – wartość zastępcza z rozmiaru i daty zmiany. */
@@ -58,14 +58,10 @@ export async function describeFile(file: File): Promise<{ label: string; ok: boo
     }
     if (name.endsWith('.csv') || name.endsWith('.txt')) {
       const text = await decodeText(file)
-      if (detectPkoOrders(text)) return { label: 'PKO – historia zleceń (przy imporcie zapytam o rachunek)', ok: true }
       return { label: recognize({ kind: 'text', text })?.label ?? 'CSV – według szablonu aplikacji', ok: true }
     }
     if (name.endsWith('.pdf')) {
       const t = await pdfText(file)
-      if (detectPkoWycena(t)) return { label: 'PKO – wycena na dzień', ok: true }
-      if (detectPkoRaport(t)) return { label: 'PKO – raport wyceny portfela', ok: true }
-      if (detectPko(t)) return { label: 'PKO – raport instrumentów', ok: true }
       const r = recognize({ kind: 'pdf', text: t })
       if (r) return { label: r.label, ok: true }
       return { label: 'nieznany PDF – nie zostanie zaimportowany', ok: false }
@@ -95,47 +91,6 @@ export class ImportNeedsMapping extends Error {
   }
 }
 
-/** #71 (etap C): rachunek z pliku CSV, którego nie ma w aplikacji – do decyzji: nowy rachunek czy dopisanie do istniejącego ręcznego. */
-export interface NewFileAccount { key: string; broker: string; number: string; rows: number; symbols: string[]
-  /** Plik nie podaje numeru rachunku (PKO – historia zleceń): rachunek, do którego pasuje po stanie papierów – wybór domyślny na karcie. */
-  suggest?: string
-  /** Plik bez numeru rachunku: pytamy zawsze, a wyboru nie zapamiętujemy na przyszłe pliki. */
-  noNumber?: boolean
-  /** Ten rachunek z pliku był już dopisywany do innego rachunku, który zniknął albo trafił do archiwum: nowy rachunek policzyłby te same operacje drugi raz. */
-  lost?: { key: string; label: string; archived?: string; ops: number }
-  /**
-   * #71 B: rachunek z pliku ISTNIEJE w aplikacji, a zapamiętane przypisanie kieruje ten plik na inny rachunek (`key`).
-   * `overlap` – wiersze pliku, które już są zapisane na tamtym rachunku; `id` to identyfikator, jaki wiersz dostałby na rachunku z pliku.
-   */
-  conflict?: { key: string; label: string; archived?: string; ops: number; own: number; ownLabel: string; overlap: { row: number; text: string; id: string; onBoth: boolean; /** Dopasowanie do starszego wpisu z inną godziną (inna strefa czasowa) – niepewne. */ shifted?: boolean }[] }
-  /**
-   * #72: rachunek z pliku POWSTAŁ po wyświetleniu pytania (np. import w innej karcie), a wybór z karty wskazywał inny rachunek –
-   * decyzja zapadła na nieaktualnym stanie. `overlap` – wiersze pliku już zapisane na nowo powstałym rachunku (`id` = identyfikator wiersza na nim).
-   */
-  appeared?: { label: string; ops: number; overlap: { row: number; text: string; id: string }[] }
-  /**
-   * #71: dopisanie tego rachunku z pliku do rachunku `key` zostało cofnięte, ale część operacji tam pozostała (pochodzenie niepewne).
-   * Osobny wpis dla każdego takiego rachunku (po kilku cofnięciach może ich być kilka; przy starszym zapisie cofnięć – każdy rachunek
-   * ze zbieżnymi wpisami). `overlap` – wiersze pliku zbieżne z pozostawionymi wpisami, o których jeszcze nie zdecydowano;
-   * zapis gdzie indziej policzyłby je drugi raz.
-   */
-  left?: { key: string; label: string; overlap: { row: number; text: string; id: string }[] }[] }
-export interface ManualTarget { key: string; label: string; /** Dzień ręcznego stanu, jeśli rachunek go ma (YYYY-MM-DD). */ stateAsOf?: string; positions: number; hasHistory: boolean }
-/** Import wstrzymany przed zapisem: plik wskazuje nowy rachunek, a w aplikacji są rachunki dodane ręcznie – użytkownik wybiera cel. */
-export class ImportNeedsAccount extends Error {
-  /**
-   * `seen` – zapamiętane przypisania rachunków z pliku w chwili wyświetlenia pytania (klucz bez wpisu = brak przypisania); karta odsyła je z decyzją (#72).
-   * `existed` – rachunki z pliku, które w tej chwili istniały w aplikacji; pojawienie się innego przed zapisem unieważnia wybór (#72).
-   */
-  constructor(public file: File, public unknown: NewFileAccount[], public manual: ManualTarget[], public seen: Record<string, string | null> = {}, public existed: string[] = [],
-    /** #71: wiersze pliku dla pytanych rachunków jako operacje (na rachunku z pliku) – do porównania wycen przed zapisem; nic nie jest zapisane. */
-    public draft: Tx[] = []) {
-    super(unknown.some(u => u.noNumber) ? 'plik nie podaje numeru rachunku – wskaż rachunek, którego dotyczy'
-      : unknown.some(u => u.appeared) ? 'rachunek z pliku powstał w aplikacji po wyświetleniu pytania – wybierz jeszcze raz, gdzie zapisać operacje'
-      : unknown.some(u => u.conflict) ? 'ten rachunek z pliku był wcześniej dopisywany do innego rachunku – wybierz, gdzie zapisać operacje'
-      : unknown.some(u => u.left) ? 'po cofnięciu dopisania część operacji z tego pliku została na innym rachunku – wybierz, co zrobić ze zbieżnymi wierszami' : `plik wskazuje ${unknown.length === 1 ? 'nowy rachunek' : 'nowe rachunki'} – wybierz, czy to osobny rachunek, czy historia rachunku dodanego ręcznie`)
-  }
-}
 /** #72: w trakcie importu inny import przypisał ten sam rachunek z pliku gdzie indziej. Nic z tego pliku nie zostało zapisane. */
 export class ImportAliasConflict extends Error {
   constructor(public file: File, public account: string, public current: string, public wanted: string) {
@@ -143,8 +98,6 @@ export class ImportAliasConflict extends Error {
     this.name = 'ImportAliasConflict'
   }
 }
-/** Trwałe przekierowania rachunku z pliku na istniejący rachunek (meta 'accountAliases'): ponowny import trafia w to samo miejsce. */
-export type AccountAliases = Record<string, string>
 /**
  * #71 B: decyzje z karty sprzecznego przypisania (meta 'importChoices', w kopii).
  * `aliasKept` – rachunki z pliku, dla których użytkownik potwierdził dopisywanie do innego rachunku, mimo że rachunek z pliku istnieje.
@@ -182,34 +135,6 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
    * zapisują się W TEJ SAMEJ transakcji co operacje, przypisanie i powiązanie – błąd w dowolnym kroku zostawia stan sprzed importu.
    */
   opening?: string[] }
-
-/**
- * #72: bilans otwarcia rachunków `targets` liczony i zapisywany wewnątrz transakcji importu (te same reguły co „Utwórz bilans”:
- * operacje po korektach wpisów, uzgodnienie na chwilę raportu). `made` – rachunki, na których bilans powstał dopiero teraz.
- */
-async function openingInTx(targets: string[]): Promise<{ changed: number; made: string[] }> {
-  let changed = 0
-  const made: string[] = []
-  if (!targets.length) return { changed, made }
-  const edits = await getMeta<Record<string, object>>('txEdits', {})
-  for (const to of [...new Set(targets)]) {
-    const snap = await db.snapshots.get(to)
-    if (!snap) continue
-    // odczyt w pętli: bilans poprzedniego rachunku jest już zapisany
-    const raw = await db.tx.toArray()
-    const tx = bookTx(raw.map(t => (t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } as Tx : t)))
-    const had = raw.some(t => t.account === to && t.source === 'opening')
-    const c = openingChanges(snap, tx, true)
-    const n = c.add.length + c.update.length + c.remove.length
-    if (!n) continue
-    if (c.remove.length) await db.tx.bulkDelete(c.remove)
-    for (const u of c.update) await db.tx.update(u.id, u.changes)
-    for (const t of c.add) if (!(await db.tx.where('extId').equals(t.extId!).count())) await db.tx.add(t)
-    changed += n
-    if (!had) made.push(to)
-  }
-  return { changed, made }
-}
 
 /** Identyfikatory wierszy CSV na rachunkach docelowych: skrót treści z rachunkiem i licznik wystąpień identycznych wierszy (#2 A). */
 function csvIds(rows: CsvRow[], target: (key: string) => string): { account: string; k: number; extId: string; legacy: string; deviceId?: string; deviceLegacy?: string }[] {
@@ -354,43 +279,14 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)
-    if (detectPkoWycena(t)) {
-      const w = parsePkoWycena(t), s = w.snapshot
-      const n = await atomic(async () => {
-        const account = await ensureAccount('PKO', s.number)
-        await saveSnapshot(s)
-        return recordIssues(file.name, 'PKO', account, w.problems)
-      })
-      return `PKO: wycena na ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${s.cash !== undefined ? `, środki ${s.cash.toFixed(2)} PLN` : ''}${issuesNote(n)}`
-    }
-    if (detectPkoRaport(t)) {
-      const r = parsePkoRaport(t)
-      const n = await atomic(async () => {
-        const account = await ensureAccount('PKO', r.number)
-        if (r.days.length) await db.valuations.bulkPut(r.days.map(d => ({ ...d, account })))
-        return recordIssues(file.name, 'PKO', account, r.problems)
-      })
-      return r.days.length
-        ? `PKO: dzienna wycena ${r.from}–${r.to}, ${r.days.length} dni (bez operacji – wpłaty i zakupy są w historii operacji)${issuesNote(n)}`
-        : `PKO: raport wyceny ${r.from}–${r.to} jest pusty (brak danych w tym okresie – rachunek mógł jeszcze nie istnieć)`
-    }
-    if (detectPko(t)) {
-      const s = parsePko(t)
-      await atomic(async () => {
-        await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
-        await saveSnapshot(s)
-      })
-      return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji`
-    }
     const r = recognize({ kind: 'pdf', text: t })
     if (!r) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
-    return r.run({ fileName: file.name, batch: opt.batch })
+    return r.run({ file, ...opt })
   }
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
     const text = await decodeText(file)
-    if (detectPkoOrders(text)) return importPkoOrders(text, file, opt.accounts, opt.opening)
     const recognized = recognize({ kind: 'text', text })
-    if (recognized) return recognized.run({ fileName: file.name, batch: opt.batch })
+    if (recognized) return recognized.run({ file, ...opt })
     const rows = parseCsv(text)
     const batch = hash(text)
     let n = 0, same = 0, warn = 0, skipped = 0, held = 0, opened = 0
@@ -719,48 +615,4 @@ async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases
       if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', merged)
     },
   }
-}
-
-/** PKO „Historia zleceń”: plik nie ma numeru rachunku, więc rachunek wskazuje użytkownik (chyba że te zlecenia już są w aplikacji). */
-async function importPkoOrders(text: string, file: File, decided: AccountAliases = {}, opening: string[] = []): Promise<string> {
-  const f = parsePkoOrders(text)
-  if (!f.tx.length && !f.problems.length) return `PKO (historia zleceń): brak wykonanych zleceń – pominięto ${f.skipped} niewykonanych, nic nie zapisano`
-  const ids = f.tx.map(t => t.extId!)
-  const fileKey = `PKO|zlecenia-${hash(ids.join(',')).slice(0, 6)}`
-  const had = await db.tx.where('extId').anyOf(ids).toArray()
-  const owners = [...new Set(had.map(t => t.account))]
-  if (owners.length > 1) throw new Error('zlecenia z tego pliku są już zapisane na więcej niż jednym rachunku – usuń błędnie dopisane operacje i zaimportuj plik ponownie')
-  const accounts = (await db.accounts.toArray()).filter(a => a.broker === 'PKO' && !a.archived)
-  let account = owners[0] ?? decided[fileKey]
-  if (account && account !== fileKey && !accounts.some(a => a.key === account) && !owners.length) account = undefined as any
-  if (!account) {
-    if (!accounts.length) account = fileKey
-    else {
-      const snaps = new Map((await db.snapshots.toArray()).map(x => [x.account, x]))
-      const targets: ManualTarget[] = []
-      // plik pasuje do rachunku, gdy każdy walor, który po zleceniach powinien zostać, jest w ostatnim stanie w tej samej liczbie
-      const left = Object.entries(f.net).filter(([, q]) => Math.abs(q) > 1e-9)
-      const fits: string[] = []
-      for (const a of accounts) {
-        const sn = snaps.get(a.key)
-        targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 })
-        if (sn && left.length && left.every(([s, q]) => Math.abs(sn.positions.filter(p => p.symbol === s).reduce((x, p) => x + p.quantity, 0) - q) < 1e-6)) fits.push(a.key)
-      }
-      throw new ImportNeedsAccount(file, [{ key: fileKey, broker: 'PKO', number: 'bez numeru (historia zleceń)', rows: f.tx.length, symbols: Object.keys(f.net), noNumber: true, suggest: fits.length === 1 ? fits[0] : undefined }], targets)
-    }
-  }
-  let added = 0, n = 0, opened = 0
-  await atomic(async () => {
-    const have = new Set(had.map(t => t.extId))
-    const fresh = f.tx.filter(t => !have.has(t.extId)).map(t => ({ ...t, account, file: file.name }) as Tx)
-    await assertNotArchived(account, fresh.length)
-    if (account === fileKey) await ensureAccount('PKO', fileKey.slice(4))
-    await db.tx.bulkAdd(fresh)
-    added = fresh.length
-    n = await recordIssues(file.name, 'PKO', account, f.problems, undefined, coverOf([...f.tx.map(t => t.date), ...f.problems.map(p => p.date)]))
-    // #72: uzupełnienie reszty rachunku bilansem otwarcia – razem z operacjami albo wcale
-    if (opening.includes(account)) opened = (await openingInTx([account])).changed
-  })
-  const label = (await db.accounts.get(account))?.label ?? account
-  return `PKO (historia zleceń ${f.from}–${f.to}) → ${label}: ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} zleceń bez wykonania${f.partial ? `, ${f.partial} wykonane częściowo` : ''}. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia${issuesNote(n)}${opened ? '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu' : ''}`
 }

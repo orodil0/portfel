@@ -1,5 +1,5 @@
-import type { ImportProblem, Snapshot, SnapshotPos, Valuation } from '../types'
-import { AMOUNT, plNum, splitQtyPrice } from '../num'
+import type { ImportProblem, Snapshot, SnapshotPos, Valuation } from '../../core/types'
+import { AMOUNT, plNum, splitQtyPrice } from '../../core/num'
 
 /** PKO BP Supermakler – wydruki PDF z serwisu:
  *  „Wycena na dzień” (pozycje + środki) i „Raport wyceny portfela” (dzienna wycena rachunku za okres).
