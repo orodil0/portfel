@@ -1,5 +1,6 @@
 /** Rozpoznawanie tej samej operacji zapisanej wcześniej inaczej: z inną godziną (#52) albo z pliku według własnego mapowania. */
 import type { Tx } from '../core/types'
+import { warsawWall } from '../core/bookDay'
 
 /** Treść operacji bez daty – do rozpoznania tej samej operacji zapisanej z inną godziną (#52). */
 export const contentKey = (t: Pick<Tx, 'account' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency' | 'fee'>) => [t.account, t.type, t.symbol ?? '', t.quantity, t.price, t.amount, t.currency, t.fee].join('|')
@@ -13,7 +14,7 @@ export const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.pars
 /** Wpis z pliku według szablonu aplikacji albo własnego mapowania: identyfikator jest skrótem treści wiersza. */
 export const fromOwnFile = (t: Tx) => t.source === 'csv' && /^csv2?:/.test(t.extId ?? '')
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
-/** Ta sama treść operacji: dzień, typ, walor, ilość, kwota lub cena, waluta. */
+/** Ta sama treść operacji: dzień (czasu polskiego), typ, walor, ilość, kwota lub cena, waluta. */
 export const sameContent = (a: Pick<Tx, 'date' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency'>, b: Pick<Tx, 'date' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency'>) =>
-  a.date.slice(0, 10) === b.date.slice(0, 10) && a.type === b.type && (a.symbol ?? '').trim().toUpperCase() === (b.symbol ?? '').trim().toUpperCase() && a.currency === b.currency
+  warsawWall(a.date).slice(0, 10) === warsawWall(b.date).slice(0, 10) && a.type === b.type && (a.symbol ?? '').trim().toUpperCase() === (b.symbol ?? '').trim().toUpperCase() && a.currency === b.currency
   && near(a.quantity, b.quantity) && ((!!a.amount || !!b.amount) && near(a.amount, b.amount) || (!!a.price || !!b.price) && near(a.price, b.price))

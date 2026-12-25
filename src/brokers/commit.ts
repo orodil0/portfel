@@ -174,6 +174,8 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
         note(p.account, warning(p, `taka sama operacja jest już zapisana z inną godziną (${twin.date.slice(0, 16).replace('T', ' ')} UTC${twin.file ? `, plik ${twin.file}` : ''}) – możliwy wcześniejszy import na urządzeniu w innej strefie czasowej. Nie dopisano jej drugi raz, zapisany wpis nie został zmieniony. Jeśli to osobna operacja, dodaj ją z tej propozycji`))
         continue
       }
+      // zbieżny z operacją z pliku według własnego mapowania: pominięty wcześniejszą decyzją z karty
+      if (passedBefore.has(p.extId)) { overlapSkipped++; continue }
       // #71 B: wiersz już zapisany na rachunku, do którego ten plik był wcześniej dopisywany – bez jawnego potwierdzenia nie zapisujemy go drugi raz
       const skip = route.skip(p.extId)
       if (skip) {
@@ -182,8 +184,6 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
         if (skip !== 'again') note(p.account, warning(p, `taki sam wiersz jest już zapisany na rachunku „${skip}”, do którego ten plik był wcześniej dopisywany – pominięty. Jeśli to osobna operacja, dodaj ją z tej propozycji`))
         continue
       }
-      // zbieżny z operacją z pliku według własnego mapowania: pominięty teraz albo wcześniejszą decyzją
-      if (passedBefore.has(p.extId)) { overlapSkipped++; continue }
       const twinOwn = overlap.get(p.i)
       if (twinOwn && !apart.has(p.extId)) {
         overlapSkipped++; passedNow.push(p.extId)
