@@ -244,3 +244,27 @@ describe('#240: kopia starsza (bez odcisku) i nowa (z odciskiem) po przywróceni
     expect(await whole()).toEqual([['ignored', 'undefined'], ['open', 'string']])
   })
 })
+
+describe('#240 C: nieczytelne pliki o tej samej nazwie, rozmiarze i dacie', () => {
+  const broken = () => ({ name: FILE, size: 77, lastModified: 5, arrayBuffer: async () => { throw new Error('nieczytelny') } }) as unknown as File
+  const fail = () => recordFileFailure(broken(), 'nie da się odczytać')
+
+  it('pominięta sprawa nie ukrywa drugiego pliku: powstaje osobna, otwarta, ze wskazaniem wcześniejszej', async () => {
+    await fail()
+    const [first] = await all()
+    await db.issues.update(first.id!, { status: 'ignored' })
+    await fail()
+    const rows = await all()
+    expect(rows.map(i => i.status)).toEqual(['ignored', 'open'])
+    expect(rows[1].maybe).toBe(first.key)
+    expect(rows[1].key).not.toBe(first.key)
+  })
+  it('dwie otwarte zostają dwiema, a trzeci plik dostaje własny wpis; poprawka nie zamyka żadnej sama', async () => {
+    await fail(); await fail(); await fail()
+    const rows = await all()
+    expect(new Set(rows.map(i => i.key)).size).toBe(3)
+    expect(rows.slice(1).map(i => i.maybe)).toEqual([rows[0].key, rows[0].key])
+    expect(await closeWholeFile({ file: FILE, print: 'x77-5' })).toBe(true)
+    expect(await statuses()).toEqual(['open', 'open', 'open'])
+  })
+})

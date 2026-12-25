@@ -309,7 +309,8 @@ async function aThenB(page: P, seed: Parameters<typeof start>[1] = {}) {
 const settled = async (page: P, states: string[], cards: number, tx: number) => {
   await expect.poll(() => wholeFile(page)).toEqual(states)
   await expect(page.locator('[data-row-fail]')).toHaveCount(cards)
-  expect(await read(page, 'tx')).toHaveLength(tx)
+  // karta znika już na początku importu poprawki, więc na operacje trzeba poczekać osobno
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(tx)
   await page.reload()
   expect(await wholeFile(page)).toEqual(states)
 }
@@ -718,4 +719,34 @@ test('#246: błąd po wyborze rachunku i nieudany zapis – najpierw historia tr
   await page.reload()
   expect(await issueFiles(page)).toEqual([])
   expect(await read(page, 'tx')).toHaveLength(0)
+})
+
+test('#240 C: dwa nieczytelne pliki pod tą samą nazwą – dwie sprawy; użytkownik wybiera „ta sama” albo „nowa”, także po odświeżeniu', async ({ page }) => {
+  await start(page, DATA)
+  // nieczytelność wymuszona: odczyt pliku o tej nazwie kończy się błędem, a data zmiany jest stała
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer
+    File.prototype.arrayBuffer = function () { return this.name === 'zly.csv' ? Promise.reject(new Error('nieczytelny')) : read.call(this) }
+    Object.defineProperty(File.prototype, 'lastModified', { get: () => 0, configurable: true })
+  })
+  const bad = { name: 'zly.csv', text: 'x;y\n1;2\n' }
+  await importFiles(page, [bad])
+  await tab(page, /Transakcje/)
+  await page.locator('.issue').getByRole('button', { name: 'Pomiń' }).click()
+  await expect.poll(() => wholeFile(page)).toEqual(['ignored'])
+  await importFiles(page, [bad])
+  await expect.poll(() => wholeFile(page)).toEqual(['ignored', 'open'])
+  await tab(page, /Transakcje/)
+  await expect(page.locator('[data-maybe]')).toContainText('nie da się potwierdzić')
+  await page.getByRole('button', { name: 'To ta sama sprawa' }).click()
+  await expect.poll(() => wholeFile(page)).toEqual(['ignored'])
+  await importFiles(page, [bad])
+  await tab(page, /Transakcje/)
+  await page.getByRole('button', { name: 'To nowa sprawa' }).click()
+  await expect(page.locator('[data-maybe]')).toHaveCount(0)
+  await page.reload()
+  await tab(page, /Transakcje/)
+  await expect(page.getByRole('heading', { name: 'Do poprawy (1)' })).toBeVisible()
+  await expect(page.locator('[data-maybe]')).toHaveCount(0)
+  expect(await wholeFile(page)).toEqual(['ignored', 'open'])
 })

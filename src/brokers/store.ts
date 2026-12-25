@@ -4,7 +4,7 @@ import { openingChanges } from '../core/opening'
 import { bookTx } from '../core/bookDay'
 import { safeEdit } from '../core/validate'
 import { rowProposal } from '../core/issues'
-import { resolvedByReimport, reimportClose, closedByReimport, type Cover } from '../core/issueClose'
+import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
 
 /** Zapis do bazy wspólny dla modułów domów maklerskich. */
 
@@ -42,7 +42,18 @@ export async function recordIssues(file: string, broker: string, account: string
   await db.transaction('rw', db.issues, async () => {
     const keys = new Set<string>()
     for (const p of probs) {
-      const k = key(p); keys.add(k)
+      let k = key(p), maybe: string | undefined
+      // #240 C: nieczytelny plik o tej samej nazwie, rozmiarze i dacie dostaje własną sprawę – czy to ta sama, rozstrzyga użytkownik
+      if (isFallbackPrint(p.print)) {
+        const twins = (await db.issues.where('key').startsWith(k).toArray()).filter(i => i.key === k || i.key.startsWith(`${k}:`))
+        if (twins.length) {
+          maybe = twins.filter(i => !i.maybe).sort((a, b) => a.id! - b.id!).at(-1)?.key
+          let n = 2
+          while (twins.some(i => i.key === `${k}:${n}`)) n++
+          k = `${k}:${n}`
+        }
+      }
+      keys.add(k)
       const old = await db.issues.where('key').equals(k).first()
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
       // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
@@ -50,7 +61,7 @@ export async function recordIssues(file: string, broker: string, account: string
       const autoClosed = !!old && ((old.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)) || closedByReimport(old))
       const status = old && !changed && !autoClosed ? old.status : 'open'
       const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
-      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
+      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(maybe ? { maybe } : {}), ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
     // 05/#230: błąd wiersza, którego ponowny import pliku o tej nazwie na tym rachunku już nie zgłasza, zamyka się sam – o ile plik obejmuje datę wiersza
