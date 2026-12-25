@@ -68,7 +68,8 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
   if (draft.nothing !== undefined) return draft.nothing
   const { file } = ctx
   const rows = draft.rows, content = draft.idsFrom === 'content', batch = draft.print ?? ''
-  const mainKey = keyOf(draft.accounts[0])
+  // plik bez żadnego wiersza nie wskazuje rachunku: nie ma wtedy raportu, kontroli ani zastąpienia
+  const mainKey = draft.accounts.length ? keyOf(draft.accounts[0]) : ''
   const route: Routing = draft.routing === 'file' ? ownAccount
     : draft.routing === 'ask' ? await routeAccounts(file, draft, ctx.accounts, ctx.distinct, ctx.seen, ctx.existed)
     : await routeNoNumber(file, draft, draft.routing.noNumber, ctx.accounts)
@@ -78,7 +79,7 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
   await atomic(async () => {
     await route.verify?.()
     // Zastąpienie zapisanej historii: ocena i zgoda na stanie bazy z chwili zapisu (#8, #50).
-    if (draft.replace) {
+    if (draft.replace && main) {
       const old = (await db.tx.where('account').equals(main).toArray()).filter(t => draft.replace!.old(t)).sort((x, y) => x.id! - y.id!)
       const rawRows = await db.raw.where('account').equals(main).toArray()
       const a = draft.replace.assess(old, rawRows, ctx.force)
@@ -191,7 +192,7 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
       }
       const redirected = draft.routing === 'ask' && p.account !== p.r.account
       fresh.push({ ...p.r.tx, account: p.account, ...draft.stamp, extId: p.extId, ...(redirected ? { origin: p.r.account, ...(batch ? { linked: batch } : {}) } : {}) } as Tx)
-      if (p.r.whenAdded) note(p.account, { ...p.r.whenAdded, extId: p.extId })
+      if (p.r.whenAdded) note(p.account, { ...p.r.whenAdded, extId: p.extId, raw: p.r.whenAdded.raw + (p.k > 1 ? ` (wystąpienie ${p.k})` : '') })
       perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
     }
     // #73: rachunek w archiwum nie przyjmuje nowych operacji
@@ -216,17 +217,17 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
     await db.tx.bulkAdd(fresh)
     out.added = fresh.length
     out.skipped += overlapSkipped
-    if (draft.after) for (const u of draft.after(await db.tx.where('account').equals(main).toArray())) await db.tx.update(u.id, u.changes)
+    if (draft.after && main) for (const u of draft.after(await db.tx.where('account').equals(main).toArray())) await db.tx.update(u.id, u.changes)
     // Ustawienia, raport, ceny, wyceny i rejestr różnic zapisują się w tej samej transakcji co operacje (#8): wyjątek w którymkolwiek
     // kroku wycofuje wszystko, także usunięcie starej historii.
     for (const [k, v] of Object.entries(draft.meta ?? {})) await setMeta(k, v)
-    if (draft.snapshot) await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main })
+    if (draft.snapshot && main) await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main })
     for (const p of draft.prices ?? []) await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source)
-    if (draft.valuations?.length) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))
-    out.state = await stateOf(main, !!draft.check?.needsTx, !!ctx.batch)
+    if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))
+    if (main) out.state = await stateOf(main, !!draft.check?.needsTx, !!ctx.batch)
     out.check = draft.check?.run(out.state)
     // Rejestr: uwagi do wierszy na ich rachunkach; problemy pliku i różnice z raportem na rachunku głównym.
-    if ((draft.problems || out.check) && !probs.has(main)) probs.set(main, [])
+    if (main && (draft.problems || out.check) && !probs.has(main)) probs.set(main, [])
     for (const [account, list] of probs) {
       const mine = account === main
       const all = [...list, ...(mine ? [...(draft.problems?.rows ?? []), ...(out.check?.problems ?? [])] : [])]
@@ -247,7 +248,7 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
       const mark = (l: { from: string; to: string }) => o.made.includes(l.to) && route.moved.some(([f, t]) => f === l.from && t === l.to)
       if (links.some(mark)) await setMeta('importLinks', links.map(l => (mark(l) ? { ...l, opening: true } : l)))
     }
-    out.label = (await db.accounts.get(main))?.label ?? main
+    if (main && draft.routing !== 'file' && draft.routing !== 'ask') out.label = (await db.accounts.get(main))?.label ?? main
   })
   if (draft.check?.deferred && ctx.batch) ctx.batch.defer(main, file.name, draft.check.deferred)
   return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej z pliku CSV` : '')

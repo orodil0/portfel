@@ -119,8 +119,9 @@ export interface Outcome {
   held: number
   /** Liczba spraw zapisanych w rejestrze „Do poprawy”. */
   issues: number
-  /** Rachunek docelowy pierwszego rachunku z pliku i jego nazwa. */
+  /** Rachunek docelowy pierwszego rachunku z pliku. */
   account: string
+  /** Nazwa rachunku wskazanego dla pliku bez numeru rachunku; w pozostałych przypadkach klucz rachunku. */
   label: string
   /** Dopisek o dopisaniu do innego rachunku. */
   note: string
