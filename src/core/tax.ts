@@ -251,7 +251,8 @@ export class TaxEngine {
    * o najwyższej stawce pobrania (to ją broker koryguje), przy równej stawce – ostatniej; gdy żadna wcześniejsza nie pokrywa zwrotu,
    * najbliższej późniejszej z tego samego roku. Podatek wypłaty nigdy nie spada poniżej zera, a zwrot bez pokrycia zostaje sprawą
    * do wyjaśnienia. Ponowne pobranie z dnia zwrotu (storno + nowa kwota) idzie do tej samej wypłaty, chyba że tego dnia jest dywidenda.
-   * Zwrot, którego nie pokrywa żadna wypłata, najpierw znosi pobrania z tego samego dnia (pobrano, zwrócono, pobrano mniej).
+   * Pełne storno – zwrot równy pobraniu z tego samego dnia – znosi to pobranie, zanim szukamy wypłaty. Zwrot częściowy, którego nie pokrywa
+   * żadna wypłata, pomniejsza pobrania z tego samego dnia.
    *
    * Storno dywidendy (kwota ujemna) zmniejsza wcześniejszą wypłatę: najpierw o tej samej kwocie brutto, potem ostatnią, która je pokrywa;
    * gdy takiej nie ma, liczy się w dniu zaksięgowania jak dotąd.
@@ -301,7 +302,13 @@ export class TaxEngine {
       // pobrania z dnia zwrotu: kwoty zmienne, bo zwrot bez pokrycia w wypłatach najpierw znosi pobranie z tego samego dnia
       const taken = g.filter(x => !isRefund(x)).map(w => ({ w, ccy: -w.amount, pln: -w.pln }))
       let last: DivPayout | undefined
+      // pełne storno: zwrot równy pobraniu z tego samego dnia znosi je, zanim szukamy wypłaty (inaczej trafiłby do wcześniejszej wypłaty o tej samej kwocie podatku)
+      const voided = new Set<CashEv>()
       for (const w of g.filter(isRefund)) {
+        const twin = taken.find(t => t.ccy > CCY_EPS && Math.abs(t.ccy - w.amount) < CCY_EPS)
+        if (twin) { twin.ccy = 0; twin.pln = 0; voided.add(w) }
+      }
+      for (const w of g.filter(x => isRefund(x) && !voided.has(x))) {
         const covers = (p: DivPayout) => p.whtCcy >= w.amount - CCY_EPS
         const rate = (p: DivPayout) => p.whtCcy / Math.max(p.grossCcy, CCY_EPS)
         const earlier = list.filter(p => p.day <= day && covers(p)).sort((a, b) => rate(b) - rate(a) || b.day.localeCompare(a.day))

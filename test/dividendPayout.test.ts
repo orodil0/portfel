@@ -104,6 +104,29 @@ describe('zwroty i storna (odbiór PR): podatek wypłaty nigdy ujemny, dopłata 
     expect(e.dividends(2026)[0].due).toBe(19)
     expect(e.dividendIssues(2026).map(i => [i.kind, i.amount])).toEqual([['podatek bez dywidendy', 15]])
   })
+  it('pełne storno w dniu drugiej wypłaty nie rusza podatku wcześniejszej wypłaty o tej samej kwocie: 4 + 4 = 8 zł', () => {
+    expect(total([div('2026-03-02', 100), wht('2026-03-02', 15), div('2026-06-02T10:00:00', 100), wht('2026-06-02T10:00:01', 15), wht('2026-06-02T10:00:02', -15), wht('2026-06-02T10:00:03', 15)])).toBe(8)
+    expect(total([div('2026-03-02', 100), wht('2026-03-02', 30), div('2026-06-02T10:00:00', 100), wht('2026-06-02T10:00:01', 30), wht('2026-06-02T10:00:02', -30), wht('2026-06-02T10:00:03', 15)])).toBe(4)
+  })
+  it('losowe historie: para „pobranie + pełne storno” dopisana w dowolnym dniu z operacją podatku albo dywidendy nie zmienia dopłaty; dopłata nigdy ponad 19% brutto', () => {
+    let seed = 20261225
+    const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648
+    const pick = <T,>(a: T[]) => a[Math.floor(rnd() * a.length)]
+    for (let n = 0; n < 400; n++) {
+      const tx: Tx[] = [], days: string[] = []
+      for (let m = 2; m <= 11; m += 1 + Math.floor(rnd() * 3)) {
+        const day = `2026-${String(m).padStart(2, '0')}-10`
+        days.push(day); tx.push(div(`${day}T10:00:00`, 100))
+        const taken = pick([0, 15, 15, 30])
+        if (taken) tx.push(wht(`${day}T10:00:01`, taken))
+      }
+      const base = total(tx), gross = engine(tx).dividends(2026)[0].gross
+      expect(base, `historia ${n}`).toBeLessThanOrEqual(+(0.19 * gross).toFixed(2))
+      const day = pick(days), x = pick([15, 30, 7.5])
+      const more = [...tx, wht(`${day}T11:00:00`, x), wht(`${day}T11:00:01`, -x)]
+      expect(total(more), `historia ${n} z parą ${x} w dniu ${day}`).toBe(base)
+    }
+  })
   it('storno dywidendy bez wcześniejszej wypłaty liczy się w swoim dniu (jak dotąd)', () => {
     expect(engine([div('2026-03-02', 100), div('2026-03-02', -40)]).dividends(2026)[0]).toMatchObject({ gross: 60, due: 60 * 0.19 })
   })
