@@ -13,7 +13,7 @@
 import type { Table } from 'dexie'
 import { db, getMeta, setMeta } from './db'
 import { buildModel, editTx, readModelData, type ModelData } from './model'
-import { qtyAfter, txOrder } from './core/lots'
+import { qtyAfter, sortTx } from './core/lots'
 import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 import { undoneAfter, type UndoneMap } from './core/undone'
 import { UNDONE_KEY } from './importLink'
@@ -224,7 +224,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const edits = await getMeta<Record<string, unknown>>('txEdits', {})
     const accounts = [...new Set([...pairs].map(k => k.split('\n')[0]!))]
     const left = (await db.tx.where('account').anyOf(accounts).toArray()).filter(t => !gone.has(t.id!)).map(t => txBack.get(t.id!) ?? t)
-    const booked = editTx(left, { settings: { txEdits: edits } }).sort(txOrder)
+    const booked = sortTx(editTx(left, { settings: { txEdits: edits } }))
     for (const k of [...pairs].sort()) {
       const [key, symbol] = k.split('\n') as [string, string]
       const q = booked.filter(t => t.account === key && t.symbol === symbol).reduce((s, t) => qtyAfter(s, t), 0)

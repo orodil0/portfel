@@ -1,4 +1,4 @@
-import { qtyAfter, txOrder } from './core/lots'
+import { qtyAfter, sortTx } from './core/lots'
 import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { instrumentFacts, type Instruments } from './core/instruments'
@@ -79,7 +79,7 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
     return items
   }
   const cash = new Map<string, number>(), qty = new Map<string, number>()
-  for (const t of [...mine].sort(txOrder)) { // kolejność ma znaczenie przy podziale akcji
+  for (const t of sortTx([...mine])) { // kolejność ma znaczenie przy podziale akcji
     if (t.type === 'BUY' || t.type === 'SELL') {
       qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
       if (t.source !== 'opening') cash.set(t.currency, (cash.get(t.currency) ?? 0) + (t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee))
@@ -205,7 +205,7 @@ export function reconcile(m: Model): ReconRow[] {
   const rows: ReconRow[] = []
   // #70: historia sortowana raz i dzielona na rachunki – zamiast sortowania całości dla każdego raportu
   const ledger = new Map<string, Tx[]>()
-  if (m.snapshots.some(s => !reportOnly.has(s.account))) for (const t of [...m.tx].sort(txOrder)) (ledger.get(t.account) ?? ledger.set(t.account, []).get(t.account)!).push(t)
+  if (m.snapshots.some(s => !reportOnly.has(s.account))) for (const t of sortTx([...m.tx])) (ledger.get(t.account) ?? ledger.set(t.account, []).get(t.account)!).push(t)
   for (const s of m.snapshots) {
     if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
     const label = m.engine.label(s.account)

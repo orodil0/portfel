@@ -8,7 +8,7 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
-import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
+import { addLot, lotIdOf, takeLots, type Lot, splitLots, sortTx } from './lots'
 import type { FX } from './fx'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
@@ -114,13 +114,13 @@ export class TaxEngine {
   }
 
   /** Zakupy, sprzedaże i podziały w kolejności księgowania – do odtworzenia liczby sztuk na dany dzień. */
-  trades(): Tx[] { return this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT').sort(txOrder) }
+  trades(): Tx[] { return sortTx(this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT')) }
   wrapper = (acc: string) => this.accounts.get(acc)?.wrapper ?? 'Zwykły'
   label = (acc: string) => this.accounts.get(acc)?.label?.trim() || acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]
 
   private run() {
-    const tx = [...this.tx].sort(txOrder) // wspólna kolejność i księga partii z wykresem wartości (#63)
+    const tx = sortTx([...this.tx]) // wspólna kolejność i księga partii z wykresem wartości (#63)
     for (const r of tx) {
       const key = `${r.account}§${r.symbol}`
       if (r.name && r.symbol) this.names.set(r.symbol, r.name)
