@@ -35,6 +35,12 @@ async function routeNoNumber(file: File, draft: Draft, hint: { label: string; ne
   const owners = async () => [...new Set((await db.tx.where('extId').anyOf(ids).toArray()).map(t => t.account))]
   const own = await owners()
   if (own.length > 1) throw new Error('zlecenia z tego pliku są już zapisane na więcej niż jednym rachunku – usuń błędnie dopisane operacje i zaimportuj plik ponownie')
+  // #265: odpowiedź użytkownika sprzeczna z rachunkiem, na którym te zlecenia już są (zapisane po wyświetleniu pytania) – nic nie zapisujemy
+  const chosen = decided[fileKey]
+  if (chosen && own.length && own[0] !== chosen) {
+    const name = async (k: string) => (await db.accounts.get(k))?.label
+    throw new Error(`zlecenia z tego pliku są już zapisane na rachunku „${await name(own[0]!) ?? own[0]}”, a wybrano ${chosen === fileKey ? 'nowy, osobny rachunek' : `rachunek „${await name(chosen) ?? chosen}”`}. Nic nie zapisano – zaimportuj plik ponownie`)
+  }
   const accounts = (await db.accounts.toArray()).filter(a => a.broker === fa.broker && !a.archived)
   let account: string | undefined = own[0] ?? decided[fileKey]
   if (account && account !== fileKey && !accounts.some(a => a.key === account) && !own.length) account = undefined
@@ -135,6 +141,8 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       const t = match(p)
       if (t) overlap.set(p.i, t)
     }
+    // #268: odpowiedź sprawdzamy także wtedy, gdy zbieżnych już nie ma – dotyczyła innego stanu danych
+    if (ctx.overlap && !overlap.size) throw new Error('dane zmieniły się od wyświetlenia pytania o zbieżne operacje – żadnej już nie ma. Nic nie zapisano – zaimportuj plik jeszcze raz (tym razem bez pytania)')
     if (overlap.size) {
       const list: OverlapRow[] = [...overlap].map(([i, t]) => ({ row: plan[i].line, id: plan[i].extId, text: rowLine(rows[i]), stored: `${t.date.slice(0, 10)}${t.file ? `, plik ${t.file}` : ''}` }))
       const print = hash([...overlap].map(([i, t]) => `${plan[i].extId}\n${t.id}\n${t.extId}`).join('\n'))
@@ -198,7 +206,8 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       const twinOwn = overlap.get(p.i)
       if (twinOwn && !apart.has(p.extId)) {
         overlapSkipped++; passedNow.push(p.extId)
-        note(p.account, warning(p, `taka sama operacja jest już zapisana z pliku CSV${twinOwn.file ? ` (${twinOwn.file})` : ''} – pominięta. Jeśli to osobna operacja, dodaj ją z tej propozycji`))
+        // #269: dwa zlecenia o tej samej treści, ale różnych identyfikatorach domu, to dwie sprawy
+        note(p.account, { ...(content ? {} : { opId: p.extId }), ...warning(p, `taka sama operacja jest już zapisana z pliku CSV${twinOwn.file ? ` (${twinOwn.file})` : ''} – pominięta. Jeśli to osobna operacja, dodaj ją z tej propozycji`) })
         continue
       }
       const redirected = draft.routing === 'ask' && p.account !== p.r.account

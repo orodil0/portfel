@@ -39,7 +39,7 @@ const AUTO_FIXED = 'uzgodnione z raportem'
 export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null, kind?: string) {
   const at = new Date().toISOString()
   // #240: sprawa „cały plik” ma w kluczu odcisk zawartości – inny błędny plik o tej samej nazwie to osobna sprawa z własną decyzją
-  const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}${p.print ? `:${p.print}` : ''}`
+  const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}${p.print ? `:${p.print}` : ''}${p.opId ? `:${p.opId}` : ''}`
   await db.transaction('rw', db.issues, async () => {
     const keys = new Set<string>()
     for (const p of probs) {
@@ -55,7 +55,9 @@ export async function recordIssues(file: string, broker: string, account: string
         }
       }
       keys.add(k)
-      const old = await db.issues.where('key').equals(k).first()
+      let old = await db.issues.where('key').equals(k).first()
+      // #269: sprawa tej samej operacji zapisana przed dołączeniem identyfikatora do klucza – przejmujemy ją razem z decyzją
+      if (!old && p.opId) old = (await db.issues.where('key').equals(key({ ...p, opId: undefined })).toArray()).find(i => i.proposal?.extId === p.opId)
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
       // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
       // #230: to samo dotyczy błędu wiersza albo całego pliku zamkniętego samoczynnie przez ponowny import

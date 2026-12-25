@@ -121,6 +121,8 @@ export interface ImportProblem {
   print?: string
   /** Operacja dodana warunkowo (dla level = 'warning'). */
   extId?: string
+  /** #269: identyfikator operacji u brokera, gdy sam wiersz nie odróżnia dwóch spraw. */
+  opId?: string
   /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */
   proposal?: Omit<Tx, 'id' | 'account'> & { label: string }
 }
