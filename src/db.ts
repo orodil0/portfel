@@ -174,7 +174,8 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
       await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !(KEEP_SETTINGS_IF_ABSENT.includes(k) && !(k in chk.settings!))))
       await target.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))
     } else {
-      if (opt.v1Settings === 'defaults') await target.meta.bulkDelete(SETTINGS_KEYS)
+      // zapamiętane schematy mapowania nie są „ustawieniem domyślnym” – kopia bez nich nie może ich skasować
+      if (opt.v1Settings === 'defaults') await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !KEEP_SETTINGS_IF_ABSENT.includes(k)))
       await target.meta.put({ key: 'settingsUnconfirmed', value: true })
     }
   })
