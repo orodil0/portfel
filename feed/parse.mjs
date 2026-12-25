@@ -105,12 +105,15 @@ export function dropSpikes(points, splits = [], safe = new Set()) {
  * Dwóch i więcej takich dni z rzędu ta reguła nie wykrywa.
  */
 export const FX_JUMP = 1.05
+/** Sąsiad dalej niż tyle dni kalendarzowych (weekend i święta) to luka w historii – przez miesiące kurs mógł naprawdę tyle urosnąć. */
+export const FX_MAX_GAP_DAYS = 5
+const near = (a, b) => Math.abs(Date.parse(b) - Date.parse(a)) <= FX_MAX_GAP_DAYS * 864e5
 const FX_TOL = 0.03, FX_TOL_LAST = 0.02, FX_NEIGHBOURS = 0.08
 export async function dropCurrencyMix(points, rateOf, splits = [], safe = new Set()) {
   const out = []
   for (const [i, p] of points.entries()) {
     const prev = out.at(-1), next = points[i + 1]
-    const calm = prev && !safe.has(p.date) && !splits.some(s => s.date > prev.date && s.date <= (next ?? p).date)
+    const calm = prev && near(prev.date, p.date) && (!next || near(p.date, next.date)) && !safe.has(p.date) && !splits.some(s => s.date > prev.date && s.date <= (next ?? p).date)
       && p.value / prev.value >= FX_JUMP && (!next || (p.value / next.value >= FX_JUMP && Math.abs(next.value / prev.value - 1) <= FX_NEIGHBOURS))
     if (calm) {
       const rate = await rateOf(p.date)
