@@ -87,9 +87,10 @@ const far = (v, ref) => ref > 0 && v > 0 && (v / ref >= SPIKE ? 1 : v / ref <= 1
  * sąsiada, więc po takim skoku czeka na potwierdzenie następnym – prawdziwy ruch wejdzie wtedy z kolejnym pobraniem.
  * Punkt przy zgłoszonym podziale akcji zostaje; prawdziwy podział to zresztą trwała zmiana poziomu, nie wyskok.
  */
-export function dropSpikes(points, splits = []) {
+export function dropSpikes(points, splits = [], safe = new Set()) {
   const out = []
   points.forEach((p, i) => {
+    if (safe.has(p.date)) { out.push(p); return }
     const prev = out.at(-1), next = points[i + 1]
     const a = prev && !splits.some(s => s.date > prev.date && s.date <= (next ?? p).date) && far(p.value, prev.value)
     if (!a || (next && far(p.value, next.value) !== a)) out.push(p)
@@ -139,4 +140,30 @@ export function backfillRange(earliest, target, chunkDays) {
 export function expandList(list) {
   return Object.entries(list.symbols ?? {}).map(([key, label]) => ({ id: key + (list.suffix ?? ''), label, kind: list.kind === 'akcja' ? 'akcja' : 'inne', currency: list.currency,
     strictCurrency: true, sources: [{ yahoo: list.yahoo?.[key] ?? key + (list.suffix ?? '') }] }))
+}
+
+/** Typy archiwum GPW dla ETF i ETC (układ tabeli jak dla akcji). Bierzemy z nich tylko walory wpisane w symbols.json. */
+export const GPW_ETF_TYPES = [241, 560]
+
+/**
+ * Które punkty z archiwum GPW wolno dołączyć do zapisanej serii. Archiwum podaje kurs bez korekty o podziały, a Yahoo po korekcie,
+ * więc odpadają dni sprzed ostatniego znanego podziału oraz niezgłoszonego: co najmniej SPLIT_RUN kolejnych porównywalnych sesji,
+ * w których kursy różnią się dokładnie całkowitą krotność (≥2). Kurs w obcej walucie zmienia się z dnia na dzień, więc tego warunku
+ * nie spełnia – wtedy rozstrzyga GPW.
+ */
+export const SPLIT_RUN = 5
+export function gpwUsable(points, stored = [], splits = []) {
+  const old = new Map(stored.map(p => [p.date, p.value]))
+  const lastSplit = splits.map(s => s.date).sort().at(-1) ?? ''
+  const factor = r => { const n = Math.round(r); return n >= 2 && Math.abs(r - n) / n < 0.002 ? n : 0 }
+  let cut = '', run = 0, prev = 0
+  for (const p of points) {
+    const v = old.get(p.date)
+    if (!(v > 0 && p.value > 0)) continue
+    const f = factor(p.value / v) || -factor(v / p.value)
+    run = f && f === prev ? run + 1 : f ? 1 : 0
+    prev = f
+    if (run >= SPLIT_RUN) cut = p.date
+  }
+  return points.filter(p => p.date > cut && p.date >= lastSplit)
 }

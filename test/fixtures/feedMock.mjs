@@ -2,6 +2,11 @@
 const sc = JSON.parse(process.env.FEED_MOCK ?? '{}')
 globalThis.fetch = async url => {
   const u = String(url)
+  if (u.includes('gpw.pl') && sc.gpwEtf) { // { "241": { "RRRR-MM-DD": [[nazwa, kurs]] } }
+    const q = new URL(u).searchParams, [d, m, y] = q.get('date').split('-')
+    const rows = sc.gpwEtf[q.get('type')]?.[`${y}-${m}-${d}`] ?? sc.gpwEtf[q.get('type')]?.['*'] ?? []
+    return new Response(`<table><tbody>${rows.map(([n, v]) => `<tr><td>${n}</td><td>PLN</td><td></td><td></td><td></td><td>${String(v).replace('.', ',')}</td></tr>`).join('')}</tbody></table>`, { status: 200 })
+  }
   if (u.includes('gpw.pl')) { if (sc.gpwEmpty) return new Response('<html><body></body></html>', { status: 200 }); throw new TypeError('fetch failed') } // archiwum GPW niedostępne albo puste
   if (u.includes('fred.stlouisfed.org')) {
     if (sc.fredDown) throw new TypeError('fetch failed')

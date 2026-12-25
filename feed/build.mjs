@@ -2,7 +2,7 @@
 // Buduje dzienny plik notowań: public/data/q/<id>.json + public/data/q/index.json.
 // Uruchamiany przez GitHub Actions po sesji. Użycie: node feed/build.mjs [--out dir] [--days 400]
 import { mkdir, readFile, writeFile, readdir, appendFile } from 'node:fs/promises'
-import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, dropSpikes, keepStored, flatRun, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
+import { validPoint, seriesProblem, expandList, parseGpwArchive, parseFredCsv, parseYahoo, mergeSeries, mergeSplits, dropSpikes, keepStored, flatRun, gpwUsable, GPW_ETF_TYPES, sameMethod, PRICE_METHOD, weekdays, slug, backfillRange } from './parse.mjs'
 
 const arg = (k, d) => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : d }
 const OUT = arg('--out', 'public/data/q'), DAYS = Number(arg('--days', 400)), REFRESH = 7
@@ -22,14 +22,16 @@ for (const f of await readdir(OUT).catch(() => [])) if (f.endsWith('.json') && f
   const j = JSON.parse(await readFile(`${OUT}/${f}`, 'utf8'))
   const all = (j.p ?? []).map(([date, value]) => ({ date, value })), splits = (j.splits ?? []).map(([date, ratio]) => ({ date, ratio }))
   // błędne wyskoki i zamrożone kursy zdarzają się w Yahoo; archiwum GPW i FRED to dane u źródła, ich nie poprawiamy
-  const points = String(j.source).includes('Yahoo') ? dropSpikes(all.filter(validPoint), splits) : all.filter(validPoint)
+  // `gpw` – dni, których kurs pochodzi z archiwum GPW (ETF i ETC): tych punktów nie poprawiamy
+  const points = String(j.source).includes('Yahoo') ? dropSpikes(all.filter(validPoint), splits, new Set(j.gpw)) : all.filter(validPoint)
   // kopia z niepoprawnymi punktami (np. null po dawnej błędnej odpowiedzi źródła): punkty odpadają, a plik zostanie zapisany na nowo
   existing[f.slice(0, -5)] = { ...j, points, dirty: points.length !== all.length, splits }
 }
 
 // 1) GPW: akcje (type=10) i indeksy (type=1). Pełna historia tylko przy pierwszym uruchomieniu, potem ostatnie dni.
-const haveGpw = Object.values(existing).some(s => s.source === 'GPW')
-const gpwEarliest = Object.values(existing).filter(s => s.source === 'GPW').map(s => s.points[0]?.date).filter(Boolean).sort()[0]
+const fromStocks = s => s.source === 'GPW' && !s.gpwSince
+const haveGpw = Object.values(existing).some(fromStocks)
+const gpwEarliest = Object.values(existing).filter(fromStocks).map(s => s.points[0]?.date).filter(Boolean).sort()[0]
 const back = haveGpw ? backfillRange(gpwEarliest, BACK_TO, BACK_CHUNK) : null
 const gpwDays = [...(back ? weekdays(back.from, back.to) : []), ...weekdays(haveGpw ? iso(new Date(Date.now() - REFRESH * 864e5)) : start, today)]
 if (back) log(`GPW: dociągam historię ${back.from} – ${back.to}`)
@@ -53,6 +55,41 @@ for (const day of gpwDays) {
 }
 log(`GPW: ${gpwDays.length} dni, ${Object.keys(gpw).length} instrumentów, błędów ${gpwErr}`)
 
+// 1b) ETF i ETC z GPW: tylko walory .WA z symbols.json. Archiwum jest u źródła, więc ma pierwszeństwo przed Yahoo.
+// Historia dociąga się porcjami wstecz (`gpwSince` w pliku serii = od którego dnia archiwum zostało już sprawdzone).
+const listed = (cfg.lists ?? []).flatMap(expandList)
+const wanted = new Set([...cfg.extra, ...listed].map(e => e.id).filter(id => id.endsWith('.WA') && !gpw[id]))
+const etf = {}
+let etfSince, etfErr = 0
+if (wanted.size) {
+  const known = [...wanted].map(id => existing[slug(id)]).filter(s => s?.points?.length)
+  const since = known.length && known.every(s => s.gpwSince) ? known.map(s => s.gpwSince).sort().at(-1) : undefined
+  const older = backfillRange(since ?? iso(new Date(Date.now() + 864e5)), BACK_TO, BACK_CHUNK)
+  const days = [...new Set([...(older ? weekdays(older.from, older.to) : []), ...(since ? weekdays(iso(new Date(Date.now() - REFRESH * 864e5)), today) : [])])]
+  let olderErr = 0, olderRows = 0
+  for (const day of days) {
+    const [y, m, d] = day.split('-')
+    for (const type of GPW_ETF_TYPES) {
+      try {
+        const r = await fetch(`https://www.gpw.pl/archiwum-notowan?fetch=0&type=${type}&instrument=&date=${d}-${m}-${y}&show_x=Poka%C5%BC+wyniki`, { headers: UA })
+        if (!r.ok) throw new Error('HTTP ' + r.status)
+        const rows = parseGpwArchive(await r.text())
+        if (type === GPW_ETF_TYPES[0] && older && day <= older.to) olderRows += rows.length
+        for (const row of rows) {
+          const id = (cfg.gpwTickers[row.name] ?? row.name) + '.WA'
+          if (wanted.has(id) && (row.currency ?? 'PLN') === 'PLN' && row.close > 0) (etf[id] ??= []).push({ date: day, value: row.close })
+        }
+      } catch (e) { etfErr++; if (older && day <= older.to) olderErr++; log('GPW', day, type, String(e)) }
+      await sleep(process.env.FEED_FAST ? 0 : 250)
+    }
+  }
+  // Porcja liczy się jako sprawdzona tylko bez błędów i z wierszami ETF: odpowiedź 200 bez wierszy (inna strona, blokada,
+  // zmiana układu) to awaria, bo ETF-y są w archiwum przez cały okres. Wyjątek: końcówka przy BACK_TO, która może nie mieć sesji.
+  const tail = !!older && older.from === BACK_TO && weekdays(older.from, older.to).length <= 5
+  etfSince = olderErr || !(olderRows || tail) ? since : older?.from ?? since
+  log(`GPW ETF/ETC: ${days.length} dni, ${Object.keys(etf).length} z ${wanted.size} walorów, błędów ${etfErr}`)
+}
+
 // 2) Instrumenty dodatkowe: kolejka źródeł (pierwsze ma priorytet, następne uzupełniają luki).
 async function fromSource(src, from) {
   if (src.fred) {
@@ -70,7 +107,6 @@ async function fromSource(src, from) {
   throw new Error('nieznane źródło ' + JSON.stringify(src))
 }
 // Szeroka lista popularnych instrumentów (symbols.json › lists): każdy wpis to jedna seria z Yahoo
-const listed = (cfg.lists ?? []).flatMap(expandList)
 const seen = new Set(cfg.extra.map(e => e.id))
 const extra = {}
 let skipped = 0, freshExtra = 0, extraLast = ''
@@ -94,8 +130,9 @@ for (const ins of [...cfg.extra, ...listed.filter(e => !seen.has(e.id))]) {
     await sleep(process.env.FEED_FAST ? 0 : 400)
   }
   if (rebuild) log(`${ins.id}: odbudowa serii nową metodą ceny (od ${from})`)
-  extra[ins.id] = { id: ins.id, label: ins.label, kind: ins.kind ?? 'inne', currency: ins.currency, sources: used, points: mergeSeries(...got), splits: mergeSplits(...splits), rebuild }
-  if (used.length) { freshExtra++; const d = extra[ins.id].points.at(-1)?.date; if (d && d > extraLast) extraLast = d }
+  const fromGpw = etf[ins.id] ?? []
+  extra[ins.id] = { id: ins.id, label: ins.label, kind: ins.kind ?? 'inne', currency: ins.currency, sources: fromGpw.length ? ['GPW', ...used] : used, points: mergeSeries(...got), splits: mergeSplits(...splits), rebuild, fromGpw, ...(wanted.has(ins.id) ? { etf: true } : {}) }
+  if (used.length || fromGpw.length) { freshExtra++; const d = mergeSeries(fromGpw, extra[ins.id].points).at(-1)?.date; if (d && d > extraLast) extraLast = d }
 }
 
 // 3) Zapis: nowe dane mają pierwszeństwo, stare wypełniają resztę. --days dotyczy tylko pierwszego pobrania.
@@ -110,19 +147,25 @@ for (const s of [...Object.values(gpw), ...Object.values(extra)]) {
   const prev = existing[slug(s.id)]
   // Historia rośnie: starych punktów nie obcinamy (potrzebne do wyceny portfela i benchmarku za dłuższe okresy).
   // #66: odbudowa nie miesza metod – stare punkty odpadają; gdy pobranie się nie udało, stary plik zostaje bez zmian (ze starą wersją metody)
-  if (s.rebuild && !s.points.length) { if (prev.points.length) { await repair(prev); index.push(kept(prev)) } continue }
+  const fromGpw = s.fromGpw ?? []
+  if (s.rebuild && !s.points.length && !fromGpw.length) { if (prev.points.length) { await repair(prev); index.push(kept(prev)) } continue }
   // żadne źródło nie odpowiedziało: plik serii zostaje nietknięty (własne źródło i data ostatniej udanej aktualizacji), w indeksie wpis z kopii
-  if (!s.points.length && prev?.points?.length) { await repair(prev); index.push(kept(prev)); continue }
+  if (!s.points.length && !fromGpw.length && prev?.points?.length) { await repair(prev); index.push(kept(prev)); continue }
   const splits = mergeSplits(s.splits, s.rebuild ? [] : prev?.splits)
   const yahoo = !!s.sources?.includes('Yahoo')
-  const merged = s.rebuild ? s.points : mergeSeries(yahoo ? keepStored(s.points, prev?.points) : s.points, prev?.points)
-  const points = yahoo ? dropSpikes(merged, splits) : merged
+  const base = s.rebuild ? s.points : mergeSeries(yahoo ? keepStored(s.points, prev?.points) : s.points, prev?.points)
+  // punkty GPW (świeże i zapisane wcześniej) nadpisują Yahoo i nie podlegają odrzucaniu wyskoków ani zamrożonych kursów
+  const gpwStored = new Set(prev?.gpw)
+  const official = gpwUsable(mergeSeries(fromGpw, (prev?.points ?? []).filter(p => gpwStored.has(p.date))), base, splits)
+  const merged = mergeSeries(official, base)
+  const points = yahoo ? dropSpikes(merged, splits, new Set(official.map(p => p.date))) : merged
   if (!points.length) continue
   if (points.length < merged.length) log(`${s.id}: odrzucono ${merged.length - points.length} kurs(y) odbiegające co najmniej dwukrotnie od sąsiednich`)
   if (yahoo && flatRun(points) >= FLAT_WARN) flat.push(s.id)
   // archiwum GPW i FRED podają kurs zamknięcia bez korekt, więc od początku są zgodne z bieżącą metodą
   const doc = { id: s.id, label: s.label, kind: s.kind, currency: s.currency, source: s.sources?.join(' → ') || 'GPW', updated: today, method: PRICE_METHOD,
-    ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), points: points.map(p => [p.date, p.value]) }
+    ...(splits.length ? { splits: splits.map(x => [x.date, x.ratio]) } : {}), ...(official.length ? { gpw: official.map(p => p.date) } : {}),
+    ...(s.etf && etfSince ? { gpwSince: etfSince } : {}), points: points.map(p => [p.date, p.value]) }
   await writeFile(`${OUT}/${slug(s.id)}.json`, JSON.stringify({ ...doc, points: undefined, p: doc.points }))
   index.push({ id: s.id, label: s.label, kind: s.kind, currency: s.currency, ...(s.ticker ? { ticker: s.ticker } : {}), last: points.at(-1) })
 }
