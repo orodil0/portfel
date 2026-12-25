@@ -156,3 +156,39 @@ describe('kalendarz rozrachunku w ciągu roku', () => {
     expect(settlementOf({ date: '2026-06-01T10:00:00', symbol: 'CDR.PL', currency: 'PLN' })).toBe('2026-06-03')
   })
 })
+
+import { ledger } from '../src/core/ledger'
+import { partId } from '../src/core/symbolSplit'
+
+describe('#68: rozdzielenie walorów pod jednym symbolem nie zmienia rynku, dnia rozrachunku, roku ani kursu sprzedaży', () => {
+  const account: Account = { key: 'Test|1', broker: 'Test', number: '1', label: 'Test', wrapper: 'Zwykły' }
+  const accounts = new Map([[account.key, account]])
+  const b = { account: account.key, quantity: 1, fee: 0, amount: 0, source: 'manual' as const }
+  // symbol z końcówką rynku innego, niż sugeruje waluta: papier z giełdy europejskiej albo GPW rozliczany w USD
+  const stored = (symbol: string, isin: string): Tx[] => [
+    { ...b, id: 1, date: '2025-12-01T10:00:00.000Z', type: 'BUY', symbol, isin, price: 100, currency: 'USD' },
+    { ...b, id: 2, date: '2025-12-30T10:00:00.000Z', type: 'SELL', symbol, isin, price: 120, currency: 'USD' }]
+  const usd = { '2025-11-28': 4, '2025-12-29': 4.05, '2025-12-30': 4.1, '2025-12-31': 4.2, '2026-01-02': 4.3 }
+  const split = (symbol: string, isin: string) => ({ [symbol]: { symbol, parts: [{ id: partId(symbol, isin), name: 'Wydzielony', isins: [isin] }], accounts: {}, ops: {}, at: '2026-01-10T10:00:00.000Z' } })
+  const sale = (symbol: string, isin: string, symbolSplits: unknown) => {
+    const tx = ledger(stored(symbol, isin), { txEdits: {}, symbolSplits })
+    const [s] = new TaxEngine(tx, accounts, new FX({ USD: usd }, {}), new Map(), [], {}).sales
+    return { id: s.symbol, market: marketOf(s.symbol, s.currency), settle: s.settle, year: s.year, rate: s.rate, income: +s.income.toFixed(2) }
+  }
+
+  for (const [symbol, isin, market, settle, year, rate] of [['ABC.DE', 'DE0000000002', 'EU', '2026-01-02', 2026, 4.2], ['ABC.PL', 'PL0000000003', 'PL', '2026-01-05', 2026, 4.3]] as const) {
+    it(`${symbol} w USD: rynek ${market} przed rozdziałem, po nim i po cofnięciu`, () => {
+      const before = sale(symbol, isin, {}), after = sale(symbol, isin, split(symbol, isin)), undone = sale(symbol, isin, {})
+      expect(before).toMatchObject({ id: symbol, market, settle, year, rate })
+      // rozdział zmienia tylko identyfikator waloru w obliczeniach
+      expect(after.id).toBe(partId(symbol, isin))
+      expect({ ...after, id: symbol }).toEqual(before)
+      expect(undone).toEqual(before)
+    })
+  }
+  it('wydzielony walor: rynek i papier spoza sesji są czytane z symbolu z pliku', () => {
+    expect([marketOf('ABC.DE~DE0000000002', 'USD'), marketOf('ABC.US~US0000000001', 'EUR'), marketOf('ABC~XX0000000001', 'USD')]).toEqual(['EU', 'US', 'US'])
+    expect(settlementOf({ date: '2026-12-30', symbol: 'EDO1036~PL0000000001', currency: 'PLN' })).toBe('2026-12-30')
+    expect(settlesNextYear({ date: '2025-12-30', symbol: 'ABC.DE~DE0000000002', currency: 'USD' })).toBe('2026-01-02')
+  })
+})

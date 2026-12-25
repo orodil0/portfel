@@ -17,12 +17,15 @@
  * - pozostałe rynki: 1 stycznia, Wielki Piątek, Poniedziałek Wielkanocny, 1 maja, 25 i 26 grudnia (kalendarz TARGET).
  * Broker może rozliczać inaczej (np. własny rejestr ułamków, inny rynek notowania) – wynik jest wyliczeniem z kalendarza, rozstrzyga PIT-8C.
  */
+import { fileSymbol } from './paperId'
+
 export type Market = 'PL' | 'US' | 'EU'
 
 const FOREIGN = /\.([A-Z]{2})$/
 /** Rynek z końcówki symbolu; bez końcówki decyduje waluta (PLN = GPW, USD = USA, inne = Europa). */
 export function marketOf(symbol: string | undefined, currency: string): Market {
-  const suffix = symbol?.toUpperCase().match(FOREIGN)?.[1]
+  // walor wydzielony spod wspólnego symbolu (#68, „ABC.DE~ISIN”) jest notowany tam, gdzie symbol z pliku
+  const suffix = (symbol ? fileSymbol(symbol) : undefined)?.toUpperCase().match(FOREIGN)?.[1]
   if (suffix) return suffix === 'PL' ? 'PL' : suffix === 'US' ? 'US' : 'EU'
   const c = currency.toUpperCase()
   return c === 'PLN' ? 'PL' : c === 'USD' ? 'US' : 'EU'
@@ -80,7 +83,7 @@ const OFF_EXCHANGE = /^(@|(EDO|TOS|TOZ|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$)/
  */
 export function settlementOf(t: { date: string; symbol?: string; currency: string }): string {
   const day = t.date.slice(0, 10)
-  if (t.symbol && OFF_EXCHANGE.test(t.symbol.toUpperCase())) return day
+  if (t.symbol && OFF_EXCHANGE.test(fileSymbol(t.symbol).toUpperCase())) return day
   return settleDay(day, marketOf(t.symbol, t.currency))
 }
 
