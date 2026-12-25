@@ -207,7 +207,7 @@ export function ImportLog() {
 
 /** Nieznany lub niepewny układ pliku: użytkownik wskazuje format i kolumny, potem import z tym układem. */
 function MappingImport({ h }: { h: MappingHeld }) {
-  const submit = async (layout: import('../core/parsers/xtbLedger').XtbLayout, remember: boolean) => {
+  const submit = async (layout: import('../brokers/xtb/ledger').XtbLayout, remember: boolean) => {
     const imp = await import('../importer')
     try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { layout, remember }))) }
     catch (e: any) {

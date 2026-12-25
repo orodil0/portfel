@@ -2,7 +2,7 @@
 import { BROKER_SOURCE_LABEL } from '../brokers/info'
 import { TX_PL, type Tx } from './types'
 
-export const SOURCE_PL: Record<Tx['source'], string> = { xtb: 'XTB', csv: 'CSV', manual: 'Ręcznie', opening: 'bilans otwarcia', ...BROKER_SOURCE_LABEL } as Record<Tx['source'], string>
+export const SOURCE_PL: Record<Tx['source'], string> = { csv: 'CSV', manual: 'Ręcznie', opening: 'bilans otwarcia', ...BROKER_SOURCE_LABEL } as Record<Tx['source'], string>
 
 /** Małe litery bez polskich znaków, jeden rodzaj minusa, liczby bez spacji między cyframi. */
 export const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/−/g, '-')

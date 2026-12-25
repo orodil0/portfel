@@ -1,6 +1,6 @@
-import type { ImportProblem, Tx, TxType } from '../types'
-import type { Sheet } from './xtb'
-import { cellText, findRole, norm, toDate, toNum, type Aliases, type RoleDef, type Rows, type SheetLayout } from './columns'
+import type { ImportProblem, Tx, TxType } from '../../core/types'
+import type { Sheet } from '../../core/parsers/xtb'
+import { cellText, findRole, norm, toDate, toNum, type Aliases, type RoleDef, type Rows, type SheetLayout } from '../../core/parsers/columns'
 
 /** Eksport XTB (xStation → Historia → xlsx, pełny zakres dat) jako księga transakcji.
  *  Źródłem jest arkusz „Cash Operations”: każda operacja ma unikalne ID, więc ponowny lub nakładający się

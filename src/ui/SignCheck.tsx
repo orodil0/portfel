@@ -8,7 +8,7 @@ import { signKey, signSuspects } from '../core/validate'
 import { TX_PL, type Tx } from '../core/types'
 
 const n2 = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const SOURCE_PL: Record<string, string> = { manual: 'wpis ręczny', csv: 'plik CSV', xtb: 'XTB', ...BROKER_SOURCE_LABEL }
+const SOURCE_PL: Record<string, string> = { manual: 'wpis ręczny', csv: 'plik CSV', ...BROKER_SOURCE_LABEL }
 
 function useSuspects(m: Model, keep: (account: string) => boolean): Tx[] | null {
   const ok = useLive(() => getMeta<string[]>('signOk', []))

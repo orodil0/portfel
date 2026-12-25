@@ -2,7 +2,7 @@
  *  i kolumny. Nic nie jest zapisywane, dopóki nie kliknie „Importuj”. Wybór zostaje zapamiętany. */
 import { useMemo, useState } from 'react'
 import { cellText, matchHeader, type RoleDef, type SheetLayout } from '../core/parsers/columns'
-import { XTB_CASH, XTB_OPEN, type XtbLayout, type XtbNeed } from '../core/parsers/xtbLedger'
+import { XTB_CASH, XTB_OPEN, type XtbLayout, type XtbNeed } from '../brokers/xtb/ledger'
 import type { Sheet } from '../core/parsers/xtb'
 
 export type MappingHeld = { file: File; sheets: Sheet[]; need: XtbNeed }

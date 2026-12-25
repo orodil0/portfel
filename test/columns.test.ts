@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { learnAliases, matchHeader, norm, toDate, toNum } from '../src/core/parsers/columns'
-import { parseXtbLedger, reconcileXtb, resolveXtb, XTB_CASH, XtbLayoutError } from '../src/core/parsers/xtbLedger'
+import { parseXtbLedger, reconcileXtb, resolveXtb, XTB_CASH, XtbLayoutError } from '../src/brokers/xtb/ledger'
 import type { Sheet } from '../src/core/parsers/xtb'
 
 // Fikcyjne pliki w różnych układach eksportu XTB.

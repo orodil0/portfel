@@ -1,10 +1,11 @@
 /** Lekkie opisy domów maklerskich – bez parserów, więc mogą być w głównym pakiecie. Nowy dom: folder i wpis tutaj oraz w index.ts. */
 import type { Tx } from '../core/types'
 import type { BrokerInfo } from './types'
+import { xtbInfo } from './xtb/info'
 import { mbankInfo } from './mbank/info'
 import { pkoInfo } from './pko/info'
 
-export const BROKER_INFOS: BrokerInfo[] = [mbankInfo, pkoInfo]
+export const BROKER_INFOS: BrokerInfo[] = [xtbInfo, mbankInfo, pkoInfo]
 /** Cecha domu po nazwie zapisanej na rachunku. */
 export const brokerInfo = (name: string) => BROKER_INFOS.find(b => b.name === name)
 /** Etykiety źródeł operacji pochodzące z domów maklerskich. */
