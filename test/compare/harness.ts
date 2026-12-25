@@ -121,6 +121,50 @@ export async function runOrder(files: File[]) {
   } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 }
 
+/**
+ * Cofanie importów: (1) każdy plik wczytany po pozostałych i cofnięty zostawia stan sprzed niego; (2) cała paczka cofnięta
+ * w kolejności importu, odwrotnej i mieszanej zostawia pustą bazę. Zwraca listę różnic (pusta = zgodnie).
+ */
+export async function runUndo(files: File[], opts: { each?: boolean } = {}) {
+  stubNbp()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
+  const out: string[] = [], notes: string[] = []
+  try {
+    const { ImportBatch, importOrder } = await import('../../src/importer')
+    const { importJournal, previewImportUndo, undoImport } = await import('../../src/importJournal')
+    const load = async (order: File[]) => { const log: string[] = [], batch = new ImportBatch(); for (const f of await importOrder(order)) await importOne(f, log, batch); log.push(...(await batch.finish())); return log }
+    const undo = async (id: string) => { const p = await previewImportUndo(id); if (!p) return false; await undoImport(id, p.print); return true }
+    const state = async () => { const { log: _log, ...r } = await result([]); return JSON.parse(JSON.stringify(r)) }
+    const screen = screenOrder(files)
+    await clear(); await clearJournal()
+    const empty = await state()
+    if (opts.each !== false) for (const f of screen) {
+      await clear(); await clearJournal()
+      await load(screen.filter(x => x !== f))
+      const before = await state(), had = new Set((await importJournal()).map(e => e.id))
+      await load([f])
+      const mine = (await importJournal()).filter(e => !had.has(e.id))
+      if (mine.some(e => !e.canUndo)) { notes.push(`${f.name}: bez cofania (${mine.find(e => !e.canUndo)!.noUndo ?? 'starszy import'})`); continue }
+      for (const e of mine) await undo(e.id)
+      const d = diffPaths(before, await state())
+      if (d.length) out.push(`${f.name} po pozostałych: ${d.slice(0, 6).join(' ')}`)
+      notes.push(`${f.name}: pozycji dziennika ${mine.length}`)
+    }
+    const orders: [string, (ids: string[]) => string[]][] = [['w kolejności importu', x => x], ['od końca', x => [...x].reverse()],
+      ['mieszana', x => x.map((id, i) => [id, (i * 7 + 3) % x.length] as const).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(a => a[0])]]
+    for (const [name, order] of orders) {
+      await clear(); await clearJournal()
+      await load(screen)
+      const all = (await importJournal()).reverse()
+      if (all.some(e => !e.canUndo)) { notes.push(`paczka ${name}: bez cofania dla ${all.filter(e => !e.canUndo).length} importów`) }
+      for (const id of order(all.filter(e => e.canUndo).map(e => e.id))) await undo(id)
+      if (all.every(e => e.canUndo)) { const d = diffPaths(empty, await state()); if (d.length) out.push(`paczka ${name}: ${d.slice(0, 8).join(' ')}`) }
+    }
+    return { różnice: out, uwagi: notes }
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+}
+async function clearJournal() { const { db } = await import('../../src/db'); await db.meta.delete(JOURNAL) }
+
 /** Ścieżki miejsc, w których dwa wyniki się różnią. */
 export function diffPaths(a: unknown, b: unknown, at = ''): string[] {
   if (JSON.stringify(a) === JSON.stringify(b)) return []

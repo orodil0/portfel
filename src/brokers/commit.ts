@@ -7,7 +7,7 @@ import { db, getMeta, setMeta } from '../db'
 import type { ImportProblem, Tx } from '../core/types'
 import { atomic, ensureAccount, assertNotArchived, recordIssues, saveSnapshot, putPrice, openingInTx } from './store'
 import { hash } from './hash'
-import { watch, record, nextId, type Watch } from './journal'
+import { watch, record, amend, nextId, type Watch } from './journal'
 import { ImportNeedsAccount, ImportNeedsOverlap, type AccountAliases, type ManualTarget, type OverlapRow } from './account'
 import { routeAccounts, type ImportChoices } from './route'
 import { contentKey, zoneUnsure, zoneShift, fromOwnFile, sameContent } from './match'
@@ -76,11 +76,11 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     : await routeNoNumber(file, draft, draft.routing.noNumber, ctx.accounts)
   const main = route.target(mainKey)
   const out: Outcome = { added: 0, same: 0, skipped: 0, held: 0, issues: 0, account: main, label: main, note: route.note, opened: 0, state: { tx: [], batch: !!ctx.batch } }
-  let overlapSkipped = 0, journal: Watch | undefined
+  let overlapSkipped = 0, journal: Watch | undefined, jid = ''
   await atomic(async () => {
     await route.verify?.()
     // dziennik importów: od tej chwili każdy zapis tej transakcji jest notowany ze stanem sprzed zmiany
-    const jid = await nextId()
+    jid = await nextId()
     journal = watch()
     const recognised: number[] = []
     // Zastąpienie zapisanej historii: ocena i zgoda na stanie bazy z chwili zapisu (#8, #50).
@@ -264,7 +264,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       ...(out.replaced && (out.replaced.removed || out.replaced.raw) ? { noUndo: 'import zastąpił wcześniejszą historię rachunku – nie da się jej bezpiecznie przywrócić' } : {}) })
   }).finally(() => journal?.stop())
   const later = draft.check?.deferred
-  if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later)
+  if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later, jid)
   return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej z pliku CSV` : '')
 }
 
@@ -278,15 +278,15 @@ async function stateOf(account: string, withTx: boolean, batch: boolean): Promis
  */
 export class ImportBatch implements ImportBatchLike {
   /** Dom → rachunek → odłożone kontrole według kolejności prób. */
-  private checks = new Map<string, Map<string, Map<number, { file: string; check: DeferredCheck }>>>()
-  defer(account: string, file: string, check: DeferredCheck) {
-    const per = this.checks.get(check.name) ?? new Map<string, Map<number, { file: string; check: DeferredCheck }>>()
+  private checks = new Map<string, Map<string, Map<number, { file: string; check: DeferredCheck; jid?: string }>>>()
+  defer(account: string, file: string, check: DeferredCheck, jid?: string) {
+    const per = this.checks.get(check.name) ?? new Map<string, Map<number, { file: string; check: DeferredCheck; jid?: string }>>()
     this.checks.set(check.name, per)
-    const tries = per.get(account) ?? new Map<number, { file: string; check: DeferredCheck }>()
+    const tries = per.get(account) ?? new Map<number, { file: string; check: DeferredCheck; jid?: string }>()
     per.set(account, tries)
     const cur = tries.get(check.order)
     // z plików o zakresie dat zostaje ten o najpóźniejszym końcu; bez zakresu – ostatnio wczytany
-    if (!cur || check.until === undefined || cur.check.until === undefined || check.until > cur.check.until) tries.set(check.order, { file, check })
+    if (!cur || check.until === undefined || cur.check.until === undefined || check.until > cur.check.until) tries.set(check.order, { file, check, jid })
   }
   /** Także gdy paczka została przerwana. Błąd kontroli jednego domu nie zatrzymuje pozostałych. */
   async finish(): Promise<string[]> {
@@ -299,11 +299,16 @@ export class ImportBatch implements ImportBatchLike {
         for (const [account, tries] of [...per].sort((a, b) => first(a[1]) - first(b[1]))) {
           const line = await atomic(async () => {
             const state = await stateOf(account, true, false)
-            for (const [, { file, check }] of [...tries].sort((a, b) => a[0] - b[0])) {
+            for (const [, { file, check, jid }] of [...tries].sort((a, b) => a[0] - b[0])) {
               const res = check.run(state)
               if (!res) continue
-              const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
-              return check.line(account, state, res, n)
+              // sprawy z tej kontroli należą do importu pliku, z którego pochodzi – cofnięcie importu je zabiera
+              const w = watch()
+              try {
+                const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
+                if (jid) await amend(w, jid)
+                return check.line(account, state, res, n)
+              } finally { w.stop() }
             }
             return ''
           })

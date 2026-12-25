@@ -13,35 +13,10 @@ import Dexie, { type Table } from 'dexie'
 import { db, getMeta, setMeta } from '../db'
 import type { Tx } from '../core/types'
 import { hash } from './hash'
+import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, type JournalTable, type JournalChange, type JournalEntry, type Journal } from '../core/importJournal'
 
-export const JOURNAL_KEY = 'importJournal'
-/** Ile ostatnich importów przechowuje stan „sprzed” potrzebny do cofnięcia i ile pozycji ma lista. */
-export const UNDO_KEPT = 10, JOURNAL_MAX = 200
-/** Ustawienia, które import może zmienić. */
-const META = ['accountAliases', 'importLinks', 'importChoices', 'columnAliases']
-
-export type JournalTable = 'tx' | 'accounts' | 'snapshots' | 'prices' | 'valuations' | 'issues' | 'meta'
-/** Zmiana jednego wiersza: `before` – wiersz sprzed importu (null = nie istniał), `after` – skrót wiersza po imporcie ('' = usunięty). */
-export interface JournalChange { table: JournalTable; /** Klucz główny wiersza. */ key: unknown; before: unknown; after: string }
-export interface JournalEntry {
-  id: string
-  at: string
-  file: string
-  /** Odcisk treści pliku. */
-  print: string
-  broker: string
-  /** Rachunki docelowe. */
-  accounts: string[]
-  added: number
-  /** Operacje z pliku, które już były w aplikacji. */
-  same: number
-  /** Zmiany do cofnięcia; brak = bez przycisku „Cofnij” (powód w `noUndo`). */
-  changes?: JournalChange[]
-  noUndo?: string
-  /** Kiedy import został cofnięty. */
-  undone?: string
-}
-export interface Journal { seq: number; entries: JournalEntry[] }
+export { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, validJournal, journalFor }
+export type { JournalTable, JournalChange, JournalEntry, Journal }
 
 /** Zapis niezależny od kolejności pól. */
 export const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
@@ -55,7 +30,7 @@ export const rowHash = (table: JournalTable, row: unknown) => {
 
 export const readJournal = async (): Promise<Journal> => ({ seq: 0, entries: [], ...(await getMeta<Partial<Journal>>(JOURNAL_KEY, {})) })
 
-const TABLES: JournalTable[] = ['tx', 'accounts', 'snapshots', 'prices', 'valuations', 'issues', 'meta']
+const TABLES = JOURNAL_TABLES
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v))
 
 /** Zmiany zapisane w jednej transakcji: wiersz sprzed pierwszej zmiany każdego klucza. Operacje dodane liczymy bez czytania ich z powrotem. */
@@ -91,7 +66,7 @@ export function watch(): Watch {
 }
 
 /** Identyfikator, jaki dostanie następna pozycja dziennika – nowe operacje niosą go od chwili zapisu. */
-export const nextId = async () => `i${((await readJournal()).seq + 1).toString(36)}`
+export const nextId = async () => `i${((await readJournal()).seq + 1).toString(36)}-${Math.random().toString(36).slice(2, 8)}` // losowa końcówka: identyfikator z innej kopii albo urządzenia nie pomyli się z tutejszym
 
 export interface Recorded { id: string; file: string; print: string; broker: string; accounts: string[]; same: number
   /** Zapisane operacje rozpoznane przez plik (do potwierdzenia pochodzenia). */
@@ -103,7 +78,7 @@ export interface Recorded { id: string; file: string; print: string; broker: str
  * Zapisuje pozycję dziennika – wywoływane w transakcji importu, po wszystkich zapisach. Ponowny import tego samego pliku, który
  * niczego nie zmienił, nie zostawia śladu (dane się nie zmieniają, więc kopia zapasowa pozostaje aktualna).
  */
-export async function record(w: Watch, r: Recorded): Promise<void> {
+async function changesOf(w: Watch) {
   w.stop()
   const changes: JournalChange[] = []
   let removed = 0
@@ -114,6 +89,27 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
     const h = rowHash(table, cur)
     if (was === null || h !== rowHash(table, was)) changes.push({ table, key, before: was, after: h })
   }
+  return { changes, removed }
+}
+
+/**
+ * Dopisuje do pozycji dziennika zmiany zrobione dla niej po zapisie pliku (kontrola z raportem na końcu paczki) – w transakcji tych
+ * zmian. Gdy pozycji nie ma albo nie da się jej już cofnąć, nic nie robi.
+ */
+export async function amend(w: Watch, id: string): Promise<void> {
+  const { changes } = await changesOf(w)
+  if (!changes.length) return
+  const j = await readJournal(), e = j.entries.find(x => x.id === id)
+  if (!e?.changes || e.undone) return
+  for (const c of changes) {
+    const at = e.changes.findIndex(x => x.table === c.table && stable(x.key) === stable(c.key))
+    if (at < 0) e.changes.push(c); else e.changes[at] = { ...e.changes[at]!, after: c.after }
+  }
+  await setMeta(JOURNAL_KEY, j)
+}
+
+export async function record(w: Watch, r: Recorded): Promise<void> {
+  const { changes, removed } = await changesOf(w)
   const j = await readJournal()
   // ten sam plik = ta sama treść, także pod inną nazwą
   const again = j.entries.some(e => e.print === r.print && !e.undone)
@@ -133,11 +129,12 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
 /** Stan „sprzed” tylko dla ostatnich importów; lista ma ograniczoną długość. */
 export function trim(j: Journal): Journal {
   const entries = j.entries.slice(-JOURNAL_MAX)
-  let kept = 0
+  let kept = 0, size = 0
   for (let i = entries.length - 1; i >= 0; i--) {
-    const e = entries[i]
+    const e = entries[i]!
     if (!e.changes) continue
-    if (++kept > UNDO_KEPT) entries[i] = (({ changes: _c, ...rest }) => ({ ...rest, noUndo: 'starszy import – stan sprzed nie jest już przechowywany' }))(e)
+    size += JSON.stringify(e.changes).length
+    if (++kept > UNDO_KEPT || size > UNDO_BYTES) entries[i] = (({ changes: _c, ...rest }) => ({ ...rest, noUndo: 'starszy import – stan sprzed nie jest już przechowywany' }))(e)
   }
   return { seq: j.seq, entries }
 }

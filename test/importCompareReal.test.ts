@@ -7,7 +7,7 @@ import 'fake-indexeddb/auto'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { diffPaths, runImports, runOrder } from './compare/harness'
+import { diffPaths, runImports, runOrder, runUndo } from './compare/harness'
 
 process.env.TZ = 'Europe/Warsaw'
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', async () => ({ default: new URL('../node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', import.meta.url).href }))
@@ -46,4 +46,12 @@ describe.skipIf(!dir)('porównywarka importu (prawdziwe pliki)', () => {
     const b0: any = base
     expect(new Set(sums)).toEqual(new Set([`${b0.tx.length}/${b0.accounts.length}/${b0.issues.filter((x: any) => x.level === 'mismatch' && x.status === 'open').length}/${b0.snapshots.filter((s: any) => s.broker === 'PKO').flatMap((s: any) => s.positions).filter((p: any) => p.isin).length}`]))
   }, 600_000)
+
+  it('etap 4: import i cofnięcie zostawiają stan sprzed importu (każdy plik po pozostałych i cała paczka w trzech kolejnościach)', async () => {
+    const files = readdirSync(dir!).sort().map(n => new File([readFileSync(join(dir!, n))], n, { lastModified: 0 }))
+    const r = await runUndo(files, { each: process.env.IMPORT_UNDO_EACH !== '0' })
+    // nazwy plików mogą zawierać numery rachunków – szczegóły tylko do pliku lokalnego
+    if (process.env.IMPORT_OUT) writeFileSync(process.env.IMPORT_OUT + '.cofanie.txt', [...r.różnice, '--', ...r.uwagi].join('\n') + '\n')
+    expect(r.różnice.length).toBe(0)
+  }, 1_800_000)
 })

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, expect, it, vi } from 'vitest'
-import { diffPaths, runImports } from './compare/harness'
+import { diffPaths, runImports, runUndo } from './compare/harness'
 import { importSet } from './fixtures/importSet'
 
 // @ts-ignore – zmienna środowiskowa Node
@@ -18,4 +18,10 @@ describe('porównywarka importu (zestaw sztuczny)', () => {
     // świadomą zmianę zachowania importu zatwierdza się nowym wzorcem: npx vitest run test/importCompare -u
     await expect(JSON.stringify(a, null, 1) + '\n').toMatchFileSnapshot('./fixtures/import-wynik.json')
   }, 60_000)
+
+  it('etap 4: import i cofnięcie zostawiają stan sprzed importu – każdy plik osobno i cała paczka w dowolnej kolejności', async () => {
+    const r = await runUndo(importSet())
+    console.log(r.uwagi.join('\n'))
+    expect(r.różnice).toEqual([])
+  }, 240_000)
 })
