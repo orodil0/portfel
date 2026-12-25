@@ -4,6 +4,7 @@ import { type Model } from '../model'
 import { zl, zlSigned, qty, date, sign } from '../fmt'
 import { YEAR } from './shared'
 import { localDay } from '../core/day'
+import { yearEndHint } from '../ui/SettleEdge'
 
 /* ------------------------------------------------------------------ optymalizacja */
 export function Optimize({ m }: { m: Model }) {
@@ -41,7 +42,7 @@ export function Optimize({ m }: { m: Model }) {
           <div className="kpi hl" data-harvest><span>Maks. oszczędność</span><b>{zl(hv.saving)}</b><span className="muted small">podatek {YEAR}: {zl(hv.taxBefore)} → {zl(hv.taxAfter)}</span></div>
         </div>
         {hv.unpriced > 0 && <p className="small warn" data-harvest-unpriced>Pominięto: {hv.unpriced} {hv.unpriced === 1 ? 'pozycja' : 'pozycji'} bez ceny – bez wyceny nie wiadomo, czy to zysk, czy strata.</p>}
-        {today > `${YEAR}-12-15` && today <= `${YEAR}-12-31` && <p className="small warn" data-year-end>Koniec roku: sprawdź u brokera ostatni dzień sprzedaży rozliczanej w tym roku – sprzedaż z ostatnich sesji może zostać rozliczona już w następnym.</p>}
+        {today > `${YEAR}-12-15` && today <= `${YEAR}-12-31` && <p className="small warn" data-year-end>{yearEndHint(YEAR, sellable)}</p>}
         <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić
           (uwaga na prowizje i spread). Wycena po bieżących kursach; przy braku kursu NBP pokazuję, jakiego użyto.</p></div>
       <div className="card"><h3>Pozycje na rachunkach zwykłych</h3>
@@ -68,6 +69,7 @@ export function Optimize({ m }: { m: Model }) {
             <div className="kpi" data-sim-after><span>Podatek {sim.year} po</span><b>{sim.short > 1e-9 ? '—' : zl(sim.taxAfter)}</b></div>
             <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
           </div>}
+          {sim?.settles && <p className="small warn" data-sim-settles>Sprzedaż dzisiaj rozliczy się dopiero {date(sim.settles)}. Broker wykaże ją zwykle w PIT-8C za {sim.settles.slice(0, 4)} r., więc nie zmieni podatku za {sim.year} r. – inaczej niż w wyliczeniu powyżej, które przyjmuje dzień transakcji.</p>}
           {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
             ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
             : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}

@@ -9,6 +9,7 @@ import { zl, n2, date, isoDate, sign, n2csv } from '../fmt'
 import { StaleRates } from '../ui/Prices'
 import { UncostedSales } from '../ui/Uncosted'
 import { LossCard } from '../ui/Losses'
+import { SettleEdgeCard } from '../ui/SettleEdge'
 import { csvLine } from '../core/csvOut'
 import { YEAR, download, groupSum } from './shared'
 
@@ -58,6 +59,7 @@ export function TaxView({ m }: { m: Model }) {
         <div className="kpi"><span>Dochód</span><b className={unc ? '' : sign(p.income)}>{unc && '≤ '}{zl(p.income)}</b>{unc && <span className="muted">najwyżej tyle – koszt części sztuk nieznany</span>}</div>
         <div className="kpi hl"><span>Podatek</span><b>{unc && '≤ '}{zl(p.taxTotal)}</b>{unc && <span className="muted"><a href="#sprzedaz-bez-zakupu">niepełny – uzupełnij zakup ›</a></span>}</div>
       </div>
+      <SettleEdgeCard m={m} year={y} />
       <UncostedSales m={m} year={y} taxedOnly effect={`koszty, dochód i podatek za ${y} r. są niepełne: dochód jest zawyżony najwyżej o ${zl(p.uncostedRevenue)}, a podatek najwyżej o ${zl(Math.round(p.uncostedRevenue * 0.19))}. Kwoty oznaczone „≤” to górna granica, nie wynik do przepisania.`} />
       {pf && <div className="card small" id="wybor-pozycji"><b>{picks.length ? `Sprzedaż wskazanych pozycji (XTB): ${picks.length}` : 'Wynik różni się od FIFO przez wcześniejszy wybór pozycji (XTB)'}</b>
         {picks.length > 0 ? <p style={{ marginTop: 4 }}>W {y} r. {picks.length === 1 ? 'jedna sprzedaż zamknęła' : `${picks.length} sprzedaże zamknęły`} w XTB wskazaną pozycję, a nie najstarszą. Koszt liczę według wskazanej pozycji (identyfikator pozycji z eksportu XTB) – tak, jak zamknął ją broker.{pickYears.length > 0 && ` Na wynik wpływają też wcześniejsze wybory pozycji (${pickYears.join(', ')}).`}</p>
