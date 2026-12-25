@@ -4,7 +4,7 @@
  * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
  * - IKE/IKZE/OKI poza PIT-38,
  * - strata: 5 kolejnych lat, do 50% straty w roku albo jednorazowo do 5 mln zł; strata z historii dopiero po potwierdzeniu (core/losses.ts),
- * - dywidendy zagraniczne: 19% minus podatek u źródła.
+ * - dywidendy zagraniczne: 19% minus podatek u źródła, osobno dla każdej wypłaty (art. 30a ust. 9).
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
@@ -100,6 +100,14 @@ export interface DividendRow { account: string; label: string; symbol: string; g
   domestic: boolean; due: number | null }
 export interface DividendIssue { account: string; label: string; symbol: string | null; amount: number; /** A07: dlaczego aplikacja nie proponuje źródła. */ note?: string
   kind: 'źródło do potwierdzenia' | 'podatek bez dywidendy' | 'podatek bez symbolu' | 'dywidenda bez symbolu' }
+
+/** Najdłuższy odstęp (dni) między dywidendą a podatkiem od niej zaksięgowanym już w następnym roku. */
+const WHT_LAG_DAYS = 60
+/** Tolerancja porównań kwot w walucie operacji. */
+const CCY_EPS = 0.005
+interface DivPayout { account: string; symbol: string | null; day: string; year: number; gross: number; wht: number; /** W walucie operacji – do dopasowania zwrotów i storn. */ grossCcy: number; whtCcy: number; currencies: Set<string> }
+interface DivGroup { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number
+  /** Suma dopłat liczonych osobno dla każdej wypłaty (zagranica). */ due: number; /** Podatek bez przypisanej wypłaty (już wliczony w `wht`). */ orphan: number }
 
 export class TaxEngine {
   lots = new Map<string, Lot[]>()
@@ -236,16 +244,118 @@ export class TaxEngine {
     })
   }
 
-  private divGroups(year: number) {
-    const c = this.cash.filter(e => e.year === year && TAXED.has(e.wrapper))
-    const groups = new Map<string, { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }>()
-    for (const e of c) {
-      if (e.type !== 'DIVIDEND' && e.type !== 'WHT') continue
-      const k = `${e.account}§${e.symbol ?? ''}`
-      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? null, gross: 0, wht: 0, currencies: new Set<string>(), payouts: 0 }
-      if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency); g.payouts++ } else g.wht += -e.pln
-      groups.set(k, g)
+  /**
+   * P1-1/P1-2: wypłaty dywidend na rachunkach opodatkowanych. Jedna wypłata = dywidendy tego samego waloru na rachunku z jednego dnia
+   * razem z podatkiem pobranym od nich u źródła. Podatek zagraniczny zalicza się osobno dla każdej wypłaty (art. 30a ust. 9 ustawy o PIT:
+   * odliczenie nie może przekroczyć 19% tego przychodu), więc nadwyżka z jednej wypłaty nie obniża dopłaty od innej.
+   *
+   * Pobranie podatku (WHT) trafia do wypłaty w tej kolejności:
+   * 1. ostatnia wypłata nie późniejsza niż dzień podatku – jeśli jest z tego samego roku albo najwyżej 60 dni wcześniej
+   *    (podatek od grudniowej dywidendy zaksięgowany w styczniu należy do roku dywidendy),
+   * 2. najbliższa późniejsza wypłata z tego samego roku (podatek zaksięgowany przed dywidendą),
+   * 3. inaczej podatek zostaje bez wypłaty – sprawa „podatek bez dywidendy” w roku zaksięgowania.
+   *
+   * Zwrot podatku (korekta brokera, kwota dodatnia) trafia do wypłaty, której pobrany podatek go pokrywa: spośród wcześniejszych tej
+   * o najwyższej stawce pobrania (to ją broker koryguje), przy równej stawce – ostatniej; gdy żadna wcześniejsza nie pokrywa zwrotu,
+   * najbliższej późniejszej z tego samego roku. Podatek wypłaty nigdy nie spada poniżej zera, a zwrot bez pokrycia zostaje sprawą
+   * do wyjaśnienia. Ponowne pobranie z dnia zwrotu (storno + nowa kwota) idzie do tej samej wypłaty, chyba że tego dnia jest dywidenda.
+   * Pełne storno – zwrot równy pobraniu z tego samego dnia – znosi to pobranie, zanim szukamy wypłaty. Zwrot częściowy, którego nie pokrywa
+   * żadna wypłata, pomniejsza pobrania z tego samego dnia.
+   *
+   * Storno dywidendy (kwota ujemna) zmniejsza wcześniejszą wypłatę: najpierw o tej samej kwocie brutto, potem ostatnią, która je pokrywa;
+   * gdy takiej nie ma, liczy się w dniu zaksięgowania jak dotąd.
+   */
+  private payoutsCache?: { payouts: DivPayout[]; orphans: { year: number; account: string; symbol: string | null; pln: number }[] }
+  private payouts() {
+    if (this.payoutsCache) return this.payoutsCache
+    const by = new Map<string, DivPayout[]>(), whts = new Map<string, CashEv[]>(), cuts: CashEv[] = []
+    const keyOf = (e: CashEv) => `${e.account}§${e.symbol ?? ''}`
+    const payout = (e: CashEv) => {
+      const list = by.get(keyOf(e)) ?? by.set(keyOf(e), []).get(keyOf(e))!, day = e.date.slice(0, 10)
+      let p = list.find(x => x.day === day)
+      if (!p) list.push(p = { account: e.account, symbol: e.symbol ?? null, day, year: e.year, gross: 0, wht: 0, grossCcy: 0, whtCcy: 0, currencies: new Set<string>() })
+      return p
     }
+    const addGross = (p: DivPayout, e: CashEv) => { p.gross += e.pln; p.grossCcy += e.amount; p.currencies.add(e.currency) }
+    for (const e of this.cash) {
+      if (!TAXED.has(e.wrapper)) continue
+      if (e.type === 'WHT') { const k = `${keyOf(e)}§${e.date.slice(0, 10)}`; (whts.get(k) ?? whts.set(k, []).get(k)!).push(e) }
+      else if (e.type === 'DIVIDEND') { if (e.amount < 0) cuts.push(e); else addGross(payout(e), e) }
+    }
+    for (const list of by.values()) list.sort((a, b) => a.day.localeCompare(b.day))
+    // storno dywidendy: do wcześniejszej wypłaty, która je pokrywa; inaczej w swoim dniu
+    for (const e of cuts) {
+      const day = e.date.slice(0, 10), earlier = (by.get(keyOf(e)) ?? []).filter(p => p.day < day).reverse(), need = -e.amount
+      const hit = earlier.find(p => Math.abs(p.grossCcy - need) < CCY_EPS) ?? earlier.find(p => p.grossCcy >= need - CCY_EPS)
+      if (hit) { hit.gross = Math.max(0, hit.gross + e.pln); hit.grossCcy = Math.max(0, hit.grossCcy + e.amount) } else addGross(payout(e), e)
+    }
+    for (const list of by.values()) list.sort((a, b) => a.day.localeCompare(b.day))
+    const orphans: { year: number; account: string; symbol: string | null; pln: number }[] = []
+    const orphan = (w: CashEv) => orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -w.pln })
+    const days = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
+    const charge = (p: DivPayout, w: CashEv) => { p.wht += -w.pln; p.whtCcy += -w.amount }
+    /** Wypłata dla pobrania podatku według reguł 1–2. */
+    const target = (w: CashEv) => {
+      const list = by.get(keyOf(w)) ?? [], day = w.date.slice(0, 10)
+      const before = [...list].reverse().find(p => p.day <= day)
+      return before && (before.year === w.year || days(day, before.day) <= WHT_LAG_DAYS) ? before : list.find(p => p.day > day && p.year === w.year)
+    }
+    const groups = [...whts.values()].sort((a, b) => a[0].date.localeCompare(b[0].date))
+    const isRefund = (w: CashEv) => w.amount > 0
+    // najpierw dni z samymi pobraniami – zwroty dopasowujemy do znanego już podatku wypłat
+    for (const g of groups) if (!g.some(isRefund)) for (const w of g) { const p = target(w); if (p) charge(p, w); else orphan(w) }
+    for (const g of groups) {
+      if (!g.some(isRefund)) continue
+      const day = g[0].date.slice(0, 10), list = by.get(keyOf(g[0])) ?? []
+      // pobrania z dnia zwrotu: kwoty zmienne, bo zwrot bez pokrycia w wypłatach najpierw znosi pobranie z tego samego dnia
+      const taken = g.filter(x => !isRefund(x)).map(w => ({ w, ccy: -w.amount, pln: -w.pln }))
+      let last: DivPayout | undefined
+      // pełne storno: zwrot równy pobraniu z tego samego dnia znosi je, zanim szukamy wypłaty (inaczej trafiłby do wcześniejszej wypłaty o tej samej kwocie podatku)
+      const voided = new Set<CashEv>()
+      for (const w of g.filter(isRefund)) {
+        const twin = taken.find(t => t.ccy > CCY_EPS && Math.abs(t.ccy - w.amount) < CCY_EPS)
+        if (twin) { twin.ccy = 0; twin.pln = 0; voided.add(w) }
+      }
+      for (const w of g.filter(x => isRefund(x) && !voided.has(x))) {
+        const covers = (p: DivPayout) => p.whtCcy >= w.amount - CCY_EPS
+        const rate = (p: DivPayout) => p.whtCcy / Math.max(p.grossCcy, CCY_EPS)
+        const earlier = list.filter(p => p.day <= day && covers(p)).sort((a, b) => rate(b) - rate(a) || b.day.localeCompare(a.day))
+        const hit = earlier[0] ?? list.find(p => p.day > day && p.year === w.year && covers(p))
+        if (hit) { hit.wht = Math.max(0, hit.wht - w.pln); hit.whtCcy = Math.max(0, hit.whtCcy - w.amount); last = hit; continue }
+        // storno pobrania z tego samego dnia (pobrano, zwrócono, pobrano mniej): najpierw pobranie o tej samej kwocie, potem kolejne
+        let left = w.amount, leftPln = w.pln
+        const order = [...taken].sort((a, b) => +(Math.abs(b.ccy - left) < CCY_EPS) - +(Math.abs(a.ccy - left) < CCY_EPS))
+        for (const t of order) {
+          if (left <= CCY_EPS) break
+          const cut = Math.min(left, t.ccy), share = t.ccy > CCY_EPS ? cut / t.ccy : 0, part = left > CCY_EPS ? cut / left : 0
+          t.pln -= t.pln * share; t.ccy -= cut; leftPln -= leftPln * part; left -= cut
+        }
+        if (left > CCY_EPS) orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -leftPln })
+      }
+      const sameDay = list.find(p => p.day === day && p.grossCcy > CCY_EPS)
+      for (const t of taken) {
+        if (t.ccy <= CCY_EPS) continue
+        const p = sameDay ?? last ?? target(t.w)
+        if (p) { p.wht += t.pln; p.whtCcy += t.ccy } else orphans.push({ year: t.w.year, account: t.w.account, symbol: t.w.symbol ?? null, pln: t.pln })
+      }
+    }
+    return (this.payoutsCache = { payouts: [...by.values()].flat(), orphans })
+  }
+
+  private divGroups(year: number) {
+    const { payouts, orphans } = this.payouts()
+    const groups = new Map<string, DivGroup>()
+    const group = (account: string, symbol: string | null) => {
+      const k = `${account}§${symbol ?? ''}`
+      return groups.get(k) ?? groups.set(k, { account, symbol, gross: 0, wht: 0, currencies: new Set<string>(), payouts: 0, due: 0, orphan: 0 }).get(k)!
+    }
+    for (const p of payouts) {
+      if (p.year !== year) continue
+      const g = group(p.account, p.symbol)
+      g.gross += p.gross; g.wht += p.wht; g.payouts++; for (const c of p.currencies) g.currencies.add(c)
+      g.due += Math.max(0, RATE * p.gross - p.wht)
+    }
+    for (const o of orphans) if (o.year === year) { const g = group(o.account, o.symbol); g.wht += o.pln; g.orphan += o.pln }
     return [...groups.values()]
   }
 
@@ -274,11 +384,11 @@ export class TaxEngine {
       const chosen = g.symbol ? this.divSource[g.symbol] : undefined
       const [source, basis] = chosen ? [chosen, 'użytkownik'] as const : this.divProposal(g)
       return { account: g.account, label: this.label(g.account), symbol, gross: g.gross, wht: g.wht, source, basis, domestic: source === 'PL',
-        due: source === null ? null : source === 'PL' ? 0 : Math.max(0, RATE * g.gross - g.wht) }
+        due: source === null ? null : source === 'PL' ? 0 : g.due }
     })
   }
 
-  private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
+  private divProposal(g: DivGroup): readonly [DivSource | null, string] {
     const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
     if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
     const suffix = (g.symbol ? fileSymbol(g.symbol) : undefined)?.match(FOREIGN_SUFFIX)?.[0]
@@ -299,6 +409,7 @@ export class TaxEngine {
     for (const g of this.divGroups(year)) {
       const base = { account: g.account, label: this.label(g.account), symbol: g.symbol }
       if (g.gross <= 0 && g.wht !== 0) out.push({ ...base, amount: -g.wht, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' })
+      else if (Math.abs(g.orphan) > 0.005) out.push({ ...base, amount: -g.orphan, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' }) // podatek daleko od jakiejkolwiek wypłaty – nie obniża dopłaty
       else if (g.gross > 0 && !g.symbol) out.push({ ...base, amount: g.gross, kind: 'dywidenda bez symbolu' })
     }
     for (const d of this.dividends(year)) if (d.source === null && d.symbol !== '?') out.push({ account: d.account, label: d.label, symbol: d.symbol, amount: d.gross, kind: 'źródło do potwierdzenia', ...(d.basis !== 'brak danych' ? { note: d.basis } : {}) })
@@ -309,7 +420,8 @@ export class TaxEngine {
   taxYears(current: number): number[] {
     const ys = new Set<number>([current])
     for (const s of this.sales) if (TAXED.has(s.wrapper)) ys.add(s.year)
-    for (const e of this.cash) if (TAXED.has(e.wrapper) && (e.type === 'DIVIDEND' || e.type === 'WHT' || e.type === 'FEE')) ys.add(e.year)
+    for (const e of this.cash) if (TAXED.has(e.wrapper) && (e.type === 'DIVIDEND' || e.type === 'FEE')) ys.add(e.year)
+    for (const o of this.payouts().orphans) ys.add(o.year) // podatek przypisany do wypłaty należy do jej roku
     return [...ys].sort((a, b) => b - a)
   }
 
