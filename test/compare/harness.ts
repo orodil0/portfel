@@ -104,6 +104,21 @@ export async function runImports(files: File[]) {
   } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 }
 
+/** Jeden import zestawu w podanej kolejności wyboru plików (paczka jak na ekranie). */
+export async function runOrder(files: File[]) {
+  stubNbp()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
+  try {
+    await clear()
+    const log: string[] = []
+    const { ImportBatch, importOrder } = await import('../../src/importer')
+    const batch = new ImportBatch()
+    for (const f of await importOrder(screenOrder(files))) await importOne(f, log, batch)
+    log.push(...(await batch.finish()))
+    return result(log)
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+}
+
 /** Ścieżki miejsc, w których dwa wyniki się różnią. */
 export function diffPaths(a: unknown, b: unknown, at = ''): string[] {
   if (JSON.stringify(a) === JSON.stringify(b)) return []
