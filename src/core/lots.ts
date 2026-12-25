@@ -48,11 +48,21 @@ const dayRank = (t: Tx) => (timeless(t.date) ? (t.type === 'SELL' ? 2 : 0) : 1)
  * sprzedaż przed zakupem z popołudnia („sprzedaż bez kupna”, koszt 0). W takiej grupie zakupy bez godziny idą przed operacje
  * z godziną, a sprzedaże bez godziny po nich; operacje z godziną zachowują wzajemną kolejność. Grupa zajmuje te same miejsca
  * na liście co przed poprawką, więc kolejność pozostałych operacji się nie zmienia. Sortuje w miejscu i zwraca tę samą tablicę.
+ * Wpis bilansu otwarcia nie podlega regule i nie jest przez nią przeskakiwany.
  */
 export function sortTx<T extends Tx>(list: T[]): T[] {
   list.sort(txOrder)
   const groups = new Map<string, number[]>()
-  list.forEach((t, i) => { if (trade(t) && t.symbol) { const k = `${t.account}§${t.symbol}§${t.date.slice(0, 10)}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(i) } })
+  // Wpis bilansu otwarcia ma datę nadaną przez program (chwila raportu albo tuż przed pierwszą operacją), nie „brak godziny”
+  // z pliku: zostaje na swoim miejscu i dzieli dzień na części – reguła działa osobno przed nim i po nim, żadna operacja
+  // go nie przeskakuje (jego liczba sztuk jest policzona dla tej właśnie kolejności, np. względem podziału akcji).
+  const part = new Map<string, number>()
+  list.forEach((t, i) => {
+    if (!trade(t) || !t.symbol) return
+    const day = `${t.account}§${t.symbol}§${t.date.slice(0, 10)}`
+    if (t.source === 'opening') { part.set(day, (part.get(day) ?? 0) + 1); return }
+    const k = `${day}§${part.get(day) ?? 0}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(i)
+  })
   for (const at of groups.values()) {
     if (at.length < 2) continue
     const items = at.map(i => list[i])
