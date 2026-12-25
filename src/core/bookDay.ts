@@ -22,6 +22,15 @@ export function warsawWall(iso: string): string {
   return `${p.year}-${p.month}-${p.day}T${p.hour === '24' ? '00' : p.hour}:${p.minute}:${p.second}.${ms}Z`
 }
 
+/**
+ * Chwila raportu w zegarze operacji z modelu (`bookTx`). Raport niesie chwilę UTC, a operacje z plików i wpisane ręcznie są w modelu
+ * w czasie polskim – porównanie wprost liczyło operację z ostatnich 1–2 godzin przed raportem jako późniejszą niż raport.
+ * Raport XTB (godzina z pliku wprost, jak jego operacje) i stan wpisany ręcznie (koniec dnia) zostają bez zmian.
+ * Do porównań z datami operacji; `asOf` w bazie i na ekranie się nie zmienia.
+ */
+export const reportCut = (s: Pick<Snapshot, 'asOf' | 'broker' | 'manual'>): string =>
+  (s.manual || s.broker === 'XTB' || !s.asOf.endsWith('Z') ? s.asOf : warsawWall(s.asOf))
+
 const pad = (n: number) => String(n).padStart(2, '0')
 /**
  * Czas ścienny w Polsce → chwila UTC (ISO), niezależnie od strefy urządzenia (#52).
@@ -51,15 +60,6 @@ export function bookTx(tx: Tx[]): Tx[] {
     return date === t.date ? t : { ...t, date, at: t.date }
   })
 }
-
-/**
- * Chwila raportu w zegarze operacji z `bookTx`. Raport niesie chwilę UTC, a operacje z plików i wpisane ręcznie są w modelu
- * w czasie polskim – porównanie wprost liczyło operację z ostatnich 1–2 godzin przed raportem jako późniejszą niż raport.
- * Raport XTB (godzina z pliku wprost, jak jego operacje) i stan wpisany ręcznie (koniec dnia) zostają bez zmian.
- * Do porównań z datami operacji; `asOf` w bazie i na ekranie się nie zmienia.
- */
-export const reportCut = (s: Pick<Snapshot, 'asOf' | 'broker' | 'manual'>): string =>
-  (s.manual || s.broker === 'XTB' || !s.asOf.endsWith('Z') ? s.asOf : warsawWall(s.asOf))
 
 /** Wpisy, którym reguła zmienia dzień (do pokazania użytkownikowi i do testów). */
 export const movedDays = (tx: Tx[]) => bookTx(tx).filter(t => t.at && t.at.slice(0, 10) !== t.date.slice(0, 10))
