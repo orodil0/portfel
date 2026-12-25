@@ -1,9 +1,8 @@
-import { db } from '../../db'
-import type { ImportProblem, Snapshot } from '../../core/types'
+import type { ImportProblem, Snapshot, Tx } from '../../core/types'
 import { spinOffProposal } from '../../core/issues'
 import { coverOf } from '../../core/issueClose'
-import { atomic, ensureAccount, assertNotArchived, recordIssues, issuesNote, saveSnapshot } from '../store'
-import type { BatchCheck, BrokerModule, ImportBatch } from '../types'
+import { issuesNote } from '../notes'
+import type { BrokerModule, CheckResult, Draft } from '../types'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './csv'
 import { detectMbank, parseMbank } from './pdf'
 import { mbankInfo } from './info'
@@ -13,92 +12,58 @@ export const mbank: BrokerModule = {
   recognize(content) {
     if (content.kind === 'sheets') return null
     const { kind, text } = content
-    if (kind === 'pdf') return detectMbank(text) ? { label: 'mBank – portfel', run: c => importPortfolio(text, c.file.name) } : null
+    if (kind === 'pdf') return detectMbank(text) ? { label: 'mBank – portfel', read: () => portfolio(text) } : null
     const k = detectMbankCsv(text)
-    return k ? { label: `mBank eMakler – historia ${k === 'transakcje' ? 'transakcji' : 'finansowa'}`, run: c => importHistory(text, c.file.name, c.batch) } : null
+    return k ? { label: `mBank eMakler – historia ${k === 'transakcje' ? 'transakcji' : 'finansowa'}`, read: () => history(text) } : null
   }
 }
+
+const POSITIONS = { positions: true, cash: false }
 
 /** #10: zapis raportu uruchamia tę samą kontrolę co import historii – gdy historia transakcji sięga daty raportu. */
-async function importPortfolio(text: string, fileName: string): Promise<string> {
+function portfolio(text: string): Draft {
   const s = parseMbank(text)
-  let note = ''
-  await atomic(async () => {
-    await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
-    await saveSnapshot(s)
-    const cur = await db.snapshots.get(s.account)
-    const txs = await db.tx.where('account').equals(s.account).toArray()
-    if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
-      const mism = await mbankMismatches(s.account)
-      const n = await recordIssues(fileName, 'mBank', s.account, mism, { account: s.account, positions: true, cash: false })
-      note = (mism.length ? `; ${mism.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(n)
-    }
-  })
-  return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${note}`
-}
-
-/**
- * Historie mBanku z jednej paczki plików. Kontrola w trakcie paczki porównywałaby raport z niepełną historią (kolejność lat),
- * więc zbieramy rachunki z historią transakcji i sprawdzamy je na końcu – także gdy paczka została przerwana.
- */
-class MbankCheck implements BatchCheck {
-  /** Rachunek → plik historii transakcji o najpóźniejszym końcu zakresu. */
-  private read = new Map<string, { file: string; to: string }>()
-  note(account: string, file: string, to: string) { const cur = this.read.get(account); if (!cur || to > cur.to) this.read.set(account, { file, to }) }
-  async finish(): Promise<string[]> {
-    const out: string[] = []
-    for (const [account, { file, to }] of this.read) {
-      let day = '', mism: ImportProblem[] = [], n = 0
-      await atomic(async () => {
-        const snap = await db.snapshots.get(account)
-        // tylko pełny zakres: historia musi sięgać daty raportu, inaczej to nie kontrola (#10 B)
-        if (!snap || to < snap.asOf.slice(0, 10)) return
-        day = snap.asOf.slice(0, 10)
-        mism = await mbankMismatches(account)
-        n = await recordIssues(file, 'mBank', account, mism, { account, positions: true, cash: false })
-      })
-      if (day) out.push(`mBank …${account.slice(-4)}: ${mism.length ? `${mism.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}`)
-    }
-    this.read.clear()
-    return out
+  return {
+    broker: 'mBank', routing: 'file', idsFrom: 'broker', rows: [], ids: () => [],
+    accounts: [{ broker: s.broker, number: s.number, wrapper: s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły' }],
+    snapshot: s,
+    check: { needsTx: true, run: ({ snapshot: cur, tx }) => cur && cur.asOf === s.asOf && tx.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))
+      ? { problems: mbankMismatches(cur, tx), scope: POSITIONS } : undefined },
+    message: o => `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${o.check ? (o.check.problems.length ? `; ${o.check.problems.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(o.issues) : ''}`,
   }
 }
 
-async function importHistory(text: string, fileName: string, batch?: ImportBatch): Promise<string> {
+function history(text: string): Draft {
   const f = parseMbankCsv(text)
-  const account = `mBank|${f.number}`
-  let added = 0, n = 0, mism: ImportProblem[] = [], ran = false
-  let snap: Snapshot | undefined
-  await atomic(async () => {
-    const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
-    const fresh = f.tx.filter(t => !have.has(t.extId))
-    await assertNotArchived(account, fresh.length)
-    await ensureAccount('mBank', f.number, f.ikze ? 'IKZE' : 'Zwykły')
-    await db.tx.bulkAdd(fresh)
-    added = fresh.length
-    // Stare dywidendy mają tylko ISIN: nazwę bierzemy z nowszych wpisów tego samego papieru.
-    const all = await db.tx.where('account').equals(account).toArray()
-    const before = new Map(all.map(t => [t.id, t.symbol]))
-    for (const t of fillDividendNames(all)) if (before.get(t.id) !== t.symbol) await db.tx.update(t.id!, { symbol: t.symbol })
-  snap = await db.snapshots.get(account)
+  const whole = f.kind === 'transakcje'
   // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
-  ran = !batch && !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
-  mism = ran ? await mbankMismatches(account) : []
-  // #230: historia transakcji i historia finansowa mają tę samą nazwę eksportu – błąd wiersza niesie rodzaj i zamyka go tylko plik tego samego rodzaju
-  n = await recordIssues(fileName, 'mBank', account, [...f.unknown.map(p => ({ ...p, kind: f.kind })), ...mism], ran ? { account, positions: true, cash: false } : undefined, coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]), f.kind)
-  })
-  if (f.kind === 'transakcje') batch?.check(mbankInfo, () => new MbankCheck()).note(account, fileName, f.to)
-  const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
-  const check = !snap || (batch && f.kind === 'transakcje') ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
-    : f.kind === 'transakcje' ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
-  return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(n)}`
+  const reaches = (snap: Snapshot | undefined): snap is Snapshot => !!snap && f.to >= snap.asOf.slice(0, 10)
+  const compare = (snap: Snapshot | undefined, tx: Tx[]): CheckResult | undefined => (reaches(snap) ? { problems: mbankMismatches(snap, tx), scope: POSITIONS } : undefined)
+  return {
+    broker: 'mBank', routing: 'file', idsFrom: 'broker',
+    accounts: [{ broker: 'mBank', number: f.number, wrapper: f.ikze ? 'IKZE' : 'Zwykły' }],
+    rows: f.tx.map(t => ({ account: t.account, tx: t })), ids: () => f.tx.map(t => ({ extId: t.extId! })),
+    // Stare dywidendy mają tylko ISIN: nazwę bierzemy z nowszych wpisów tego samego papieru.
+    after: all => { const before = new Map(all.map(t => [t.id, t.symbol])); return fillDividendNames(all).filter(t => before.get(t.id) !== t.symbol).map(t => ({ id: t.id!, changes: { symbol: t.symbol } })) },
+    // #230: historia transakcji i historia finansowa mają tę samą nazwę eksportu – błąd wiersza niesie rodzaj i zamyka go tylko plik tego samego rodzaju
+    problems: { rows: f.unknown.map(p => ({ ...p, kind: f.kind })), cover: coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]), kind: f.kind },
+    check: { needsTx: true,
+      // w paczce plików kontrolę robimy raz, po wszystkich: w trakcie raport byłby porównany z niepełną historią
+      run: ({ snapshot, tx, batch }) => (!batch && whole ? compare(snapshot, tx) : undefined),
+      ...(whole ? { deferred: { name: 'mBank', until: f.to, run: ({ snapshot, tx }) => compare(snapshot, tx),
+        line: (account, { snapshot }, res, n) => { const day = snapshot!.asOf.slice(0, 10); return `mBank …${account.slice(-4)}: ${res.problems.length ? `${res.problems.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}` } } } : {}) },
+    message: o => {
+      const snap = o.state.snapshot, mism = o.check?.problems ?? []
+      const label = whole ? 'historia transakcji' : 'historia finansowa'
+      const check = !snap || (o.state.batch && whole) ? '' : o.check ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
+        : whole ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
+      return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${o.added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(o.issues)}`
+    },
+  }
 }
 
 /** Liczba papierów z historii NA CHWILĘ RAPORTU vs raport mBanku – ten sam moment odcięcia co uzgodnienie na pulpicie (#10). */
-async function mbankMismatches(account: string): Promise<ImportProblem[]> {
-  const snap = await db.snapshots.get(account)
-  if (!snap) return []
-  const all = await db.tx.where('account').equals(account).toArray()
+function mbankMismatches(snap: Snapshot, all: Tx[]): ImportProblem[] {
   const { qty } = mbankPosition(all.filter(t => t.date <= snap.asOf))
   const rep: Record<string, number> = {}
   for (const p of snap.positions) rep[p.symbol] = (rep[p.symbol] ?? 0) + p.quantity

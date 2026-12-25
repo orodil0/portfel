@@ -7,16 +7,16 @@ import type { Sheet } from './core/parsers/xtb'
 import { type Aliases } from './core/parsers/columns'
 import { ImportNeedsDecision, ImportNeedsMapping, type ReplaceConsent, type ImportRead } from './brokers/xtb/decisions'
 import { linesFromItems } from './core/parsers/pdf'
-import { recognize, ImportBatch, type ImportContext } from './brokers'
+import { recognize, commit, ImportBatch, type ImportContext, type Recognized } from './brokers'
 import { ensureAccount, recordIssues } from './brokers/store'
-import { ImportNeedsAccount, ImportAliasConflict, type AccountAliases, type NewFileAccount, type ManualTarget } from './brokers/account'
+import { ImportNeedsAccount, ImportAliasConflict, ImportNeedsOverlap, type AccountAliases, type NewFileAccount, type ManualTarget } from './brokers/account'
 import { decodeText } from './core/decode'
 import { resolvedWholeFile, reimportClose, openedAt, contentPrint, fallbackPrint, type FailedFile } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 export { ImportBatch }
-export { ensureAccount, recordIssues, ImportNeedsAccount, ImportAliasConflict, ImportNeedsDecision, ImportNeedsMapping }
+export { ensureAccount, recordIssues, ImportNeedsAccount, ImportAliasConflict, ImportNeedsDecision, ImportNeedsMapping, ImportNeedsOverlap }
 export type { ReplaceConsent, ImportRead }
 export type { AccountAliases, NewFileAccount, ManualTarget }
 export type { MismatchScope } from './brokers/store'
@@ -81,18 +81,31 @@ export async function closeWholeFile(failed: FailedFile) {
 
 export type ImportOptions = Omit<ImportContext, 'file'>
 
-export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
+/** Odczyt pliku do szkicu (moduł domu) i zapis (wspólny). */
+const save = (r: Recognized, ctx: ImportContext) => (r.read ? commit(r.read(ctx), ctx) : r.run!(ctx))
+
+async function recognized(file: File): Promise<Recognized> {
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
-    return recognize({ kind: 'sheets', sheets, fileName: file.name, aliases: await getMeta<Aliases>('columnAliases', {}) })!.run({ file, ...opt })
+    return recognize({ kind: 'sheets', sheets, fileName: file.name, aliases: await getMeta<Aliases>('columnAliases', {}) })!
   }
   if (name.endsWith('.pdf')) {
-    const t = await pdfText(file)
-    const r = recognize({ kind: 'pdf', text: t })
+    const r = recognize({ kind: 'pdf', text: await pdfText(file) })
     if (!r) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
-    return r.run({ file, ...opt })
+    return r
   }
-  if (name.endsWith('.csv') || name.endsWith('.txt')) return recognize({ kind: 'text', text: await decodeText(file) })!.run({ file, ...opt })
+  if (name.endsWith('.csv') || name.endsWith('.txt')) return recognize({ kind: 'text', text: await decodeText(file) })!
   throw new Error(`${file.name}: nieobsługiwany format`)
+}
+
+export async function importFile(file: File, opt: ImportOptions = {}): Promise<string> {
+  return save(await recognized(file), { file, ...opt })
+}
+
+/** Kolejność plików w paczce: pliki bez numeru rachunku po pozostałych – rachunek z raportu albo historii powstaje wcześniej. */
+export async function importOrder(files: File[]): Promise<File[]> {
+  const late = new Set<File>()
+  for (const f of files) if (/\.(csv|txt)$/i.test(f.name)) { try { if (recognize({ kind: 'text', text: await decodeText(f) })?.late) late.add(f) } catch { /* nieczytelny plik zgłosi błąd przy imporcie */ } }
+  return late.size ? [...files.filter(f => !late.has(f)), ...files.filter(f => late.has(f))] : files
 }
