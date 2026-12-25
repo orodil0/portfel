@@ -1,5 +1,6 @@
 /** Dzienny plik notowań w aplikacji: pobieranie, pamięć podręczna w IndexedDB i ceny bieżące pozycji. */
 import { db, FEED_PRICE_SOURCE, getMeta, setMeta } from './db'
+import { isPartId } from './core/paperId'
 import { feedIndex, feedLookup, feedSeries, feedVersion, type FeedIndex, type FeedLookup } from './core/sources/feed'
 import { eurostatHicp } from './core/sources/eurostat'
 import type { Series } from './core/sources/types'
@@ -73,8 +74,16 @@ function rawSeries(id: string): Promise<Series | null> {
 }
 
 let lookup: FeedLookup | null = null
+/** #68 B: symbole notowań wydzielonych walorów (ustawiane przy budowie modelu). Zmiana symbolu każe pobrać cenę od nowa. */
+let quotes = new Map<string, string>()
+export function setQuoteSymbols(next: Map<string, string>) {
+  for (const id of new Set([...quotes.keys(), ...next.keys()])) if (quotes.get(id) !== next.get(id)) synced.delete(id)
+  quotes = next
+}
 /** Identyfikator w pliku notowań dla symbolu z importu (null, gdy go nie ma). Mapy wyszukiwania powstają raz na wersję listy (#32). */
 export async function feedIdOf(symbol: string): Promise<string | null> {
+  // #68 B: wydzielony walor ma notowania tylko pod własnym symbolem notowań; notowania symbolu z pliku należą do drugiego waloru
+  if (isPartId(symbol)) { const q = quotes.get(symbol); if (!q) return null; symbol = q }
   const idx = await loadIndex()
   if (!idx) return null
   // nowa lista (także kopia offline innej wersji) wymienia mapy; ta sama wersja ich nie buduje ponownie

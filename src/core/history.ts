@@ -3,7 +3,7 @@
  * Pozycje bez notowań wyceniane są po koszcie zakupu (płasko) – liczba takich pozycji trafia do wyniku.
  */
 import type { Tx } from './types'
-import { addLot, lotIdOf, lotKey, LOT_EPS, takeLots, txOrder, type LotBook, splitLots } from './lots'
+import { addLot, lotIdOf, lotKey, LOT_EPS, takeLots, type LotBook, splitLots, sortTx } from './lots'
 import type { FX } from './fx'
 import type { Point } from './sources/types'
 
@@ -114,7 +114,7 @@ export function valueSeries(tx: Tx[], keep: (a: string) => boolean, priceAt: Pri
   const rates = new Map<string, number>()
   const rate = (c: string, d: string) => { const k = c + d; let r = rates.get(k); if (r === undefined) { r = fx.rate(c, d, false); rates.set(k, r) } return r }
   // #63 B: te same partie FIFO (rachunek + symbol) i ta sama kolejność operacji co w silniku podatkowym
-  const sorted = tx.filter(t => keep(t.account)).sort(txOrder)
+  const sorted = sortTx(tx.filter(t => keep(t.account)))
   const book: LotBook = new Map(), cash = new Map<string, number>()
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v)
   const atCost = new Set<string>()

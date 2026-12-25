@@ -8,8 +8,10 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
+import { fileSymbol } from './paperId'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
+import { sortTx } from './lots'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
 import { settlesNextYear } from './settlement'
@@ -119,13 +121,13 @@ export class TaxEngine {
   }
 
   /** Zakupy, sprzedaże i podziały w kolejności księgowania – do odtworzenia liczby sztuk na dany dzień. */
-  trades(): Tx[] { return this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT').sort(txOrder) }
+  trades(): Tx[] { return sortTx(this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT')) }
   wrapper = (acc: string) => this.accounts.get(acc)?.wrapper ?? 'Zwykły'
   label = (acc: string) => this.accounts.get(acc)?.label?.trim() || acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]
 
   private run() {
-    const tx = [...this.tx].sort(txOrder) // wspólna kolejność i księga partii z wykresem wartości (#63)
+    const tx = sortTx([...this.tx]) // wspólna kolejność i księga partii z wykresem wartości (#63)
     for (const r of tx) {
       const key = `${r.account}§${r.symbol}`
       if (r.name && r.symbol) this.names.set(r.symbol, r.name)
@@ -279,7 +281,7 @@ export class TaxEngine {
   private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
     const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
     if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
-    const suffix = g.symbol?.match(FOREIGN_SUFFIX)?.[0]
+    const suffix = (g.symbol ? fileSymbol(g.symbol) : undefined)?.match(FOREIGN_SUFFIX)?.[0]
     if (suffix) return ['zagranica', `giełda zagraniczna (${suffix})`]
     if (g.symbol?.endsWith('.PL')) {
       const share = g.wht / g.gross, pct = `${(Math.round(share * 1000) / 10).toString().replace('.', ',')}%`

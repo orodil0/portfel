@@ -248,6 +248,111 @@ it('wynik z decyzją = wynik danych, w których drugi walor ma od początku wła
   }
 })
 
+// ── część 2: cena, notowania i ustawienia drugiego waloru; wpisy dodane po rozdziale ──
+const { classify } = await import('../src/core/classify')
+const { symLabel } = await import('../src/core/assetId')
+const { fileSymbol, isPartId } = await import('../src/core/paperId')
+const { feedIdOf, setQuoteSymbols } = await import('../src/feedData')
+const { feedLookup } = await import('../src/core/sources/feed')
+
+it('drugi walor ma własną cenę: nie dziedziczy ceny symbolu, a walor przy symbolu ją zachowuje', async () => {
+  await two()
+  await db.prices.put({ symbol: 'ABC', price: 120, currency: 'PLN', asOf: '2026-12-01T00:00:00.000Z', source: 'ręcznie' })
+  await save(decision({ accounts: { 'N|2': P } }))
+  const value = async () => (await model()).holdings.map(h => [h.account, h.symbol, h.value === null ? null : Math.round(h.value)]).sort()
+  expect(await value()).toEqual([['M|1', 'ABC', 1200], ['M|1', P, null], ['N|2', P, null]])
+  await db.prices.put({ symbol: P, price: 50, currency: 'PLN', asOf: '2026-12-02T00:00:00.000Z', source: 'ręcznie' })
+  expect(await value()).toEqual([['M|1', 'ABC', 1200], ['M|1', P, 50], ['N|2', P, 150]])
+  // cofnięcie rozdziału usuwa cenę waloru, który przestaje istnieć (podgląd to zapowiada); wspólna cena wraca dla całości
+  const pre = await previewSymbolSplit('ABC', null)
+  expect(pre.droppedPrices).toBe(1)
+  await undoSymbolSplit('ABC', pre.print)
+  expect(await db.prices.get(P)).toBeUndefined()
+  // bez decyzji dane znów pokazują dwa ISIN pod symbolem, więc wspólna cena jest wstrzymana jak przed rozdziałem
+  expect(await value()).toEqual([['M|1', 'ABC', null], ['N|2', 'ABC', null]])
+})
+
+it('symbol z pliku decyduje o rozpoznaniu waloru (giełda, źródło dywidendy), ustawienia są osobne; etykieta pokazuje nazwę', async () => {
+  const id = partId('XYZ.DE', B)
+  expect([fileSymbol(id), fileSymbol('XYZ.DE'), isPartId(id), isPartId('XYZ.DE'), isPartId('~x')]).toEqual(['XYZ.DE', 'XYZ.DE', true, false, false])
+  expect(classify(id, 'X', 'EUR').market).toBe(classify('XYZ.DE', 'X', 'EUR').market)
+  expect(classify(id, 'X', 'EUR', { 'XYZ.DE': { sector: 'wspólny' } }).sector).not.toBe('wspólny')
+  expect(classify(id, 'X', 'EUR', { [id]: { sector: 'własny' } }).sector).toBe('własny')
+  // wbudowana klasyfikacja znanego symbolu dotyczy waloru przy symbolu, nie wydzielonego
+  expect(classify(partId('VWCE.DE', B), 'X', 'EUR').market).not.toBe(classify('VWCE.DE', 'X', 'EUR').market)
+  await acc('M|1')
+  await db.tx.bulkAdd([{ ...op('M|1', '2024-01-10', 'BUY', 10, 100, B), symbol: 'XYZ.DE', name: 'XYZ.DE' }, { ...op('M|1', '2025-05-10', 'DIVIDEND', 0, 0, B), symbol: 'XYZ.DE', name: 'XYZ.DE', amount: 100 }])
+  const divs = async () => (await model()).engine.dividends(2025).map((d: any) => [d.symbol, d.source])
+  const joined = await divs()
+  await db.meta.put({ key: SPLITS_KEY, value: { 'XYZ.DE': { symbol: 'XYZ.DE', parts: [{ id, name: 'Drugi fundusz', isins: [B] }], accounts: {}, ops: {}, at: 'x' } } })
+  expect(await divs()).toEqual([[id, joined[0]![1]]])
+  expect(symLabel(id)).toBe('XYZ.DE · Drugi fundusz')
+  expect((await model()).holdings[0]!.name).toBe('Drugi fundusz')
+})
+
+it('notowania: wydzielony walor korzysta tylko z własnego symbolu notowań, nigdy z notowań symbolu z pliku', async () => {
+  const idx = { updated: '2026-12-24', items: [{ id: 'ABC.WA', label: 'ABC' }, { id: 'ABD.WA', label: 'ABD' }] } as any
+  expect(feedLookup(idx).find('ABC')).toBe('ABC.WA')
+  await db.meta.put({ key: 'feedIndex', value: idx })
+  setQuoteSymbols(new Map())
+  expect(await feedIdOf(P)).toBeNull()
+  setQuoteSymbols(new Map([[P, 'ABD']]))
+  expect([await feedIdOf('ABC'), await feedIdOf('ABD'), await feedIdOf(P)]).toEqual(['ABC.WA', 'ABD.WA', 'ABD.WA'])
+  expect(validSplits({ ABC: decision({ parts: [{ id: P, name: 'x', isins: [B], quote: 'ABD' }] }) })).toBe(true)
+  expect(validSplits({ ABC: decision({ parts: [{ id: P, name: 'x', isins: [B], quote: ' ' }] }) })).toBe(false)
+  expect(validSplits({ ABC: decision({ parts: [{ id: `${P}~x`, name: 'x', isins: [B] }] }) })).toBe(false)
+  await two()
+  await save(decision({ parts: [{ id: P, name: 'ABC drugi', isins: [B], quote: 'ABD' }] }))
+  setQuoteSymbols(new Map())
+  await model() // budowa modelu przekazuje symbole notowań z decyzji
+  expect(await feedIdOf(P)).toBe('ABD.WA')
+  // sam podgląd innej decyzji nie zmienia notowań ani etykiet
+  await previewSymbolSplit('ABC', null)
+  expect([await feedIdOf(P), symLabel(P)]).toEqual(['ABD.WA', 'ABC · ABC drugi'])
+})
+
+it('wpis dodany w aplikacji pod wydzielonym walorem należy do niego; po cofnięciu rozdziału wraca pod symbol z pliku', async () => {
+  await two()
+  await save(decision({ accounts: { 'N|2': P } }))
+  await db.tx.add({ account: 'M|1', date: '2025-08-01T12:00:00.000Z', type: 'BUY', symbol: P, quantity: 2, price: 30, currency: 'PLN', fee: 0, amount: 0, source: 'manual' })
+  expect((await rows()).filter(r => r[0] === 'M|1')).toEqual([['M|1', 'ABC', 10, 1000], ['M|1', P, 3, 100]])
+  expect((await model()).splitPending).toEqual([])
+  await save(null)
+  expect((await db.tx.toArray()).some(t => t.symbol === P)).toBe(false)
+  expect((await rows()).filter(r => r[0] === 'M|1')).toEqual([['M|1', 'ABC', 13, 860]])
+})
+
+it('cena z raportu: każdy walor dostaje cenę ze swojej pozycji, niezależnie od kolejności raportów; cofnięcie rozdziału nic nie zostawia', async () => {
+  const { paperPrices } = await import('../src/core/symbolSplit')
+  const snap = (account: string, day: string, isin: string, q: number, value: number) => ({ account, broker: account.split('|')[0], number: account.split('|')[1], asOf: `${day}T12:00:00.000Z`,
+    positions: [{ symbol: 'ABC', name: 'ABC', quantity: q, price: value / q, currency: 'PLN', value, valueCurrency: 'PLN', cost: null, isin }] }) as any
+  const sA = snap('P|1', '2026-12-10', A, 10, 1200), sB = snap('R|2', '2026-12-14', B, 5, 250)
+  const d = { ABC: decision() }
+  for (const order of [[sA, sB], [sB, sA]]) {
+    // tabela cen: ostatni wczytany raport z nowszą datą wygrywa – tu zawsze raport drugiego waloru (14.12)
+    const table = [{ symbol: 'ABC', price: 50, currency: 'PLN', asOf: sB.asOf, source: 'R' }]
+    const out = new Map(paperPrices(table, order, d).map(p => [p.symbol, [p.price, p.asOf.slice(0, 10), p.source]]))
+    expect([out.get('ABC'), out.get(P)]).toEqual([[120, '2026-12-10', 'P'], [50, '2026-12-14', 'R']])
+  }
+  // nowsza własna cena wydzielonego waloru (wpisana albo z notowań) wygrywa z raportem; cena symbolu z notowań zostaje
+  const own = paperPrices([{ symbol: 'ABC', price: 130, currency: 'PLN', asOf: '2026-12-20', source: 'notowania' }, { symbol: P, price: 55, currency: 'PLN', asOf: '2026-12-21T00:00:00.000Z', source: 'ręcznie' }], [sA, sB], d)
+  expect(own.map(p => [p.symbol, p.price]).sort()).toEqual([['ABC', 130], [P, 55]])
+  // raport z oboma walorami pod symbolem: cena symbolu liczona tylko z jego pozycji
+  const both = { ...sA, positions: [...sA.positions, ...snap('P|1', '2026-12-10', B, 5, 250).positions] }
+  const mixed = new Map(paperPrices([{ symbol: 'ABC', price: 1450 / 15, currency: 'PLN', asOf: both.asOf, source: 'P' }], [both], d).map(p => [p.symbol, p.price]))
+  expect([mixed.get('ABC'), mixed.get(P)]).toEqual([120, 50])
+  expect(paperPrices(own, [sA, sB], {})).toBe(own)
+  // w modelu: rachunki tylko z raportem, wycena każdego waloru własną ceną
+  await acc('P|1'); await acc('R|2')
+  await db.snapshots.bulkPut([sA, sB]); await db.prices.put({ symbol: 'ABC', price: 50, currency: 'PLN', asOf: sB.asOf, source: 'R' })
+  const pricesBefore = JSON.stringify(await db.prices.toArray())
+  await save(decision())
+  const m = await model()
+  expect(m.holdings.map(h => [h.account, h.symbol, h.price]).sort()).toEqual([['P|1', 'ABC', 120], ['R|2', P, 50]])
+  await save(null)
+  expect(JSON.stringify(await db.prices.toArray())).toBe(pricesBefore)
+})
+
 // ── bilans otwarcia utworzony ze starszego raportu (uwagi z odbioru #278) ──
 const pr = (day: string, a: [number, number] | null, b: [number, number] | null) => ({ account: 'P|9', broker: 'P', number: '9', asOf: `${day}T12:00:00.000Z`, cash: 0, cashCurrency: 'PLN', positions: [
   ...(a ? [{ symbol: 'ABC', quantity: a[0], value: a[0] * 300, valueCurrency: 'PLN', cost: a[0] * a[1], isin: A }] : []),

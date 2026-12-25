@@ -1,5 +1,6 @@
 import { withoutPrices } from '../core/dataGaps'
 import { IsinQuestions } from '../ui/IsinQuestions'
+import { SplitPending } from '../ui/SymbolSplits'
 import { handMark } from '../core/validate'
 import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
@@ -223,6 +224,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
           <MissingPrices holdings={hs} />
           <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
           <IsinQuestions />
+          <SplitPending m={m} />
           <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
           <MissingCosts holdings={hs} />
           <StaleRates rows={m.fx.staleSummary()} />

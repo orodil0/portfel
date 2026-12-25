@@ -7,7 +7,7 @@
  * Zapis rozdziału to osobny etap i osobna decyzja.
  */
 import { AMOUNT_ASSET, costKey } from './reports'
-import { LOT_EPS, txOrder } from './lots'
+import { LOT_EPS, sortTx } from './lots'
 import type { AccountPrices, SymbolConflict } from './identity'
 import type { Price, Snapshot, Tx } from './types'
 
@@ -55,7 +55,7 @@ export function isinSplitPreview(tx: Tx[], snapshots: Snapshot[], conflicts: Map
   const out: SplitPreview[] = []
   for (const c of conflicts.values()) {
     if (c.isins.length < 2) continue
-    const ops = tx.filter(t => t.symbol === c.symbol && TRADE.has(t.type)).sort(txOrder)
+    const ops = sortTx(tx.filter(t => t.symbol === c.symbol && TRADE.has(t.type)))
     const pos = snapshots.flatMap(s => s.positions.filter(p => p.symbol === c.symbol && p.category !== AMOUNT_ASSET).map(p => ({ account: s.account, isin: norm(p.isin), quantity: p.quantity, name: p.name })))
     // ISIN znane na rachunku: z operacji i ze stanu
     const known = new Map<string, Set<string>>()

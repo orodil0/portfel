@@ -1,5 +1,6 @@
 import { brokerInfo } from '../brokers/info'
 import { isAssetId } from './assetId'
+import { fileSymbol } from './paperId'
 /** Klasyfikacja walorów: klasa, region, waluta ekspozycji, rynek/indeks i branża. Wszystko można nadpisać w ustawieniach. */
 export interface Cls { assetClass: string; region: string; exposure: string; market?: string; sector?: string }
 const BOND = /^(EDO|TOS|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$/
@@ -51,8 +52,10 @@ export const KNOWN: Record<string, Partial<Cls>> = {
 
 const root = (s: string) => s.toUpperCase().replace(/\.[A-Z]{2}$/, '')
 
-export function classify(symbol: string, broker: string, currency: string, overrides: Record<string, Partial<Cls>> = {}): Cls {
+export function classify(id: string, broker: string, currency: string, overrides: Record<string, Partial<Cls>> = {}): Cls {
   let c: Cls
+  // #68 B: wydzielony walor jest rozpoznawany po symbolu z pliku (końcówka giełdy, seria), ale własne ustawienia ma pod swoim identyfikatorem
+  const symbol = fileSymbol(id)
   const r = root(symbol)
   // #106 B: aktywo z lokalnym identyfikatorem (lokata, nieruchomość) nie jest klasyfikowane po nazwie ani po brokerze
   if (isAssetId(symbol)) c = { assetClass: 'Inne', region: '?', exposure: currency, market: 'Aktywo wyceniane kwotą', sector: 'Aktywo wyceniane kwotą' }
@@ -67,5 +70,5 @@ export function classify(symbol: string, broker: string, currency: string, overr
   else if (symbol.endsWith('.UK')) c = { assetClass: 'Akcje', region: 'Wielka Brytania', exposure: 'GBP', market: 'Wielka Brytania – akcje' }
   else c = { assetClass: 'Inne', region: '?', exposure: currency, market: 'Nieznany' }
   c.sector = c.sector ?? SECTOR[r] ?? 'Nieznana (ustaw w Dane i ustawienia)'
-  return { ...c, ...KNOWN[symbol], ...overrides[symbol] }
+  return { ...c, ...(id === symbol ? KNOWN[symbol] : {}), ...overrides[id] }
 }

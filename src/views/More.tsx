@@ -1,5 +1,6 @@
 import { isAssetId, symLabel } from '../core/assetId'
 import { IsinQuestions } from '../ui/IsinQuestions'
+import { SymbolSplitCard } from '../ui/SymbolSplits'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
@@ -100,6 +101,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
         {m && <AmbiguousPrices holdings={m.holdings} conflicts={m.conflicts} pinned={m.accountPrices} />}
         <IsinQuestions answered />
+        {m && <SymbolSplitCard m={m} />}
         {m && <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />}
         {m && <MissingCosts holdings={m.holdings} />}
         <PriceList prices={prices} />

@@ -1,4 +1,4 @@
-import { qtyAfter, txOrder } from './core/lots'
+import { qtyAfter, sortTx } from './core/lots'
 import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { instrumentFacts, type Instruments } from './core/instruments'
@@ -8,7 +8,9 @@ import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type Accou
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
 import { applyTxEdits, ledger, openingFor, reports as reportView, splitsOf, type Reading, type TxEdit } from './core/ledger'
-import { splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
+import { paperAccountSettings, paperNames, paperPrices, quoteSymbols, splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
+import { fileSymbol, setPaperNames } from './core/paperId'
+import { setQuoteSymbols } from './feedData'
 import { handMark } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
@@ -84,7 +86,7 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
     return items
   }
   const cash = new Map<string, number>(), qty = new Map<string, number>()
-  for (const t of [...mine].sort(txOrder)) { // kolejność ma znaczenie przy podziale akcji
+  for (const t of sortTx([...mine])) { // kolejność ma znaczenie przy podziale akcji
     if (t.type === 'BUY' || t.type === 'SELL') {
       qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
       if (t.source !== 'opening') cash.set(t.currency, (cash.get(t.currency) ?? 0) + (t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee))
@@ -120,15 +122,18 @@ export const modelInputs = () => readModelData()
  */
 export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise<Model> {
   const getMeta = async <T,>(key: string, def: T): Promise<T> => ((await src.meta.get(key))?.value as T) ?? def
-  const { tx: rawTx, accounts: accs, prices, losses, snapshots: rawSnapshots, settings } = data ?? await readModelData(src)
+  const { tx: rawTx, accounts: accs, prices: rawPrices, losses, snapshots: rawSnapshots, settings } = data ?? await readModelData(src)
   const setting = <T,>(key: typeof MODEL_SETTINGS[number], def: T): T => (settings[key] as T) ?? def
   const overrides = setting<Record<string, Partial<Cls>>>('classOverrides', {})
-  const reportCosts = setting<Record<string, number>>('reportCosts', {})
-  const reportDates = setting<Record<string, string>>('reportDates', {})
+  const savedCosts = setting<Record<string, number>>('reportCosts', {}), savedDates = setting<Record<string, string>>('reportDates', {})
   const divSource = setting<Record<string, DivSource>>('dividendSource', {})
   const feeCost = setting<Record<string, boolean>>('feeCost', {}) // A13
   // #68: operacje i raporty w zapisie obliczeń – walory rozdzielone decyzją użytkownika mają własny identyfikator
   const reading = settings as Reading, splits = splitsOf(reading)
+  // #68 B: cena wydzielonego waloru i cena symbolu z raportu, który pokazuje oba walory
+  const prices = paperPrices(rawPrices, rawSnapshots, splits)
+  // ustawienia rachunku (koszt i data z raportu, cena rachunku) idą za walorem, gdy rachunek ma tylko wydzielony walor
+  const reportCosts = paperAccountSettings(savedCosts, rawTx, rawSnapshots, splits), reportDates = paperAccountSettings(savedDates, rawTx, rawSnapshots, splits)
   const tx = ledger(rawTx, reading), snapshots = reportView(rawSnapshots, reading)
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = setting<Record<string, number>>('fxFallback', {})
@@ -139,7 +144,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   for (const t of tx) add(t.currency, t.date)
   for (const p of prices) add(p.currency, today)
   // #57: cena przypisana do rachunku może mieć walutę, której nie ma w operacjach ani we wspólnej tabeli cen
-  const accountPrices = setting<AccountPrices>('accountPrices', {})
+  const accountPrices = paperAccountSettings(setting<AccountPrices>('accountPrices', {}), rawTx, rawSnapshots, splits)
   for (const p of Object.values(accountPrices)) if (p?.currency) add(p.currency, today)
   // A03: pamięć kursów zapisujemy tylko wtedy, gdy doszły nowe kursy – nie przy każdym przeliczeniu
   let fxSaved = JSON.stringify(cache)
@@ -149,11 +154,19 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
+  // #68 B: nazwy i symbole notowań wydzielonych walorów – dla etykiet i pliku notowań
+  setPaperNames(paperNames(splits)); setQuoteSymbols(quoteSymbols(splits))
   const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
   const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots, splits))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
+  // #68 B: po rozdziale konfliktu już nie ma, ale cena przypisana przez użytkownika do rachunku nie może ustąpić starszej cenie wspólnej
+  for (const [key, pin] of Object.entries(accountPrices)) {
+    const symbol = key.slice(key.lastIndexOf('§') + 1), common = priceMap.get(symbol)
+    if (!pin || !Object.prototype.hasOwnProperty.call(splits, fileSymbol(symbol)) || conflicts.has(symbol) || (common && common.asOf >= pin.asOf)) continue
+    priceMap.set(key, { symbol, price: pin.price, currency: pin.currency, asOf: pin.asOf, source: 'ręcznie' })
+  }
   const splitPending = unassigned(rawTx, rawSnapshots, splits)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
@@ -212,7 +225,7 @@ export function reconcile(m: Model): ReconRow[] {
   const rows: ReconRow[] = []
   // #70: historia sortowana raz i dzielona na rachunki – zamiast sortowania całości dla każdego raportu
   const ledger = new Map<string, Tx[]>()
-  if (m.snapshots.some(s => !reportOnly.has(s.account))) for (const t of [...m.tx].sort(txOrder)) (ledger.get(t.account) ?? ledger.set(t.account, []).get(t.account)!).push(t)
+  if (m.snapshots.some(s => !reportOnly.has(s.account))) for (const t of sortTx([...m.tx])) (ledger.get(t.account) ?? ledger.set(t.account, []).get(t.account)!).push(t)
   for (const s of m.snapshots) {
     if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
     const label = m.engine.label(s.account)
