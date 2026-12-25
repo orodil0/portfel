@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } fro
 import { setMeta } from '../db'
 import { useLive } from '../model'
 import { BalanceChanged, createBalance, importLinks, previewAccountChoice, previewUndo, undoImportLink, UndoPlanChanged, type ChoicePreview, type LinkRow, type UndoPreview } from '../importLink'
+import { importJournal, previewImportUndo, undoImport, ImportUndoChanged, type JournalRow, type UndoPreview as ImportUndoPreview } from '../importJournal'
 import { TEMPLATE, UnknownCsvLayout, CsvRowErrors } from '../core/parsers/csv'
 import type { FailedFile } from '../core/issueClose'
 import { TX_PL, type TxType } from '../core/types'
@@ -335,6 +336,71 @@ function ImportLinks() {
   )
 }
 
+/**
+ * Etap 4: lista importów z „Cofnij import”. Cofnięcie usuwa to, co dodał wskazany import; „Cofnij dopisanie” (lista niżej) zostawia
+ * import, a zdejmuje samo powiązanie rachunku z pliku z innym rachunkiem.
+ */
+function ImportJournal() {
+  const rows = useLive<JournalRow[]>(importJournal, [])
+  const [ask, setAsk] = useState<{ id: string; p?: ImportUndoPreview; changed?: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+  const seq = useRef(0)
+  if (!rows?.length) return msg ? <p className="small" role="status">{msg}</p> : null
+  const load = async (id: string, changed?: string) => {
+    const n = ++seq.current
+    setAsk({ id, changed })
+    const p = await previewImportUndo(id).catch(() => null)
+    if (n !== seq.current) return
+    if (!p) { setAsk(null); setMsg('⚠ Tego importu nie da się już cofnąć – został cofnięty w innej karcie. Nic nie zmieniono.'); return }
+    setAsk({ id, p, changed })
+  }
+  const undo = async (r: JournalRow) => {
+    const p = ask?.p
+    if (!p) return
+    setBusy(true)
+    try {
+      const out = await undoImport(r.id, p.print)
+      setMsg(`✓ Cofnięto import pliku ${r.file}: usunięto ${out.removed} operacji${out.kept ? `, ${out.kept} zostaje, bo jest także w innym imporcie` : ''}. Ręczne korekty usuniętych operacji zostały zapamiętane i wrócą po ponownym imporcie pliku.`)
+      setAsk(null)
+    } catch (e: any) {
+      if (e instanceof ImportUndoChanged && !e.gone) await load(r.id, 'Dane zmieniły się od wyświetlenia podglądu (np. w innej karcie). Nic nie zmieniono – poniżej nowy podgląd; sprawdź go i zdecyduj jeszcze raz.')
+      else { setMsg(`⚠ Nie cofnięto: ${String(e?.message ?? e)}`); setAsk(null) }
+    }
+    setBusy(false)
+  }
+  return (
+    <details className="small" id="dziennik-importow">
+      <summary>Ostatnie importy ({rows.length})</summary>
+      <p className="small">„Cofnij import” usuwa operacje dodane przez wskazany plik i przywraca to, co zmienił (raport, ceny z raportu, wyceny, rachunek utworzony przez import). Operacje, które zawierał także inny plik, zostają. To co innego niż „Cofnij dopisanie” niżej, które zostawia import, a zdejmuje tylko przypisanie pliku do innego rachunku.</p>
+      {msg && <p className="small" role="status">{msg}</p>}
+      {rows.map(r => { const on = ask?.id === r.id, p = on ? ask!.p : undefined; return (
+        <div key={r.id} className="small" data-import={r.id} style={{ marginBottom: 8 }}>
+          <p><b>{r.file}</b> · {date(r.at.slice(0, 10))} {new Date(r.at).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })} · {r.broker}{r.labels.length ? ` · ${r.labels.join(', ')}` : ''} · dodano {r.added}, już było {r.same}{' '}
+            {r.undone ? <span data-import-undone>· cofnięty {date(r.undone.slice(0, 10))}</span>
+              : r.canUndo ? !on && <button onClick={() => { setMsg(''); void load(r.id) }} disabled={busy}>Cofnij import…</button>
+              : <span data-import-noundo>· bez cofania: {r.noUndo ?? 'stan sprzed importu jest przechowywany tylko dla ostatnich importów'}</span>}</p>
+          {on && <div className="held">
+            {ask!.changed && <p className="small warn" role="alert" data-import-changed>{ask!.changed}</p>}
+            {!p ? <p data-import-preview>Liczę podgląd…</p> : <div data-import-preview>
+              <p>Cofnięcie usunie {p.remove} {p.remove === 1 ? 'operację dodaną' : 'operacji dodanych'} przez ten import{p.edited ? `; ${p.edited} z nich ${p.edited === 1 ? 'ma ręczną korektę' : 'ma ręczne korekty'} – korekty zostaną zapamiętane i wrócą po ponownym imporcie pliku` : ''}. Wpisy ręczne, potwierdzone podziały i operacje z innych plików zostają.</p>
+              {p.negative.length > 0 && <div className="small warn" role="alert" data-import-negative>
+                <p className="small warn"><b>Po cofnięciu ilość spadnie poniżej zera</b> – zostają sprzedaże bez zakupów z tego pliku:</p>
+                <ul>{p.negative.map((n, i) => <li key={i}>{symLabel(n.symbol)} na „{n.account}”: {qty(n.quantity)}</li>)}</ul>
+              </div>}
+              {p.restore.length > 0 && <><p className="small">Razem z operacjami:</p><ul data-import-restore>{p.restore.map((t, i) => <li key={i}>{t}</li>)}</ul></>}
+              {p.stays.length > 0 && <><p className="small">Zostaje bez zmian:</p><ul data-import-stays>{p.stays.map((t, i) => <li key={i}>{t}</li>)}</ul></>}
+              {p.accounts.map(a => <p key={a.key} className="small" data-import-account>„{a.label}”: dziś {a.before}; po cofnięciu {a.after}.</p>)}
+              <p data-import-value>Wartość portfela: dziś {zl(p.value.before)}, po cofnięciu {zl(p.value.after)}.</p>
+            </div>}
+            <button onClick={() => { seq.current++; setAsk(null) }} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+            <button className="primary" data-import-undo onClick={() => undo(r)} disabled={busy || !p}>Cofnij import</button>
+          </div>}
+        </div>) })}
+    </details>
+  )
+}
+
 /** Co zmieniło się między dwoma podglądami cofnięcia – do pokazania, gdy zatwierdzenie zostało wstrzymane. */
 function planDiff(a: UndoPreview | undefined, b: UndoPreview): string[] {
   if (!a) return []
@@ -569,6 +635,7 @@ export function ImportBox() {
           <button className="primary" onClick={run} disabled={busy || staged.some(s => s.label === undefined)}>Zaimportuj ({staged.length})</button>
         </div>
       </div>}
+      <ImportJournal />
       <ImportLinks />
       <details className="small">
         <summary>Skąd wziąć pliki?</summary>

@@ -47,6 +47,8 @@ export interface Tx {
    * usuwany trwale, gdy ten sam wpis rozpozna plik o innej treści. Brak = pochodzenie niepewne – cofnięcie powiązania nie usuwa wpisu samo.
    */
   linked?: string
+  /** Etap 4: importy z dziennika, które zawierały tę operację. Brak = operacja sprzed dziennika albo ręczna: cofnięcie importu jej nie usuwa. */
+  imports?: string[]
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */

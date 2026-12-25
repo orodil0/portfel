@@ -51,7 +51,7 @@ export interface ImportContext {
 }
 
 /** Paczka kilku plików widziana przez wspólny zapis: kontrole odkładane na koniec. */
-export interface ImportBatchLike { defer(account: string, file: string, check: DeferredCheck): void; finish(): Promise<string[]> }
+export interface ImportBatchLike { defer(account: string, file: string, check: DeferredCheck, journalId?: string): void; finish(): Promise<string[]> }
 
 // ───────────────────────── Szkic importu ─────────────────────────
 // Moduł domu maklerskiego tylko czyta plik i oddaje szkic. Nie sięga do bazy: rachunek ustala, pytania zadaje, zgody sprawdza

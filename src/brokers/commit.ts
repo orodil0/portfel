@@ -7,6 +7,7 @@ import { db, getMeta, setMeta } from '../db'
 import type { ImportProblem, Tx } from '../core/types'
 import { atomic, ensureAccount, assertNotArchived, recordIssues, saveSnapshot, putPrice, openingInTx } from './store'
 import { hash } from './hash'
+import { watch, record, amend, nextId, type Watch } from './journal'
 import { ImportNeedsAccount, ImportNeedsOverlap, type AccountAliases, type ManualTarget, type OverlapRow } from './account'
 import { routeAccounts, type ImportChoices } from './route'
 import { contentKey, zoneUnsure, zoneShift, fromOwnFile, sameContent } from './match'
@@ -64,7 +65,7 @@ const rowRaw = ({ tx: r }: DraftRow, k: number) => `${r.date.slice(0, 10)} ${r.t
 const rowLine = ({ tx: r }: DraftRow) => `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
 
 /** Zapisuje szkic pliku. Zwraca komunikat dla użytkownika; pytanie do użytkownika jest wyjątkiem i niczego nie zmienia. */
-export async function commit(draft: Draft, ctx: ImportContext): Promise<string> {
+export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft.print ?? ''): Promise<string> {
   if (draft.nothing !== undefined) return draft.nothing
   const { file } = ctx
   const rows = draft.rows, content = draft.idsFrom === 'content', batch = draft.print ?? ''
@@ -75,9 +76,13 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
     : await routeNoNumber(file, draft, draft.routing.noNumber, ctx.accounts)
   const main = route.target(mainKey)
   const out: Outcome = { added: 0, same: 0, skipped: 0, held: 0, issues: 0, account: main, label: main, note: route.note, opened: 0, state: { tx: [], batch: !!ctx.batch } }
-  let overlapSkipped = 0
+  let overlapSkipped = 0, journal: Watch | undefined, jid = ''
   await atomic(async () => {
     await route.verify?.()
+    // dziennik importów: od tej chwili każdy zapis tej transakcji jest notowany ze stanem sprzed zmiany
+    jid = await nextId()
+    journal = watch()
+    const recognised: number[] = []
     // Zastąpienie zapisanej historii: ocena i zgoda na stanie bazy z chwili zapisu (#8, #50).
     if (draft.replace && main) {
       const old = (await db.tx.where('account').equals(main).toArray()).filter(t => draft.replace!.old(t)).sort((x, y) => x.id! - y.id!)
@@ -148,13 +153,13 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
     const fresh: Tx[] = [], perAccount = new Map<string, number>(), migrate: [number, Partial<Tx>][] = [], passedNow: string[] = []
     // #71: wpis dodany przez jeden plik w ramach dopisania traci znacznik wyłącznego pochodzenia, gdy rozpozna go plik o innej treści
     const unmark = new Set<number>(), passed: typeof plan = []
-    const recognised = (t: Tx) => { if (t.linked && t.linked !== batch) unmark.add(t.id!) }
+    const seen = (t: Tx) => { recognised.push(t.id!); if (t.linked && t.linked !== batch) unmark.add(t.id!) }
     for (const p of plan) {
       const have = find(p, p.extId)
       if (have) {
-        out.same++
+        out.same++; recognised.push(have.id!)
         if (!content) continue
-        recognised(have)
+        if (have.linked && have.linked !== batch) unmark.add(have.id!)
         // #71: wiersz dopisany do innego rachunku przed wprowadzeniem cofania powiązań – uzupełniamy pochodzenie przy ponownym imporcie
         if (!have.origin && have.source === 'csv' && p.account !== p.r.account) migrate.push([have.id!, { origin: p.r.account }])
         // inny plik = inna nazwa albo inna treść (dwa różne eksporty mogą się tak samo nazywać); starsze wpisy bez skrótu treści porównujemy po nazwie
@@ -163,15 +168,15 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
         continue
       }
       const old = p.k === 1 ? find(p, p.legacy) : undefined
-      if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); recognised(old); out.same++; continue }
+      if (old) { migrate.push([old.id!, { extId: p.extId, file: old.file ?? file.name }]); seen(old); out.same++; continue }
       // #52: wiersz zaimportowany wcześniej na tym urządzeniu według jego strefy – ta sama operacja; zapisany wpis zostaje bez zmian
       // – tylko starszy wpis (bez znacznika czasu polskiego), którego nie rozpoznał dokładnie żaden inny wiersz
       const dev = find(p, p.deviceId) ?? (p.k === 1 ? find(p, p.deviceLegacy) : undefined)
-      if (dev && zoneUnsure(dev) && !claimed.has(dev.id!)) { claimed.add(dev.id!); recognised(dev); out.same++; continue }
+      if (dev && zoneUnsure(dev) && !claimed.has(dev.id!)) { claimed.add(dev.id!); seen(dev); out.same++; continue }
       const twin = content ? shifted(p.account, p.r) : undefined
       if (twin) {
         claimed.add(twin.id!)
-        recognised(twin)
+        seen(twin)
         // ten sam plik (identyczna treść) wczytany wcześniej w innej strefie: pewne powtórzenie
         if (twin.batch && twin.batch === batch) { out.same++; continue }
         // inny plik: niepewne – nie zapisujemy drugi raz bez decyzji użytkownika
@@ -196,7 +201,7 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
         continue
       }
       const redirected = draft.routing === 'ask' && p.account !== p.r.account
-      fresh.push({ ...p.r.tx, account: p.account, ...draft.stamp, extId: p.extId, ...(redirected ? { origin: p.r.account, ...(batch ? { linked: batch } : {}) } : {}) } as Tx)
+      fresh.push({ ...p.r.tx, account: p.account, ...draft.stamp, extId: p.extId, imports: [jid], ...(redirected ? { origin: p.r.account, ...(batch ? { linked: batch } : {}) } : {}) } as Tx)
       if (p.r.whenAdded) note(p.account, { ...p.r.whenAdded, extId: p.extId, raw: p.r.whenAdded.raw + (p.k > 1 ? ` (wystąpienie ${p.k})` : '') })
       perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
     }
@@ -255,9 +260,11 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
       if (links.some(mark)) await setMeta('importLinks', links.map(l => (mark(l) ? { ...l, opening: true } : l)))
     }
     if (main && draft.routing !== 'file' && draft.routing !== 'ask') out.label = (await db.accounts.get(main))?.label ?? main
-  })
+    await record(journal, { id: jid, file: file.name, print: filePrint, broker: draft.broker, accounts: [...new Set(draft.accounts.map(a => route.target(keyOf(a))))], same: out.same, recognised,
+      ...(out.replaced && (out.replaced.removed || out.replaced.raw) ? { noUndo: 'import zastąpił wcześniejszą historię rachunku – nie da się jej bezpiecznie przywrócić' } : {}) })
+  }).finally(() => journal?.stop())
   const later = draft.check?.deferred
-  if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later)
+  if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later, jid)
   return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej z pliku CSV` : '')
 }
 
@@ -271,15 +278,15 @@ async function stateOf(account: string, withTx: boolean, batch: boolean): Promis
  */
 export class ImportBatch implements ImportBatchLike {
   /** Dom → rachunek → odłożone kontrole według kolejności prób. */
-  private checks = new Map<string, Map<string, Map<number, { file: string; check: DeferredCheck }>>>()
-  defer(account: string, file: string, check: DeferredCheck) {
-    const per = this.checks.get(check.name) ?? new Map<string, Map<number, { file: string; check: DeferredCheck }>>()
+  private checks = new Map<string, Map<string, Map<number, { file: string; check: DeferredCheck; jid?: string }>>>()
+  defer(account: string, file: string, check: DeferredCheck, jid?: string) {
+    const per = this.checks.get(check.name) ?? new Map<string, Map<number, { file: string; check: DeferredCheck; jid?: string }>>()
     this.checks.set(check.name, per)
-    const tries = per.get(account) ?? new Map<number, { file: string; check: DeferredCheck }>()
+    const tries = per.get(account) ?? new Map<number, { file: string; check: DeferredCheck; jid?: string }>()
     per.set(account, tries)
     const cur = tries.get(check.order)
     // z plików o zakresie dat zostaje ten o najpóźniejszym końcu; bez zakresu – ostatnio wczytany
-    if (!cur || check.until === undefined || cur.check.until === undefined || check.until > cur.check.until) tries.set(check.order, { file, check })
+    if (!cur || check.until === undefined || cur.check.until === undefined || check.until > cur.check.until) tries.set(check.order, { file, check, jid })
   }
   /** Także gdy paczka została przerwana. Błąd kontroli jednego domu nie zatrzymuje pozostałych. */
   async finish(): Promise<string[]> {
@@ -292,11 +299,16 @@ export class ImportBatch implements ImportBatchLike {
         for (const [account, tries] of [...per].sort((a, b) => first(a[1]) - first(b[1]))) {
           const line = await atomic(async () => {
             const state = await stateOf(account, true, false)
-            for (const [, { file, check }] of [...tries].sort((a, b) => a[0] - b[0])) {
+            for (const [, { file, check, jid }] of [...tries].sort((a, b) => a[0] - b[0])) {
               const res = check.run(state)
               if (!res) continue
-              const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
-              return check.line(account, state, res, n)
+              // sprawy z tej kontroli należą do importu pliku, z którego pochodzi – cofnięcie importu je zabiera
+              const w = watch()
+              try {
+                const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
+                if (jid) await amend(w, jid)
+                return check.line(account, state, res, n)
+              } finally { w.stop() }
             }
             return ''
           })

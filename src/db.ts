@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie'
-import { BACKUP_VERSION, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
+import { journalFor } from './core/importJournal'
+import { BACKUP_VERSION, JOURNAL_SECTION, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
 import { exportExtStorage, importExtStorage, wipeExtStorage, type ExtData } from './ext/storage'
@@ -50,10 +51,13 @@ export async function exportAll(ext?: ExtData) {
   ext ??= await exportExtStorage()
   const settings: Record<string, unknown> = {}
   for (const m of await db.meta.bulkGet(SETTINGS_KEYS)) if (m && m.value !== undefined) settings[m.key] = m.value
+  const journal = await db.meta.get(JOURNAL_SECTION)
   return { app: 'portfel', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), settings,
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
     snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray(), wealth: await db.wealth.toArray(),
-    ...(Object.keys(ext).length ? { ext } : {}) }
+    ...(Object.keys(ext).length ? { ext } : {}),
+    // dziennik importów: osobna sekcja (starsza wersja aplikacji ją pomija); tylko gdy istnieje – kopia bez importów wygląda jak dotąd
+    ...(journal ? { [JOURNAL_SECTION]: journal.value } : {}) }
 }
 
 /** Źródło cen pobieranych automatycznie z pliku notowań – odtwarzalne z sieci, więc poza odciskiem danych. */
@@ -169,6 +173,13 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
       if (absent && (opt.missing === 'keep' || KEEP_IF_ABSENT.includes(t))) continue
       await (target as any)[t].clear()
       if (!absent) await ((target as any)[t] as Table<any, any>).bulkPut(f[t])
+    }
+    // dziennik importów: z kopii, jeśli go ma; inaczej zostają tylko pozycje, na które wskazują przywrócone operacje
+    if (chk.journal) await target.meta.put({ key: JOURNAL_SECTION, value: f[JOURNAL_SECTION] })
+    else if (!chk.missing.includes('tx')) {
+      const cur = (await target.meta.get(JOURNAL_SECTION))?.value
+      const kept = cur ? journalFor({ seq: 0, entries: [], ...cur }, f.tx) : null
+      if (kept?.entries.length) await target.meta.put({ key: JOURNAL_SECTION, value: kept }); else await target.meta.delete(JOURNAL_SECTION)
     }
     if (chk.settings) {
       await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !(KEEP_SETTINGS_IF_ABSENT.includes(k) && !(k in chk.settings!))))

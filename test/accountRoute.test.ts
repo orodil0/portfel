@@ -91,7 +91,9 @@ describe('#71 C: import proponuje dopisanie do rachunku dodanego ręcznie', () =
     const linked = await dump()
     expect(await importFile(file('fundusz-ponownie.csv'))).toMatch(/0 nowych/)
     expect(await total()).toBe(10000)
-    expect((await dump()).tx).toEqual(linked.tx)
+    // plik o innej nazwie potwierdza te same operacje: zmienia się tylko ich pochodzenie w dzienniku importów
+    const plain = (rows: any[]) => rows.map(({ imports: _i, ...t }) => t)
+    expect(plain((await dump()).tx)).toEqual(plain(linked.tx))
     expect(await importLinks()).toMatchObject([{ from: 'Fundusz|B', to: A.key, toLabel: 'Mój rachunek', ops: 2, unsure: 0, opening: true }])
     const pv = await previewUndo('Fundusz|B', A.key)
     expect([Math.round(pv!.now), Math.round(pv!.after)]).toEqual([10000, 10000])

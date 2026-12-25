@@ -79,6 +79,12 @@ describe('audyt #8: import XTB nie usuwa historii bez decyzji użytkownika', () 
     const msg = await importFile(file(sheets))
     expect(msg).toMatch(/15 nowych operacji.*stan zgodny.*zastąpiono 2 operacji/)
     expect(await counts()).toEqual({ tx: 15, legacy: 0, raw: 0 })
+    // etap 4: import, który zastąpił wcześniejszą historię, jest na liście bez „Cofnij” i z wyjaśnieniem
+    const { importJournal, previewImportUndo } = await import('../src/importJournal')
+    const [entry] = await importJournal()
+    expect(entry).toMatchObject({ canUndo: false, added: 15 })
+    expect(entry!.noUndo).toMatch(/zastąpił wcześniejszą historię/)
+    expect(await previewImportUndo(entry!.id)).toBeNull()
     // ponowny import tego samego pliku niczego nie gubi ani nie dubluje
     expect(await importFile(file(sheets))).toMatch(/0 nowych operacji \(z 15\)/)
     expect(await db.tx.count()).toBe(15)
