@@ -22,7 +22,8 @@ export type AccountPrices = Record<string, { price: number; currency: string; as
 
 const norm = (s: string | undefined) => (s ?? '').trim().toUpperCase()
 
-export function symbolConflicts(tx: Tx[], snapshots: Snapshot[]): Map<string, SymbolConflict> {
+/** `separated` – ISIN-y symboli, które użytkownik uznał za dwa różne papiery, choć bieżące dane pokazują najwyżej jeden. */
+export function symbolConflicts(tx: Tx[], snapshots: Snapshot[], separated: Record<string, string[]> = {}): Map<string, SymbolConflict> {
   const seen = new Map<string, { isins: Map<string, Set<string>>; currencies: Set<string>; accounts: Set<string> }>()
   const at = (symbol: string) => { let e = seen.get(symbol); if (!e) seen.set(symbol, e = { isins: new Map(), currencies: new Set(), accounts: new Set() }); return e }
   const isin = (e: ReturnType<typeof at>, account: string, v: string | undefined) => { const i = norm(v); if (i) (e.isins.get(account) ?? e.isins.set(account, new Set()).get(account)!).add(i) }
@@ -33,8 +34,9 @@ export function symbolConflicts(tx: Tx[], snapshots: Snapshot[]): Map<string, Sy
     if (!p.noPrice && p.price !== null && norm(p.currency)) e.currencies.add(norm(p.currency))
   }
   const out = new Map<string, SymbolConflict>()
+  for (const symbol of Object.keys(separated)) at(symbol)
   for (const [symbol, e] of seen) {
-    const isins = [...new Set([...e.isins.values()].flatMap(x => [...x]))].sort()
+    const isins = [...new Set([...[...e.isins.values()].flatMap(x => [...x]), ...(Object.prototype.hasOwnProperty.call(separated, symbol) ? separated[symbol]! : [])])].sort()
     const currencies = [...e.currencies].sort()
     if (isins.length < 2 && currencies.length < 2) continue
     out.set(symbol, { symbol, isins, currencies: isins.length < 2 ? currencies : [], accounts: [...e.accounts].sort(),

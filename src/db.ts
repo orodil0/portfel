@@ -1,7 +1,7 @@
 import Dexie, { type Table } from 'dexie'
 import { journalFor } from './core/importJournal'
 import { keepImports, type Instruments } from './core/instruments'
-import { BACKUP_VERSION, JOURNAL_SECTION, INSTRUMENTS_SECTION, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
+import { BACKUP_VERSION, JOURNAL_SECTION, INSTRUMENTS_SECTION, ANSWERS_SECTION, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
 import { exportExtStorage, importExtStorage, wipeExtStorage, type ExtData } from './ext/storage'
@@ -52,14 +52,15 @@ export async function exportAll(ext?: ExtData) {
   ext ??= await exportExtStorage()
   const settings: Record<string, unknown> = {}
   for (const m of await db.meta.bulkGet(SETTINGS_KEYS)) if (m && m.value !== undefined) settings[m.key] = m.value
-  const journal = await db.meta.get(JOURNAL_SECTION), instruments = await db.meta.get(INSTRUMENTS_SECTION)
+  const journal = await db.meta.get(JOURNAL_SECTION), instruments = await db.meta.get(INSTRUMENTS_SECTION), answers = await db.meta.get(ANSWERS_SECTION)
   return { app: 'portfel', version: BACKUP_VERSION, exportedAt: new Date().toISOString(), settings,
     tx: await db.tx.toArray(), accounts: await db.accounts.toArray(), raw: await db.raw.toArray(),
     snapshots: await db.snapshots.toArray(), prices: await db.prices.toArray(), losses: await db.losses.toArray(), issues: await db.issues.toArray(), valuations: await db.valuations.toArray(), wealth: await db.wealth.toArray(),
     ...(Object.keys(ext).length ? { ext } : {}),
     // dziennik importów: osobna sekcja (starsza wersja aplikacji ją pomija); tylko gdy istnieje – kopia bez importów wygląda jak dotąd
     ...(journal ? { [JOURNAL_SECTION]: journal.value } : {}),
-    ...(instruments ? { [INSTRUMENTS_SECTION]: instruments.value } : {}) }
+    ...(instruments ? { [INSTRUMENTS_SECTION]: instruments.value } : {}),
+    ...(answers ? { [ANSWERS_SECTION]: answers.value } : {}) }
 }
 
 /** Źródło cen pobieranych automatycznie z pliku notowań – odtwarzalne z sieci, więc poza odciskiem danych. */
@@ -75,7 +76,7 @@ export async function dataPrint(ext?: ExtData): Promise<DataPrint & { ids: numbe
   ext ??= await exportExtStorage()
   const [tx, accounts, snapshots, losses, settings, prices, issues, valuations, raw, wealth] = await Promise.all([db.tx.toArray(), db.accounts.toArray(), db.snapshots.toArray(), db.losses.toArray(), db.meta.bulkGet(SETTINGS_KEYS),
     db.prices.toArray(), db.issues.toArray(), db.valuations.toArray(), db.raw.toArray(), db.wealth.toArray()])
-  const instruments = await db.meta.get(INSTRUMENTS_SECTION)
+  const instruments = await db.meta.get(INSTRUMENTS_SECTION), answers = await db.meta.get(ANSWERS_SECTION)
   const ids = tx.map(t => t.id!)
   const kept = prices.filter(p => p.source !== FEED_PRICE_SOURCE)
   const parts: unknown[] = [tx, accounts, snapshots, losses, settings.filter(Boolean)]
@@ -85,6 +86,7 @@ export async function dataPrint(ext?: ExtData): Promise<DataPrint & { ids: numbe
   if (wealth.length) parts.push({ wealth })
   // spis walorów: nie da się go odtworzyć (ISIN sprzedanych walorów), więc jego zmiana też czyni kopię nieaktualną
   if (instruments) parts.push({ instruments: instruments.value })
+  if (answers) parts.push({ answers: answers.value })
   // dane modułu dodatkowego (osobna baza): zmiana w nich też czyni kopię nieaktualną; bez modułu skrót się nie zmienia
   if (Object.keys(ext).length) parts.push({ ext })
   return { digest: digestOf(parts), ids, wealth: wealth.length, maxTxId: ids.reduce((m, i) => Math.max(m, i), 0),
@@ -199,6 +201,8 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
       }
       if (Object.keys(kept).length) await target.meta.put({ key: INSTRUMENTS_SECTION, value: kept }); else await target.meta.delete(INSTRUMENTS_SECTION)
     }
+    // odpowiedzi o numerach ISIN: z kopii, a kopia bez nich zostawia te z urządzenia
+    if (chk.answers) await target.meta.put({ key: ANSWERS_SECTION, value: f[ANSWERS_SECTION] })
     if (chk.settings) {
       await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !(KEEP_SETTINGS_IF_ABSENT.includes(k) && !(k in chk.settings!))))
       await target.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))

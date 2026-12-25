@@ -10,6 +10,7 @@ import { validUndone } from './undone'
 import { wealthProblems } from './wealth'
 import { JOURNAL_KEY, validJournal } from './importJournal'
 import { INSTRUMENTS_KEY, validInstruments } from './instruments'
+import { ANSWERS_KEY, validAnswers } from './isinQuestions'
 
 export const BACKUP_VERSION = 2
 
@@ -101,6 +102,8 @@ export const SETTINGS_KEYS = Object.keys(SETTINGS)
 export const JOURNAL_SECTION = JOURNAL_KEY
 /** Spis walorów (etap 5): osobna sekcja z tych samych powodów co dziennik. */
 export const INSTRUMENTS_SECTION = INSTRUMENTS_KEY
+/** #68: odpowiedzi „ten sam papier / dwa różne” – też osobna sekcja. */
+export const ANSWERS_SECTION = ANSWERS_KEY
 /**
  * Ustawienia, które dawniej dało się zapisać z wartością spoza zakresu (kurs zapasowy 0, stawka podatku ponad 100%). Kopia z taką
  * wartością musi dać się wczytać: wartość spoza zakresu jest pomijana (wraca domyślna), o czym mówi podgląd przywracania.
@@ -133,6 +136,8 @@ export interface BackupCheck {
   journal?: boolean
   /** Kopia ma spis walorów. */
   instruments?: boolean
+  /** Kopia ma odpowiedzi o numerach ISIN. */
+  answers?: boolean
   exportedAt?: string
   counts: Partial<Record<TableName, number>>
   /** Sekcje nieobecne w pliku (≠ pusta lista). */
@@ -164,6 +169,7 @@ export function checkBackup(d: unknown): BackupCheck {
   if (d.ext !== undefined && !(isObj(d.ext) && Object.values(d.ext).every(isObj))) throw new Error('Uszkodzona kopia: sekcja danych modułu ma zły format.')
   if (d[JOURNAL_SECTION] !== undefined && !validJournal(d[JOURNAL_SECTION])) throw new Error('Uszkodzona kopia: dziennik importów ma zły format.')
   if (d[INSTRUMENTS_SECTION] !== undefined && !validInstruments(d[INSTRUMENTS_SECTION])) throw new Error('Uszkodzona kopia: spis walorów ma zły format.')
+  if (d[ANSWERS_SECTION] !== undefined && !validAnswers(d[ANSWERS_SECTION])) throw new Error('Uszkodzona kopia: odpowiedzi o numerach ISIN mają zły format.')
   const problems = checkRows(d)
   if (problems.length) throw new Error(`Uszkodzona kopia: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? ` (i ${problems.length - 5} więcej)` : ''}.`)
   let settings: Record<string, unknown> | null = null, orphanEdits: string[] = []
@@ -183,7 +189,7 @@ export function checkBackup(d: unknown): BackupCheck {
     if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
     orphanEdits = orphans(d.settings.txEdits, d.tx as Record<string, unknown>[])
   }
-  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined }
+  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
 }
 
 /** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */
@@ -219,7 +225,7 @@ export function checkEdits(edits: unknown, tx: Record<string, unknown>[]): strin
 
 /** Czy klucz meta jest sklasyfikowany (ustawienie, pamięć podręczna albo lokalny). */
 export function knownMetaKey(k: string) {
-  return k === JOURNAL_SECTION || k === INSTRUMENTS_SECTION || SETTINGS_KEYS.includes(k) || LOCAL_KEYS.includes(k) || CACHE_KEYS.some(c => c.endsWith(':') ? k.startsWith(c) : k === c)
+  return k === JOURNAL_SECTION || k === INSTRUMENTS_SECTION || k === ANSWERS_SECTION || SETTINGS_KEYS.includes(k) || LOCAL_KEYS.includes(k) || CACHE_KEYS.some(c => c.endsWith(':') ? k.startsWith(c) : k === c)
 }
 
 /** Klucze główne tabel (jak w bazie) – powtórzony klucz nadpisałby wiersz po cichu. */
