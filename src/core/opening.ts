@@ -37,11 +37,14 @@ export function gapsBefore(tx: Tx[], account: string, asOf: string) {
   const run = new Map<string, number>(), first = new Map<string, string>(), gap = new Map<string, string>()
   for (const t of sortTx([...tx])) {
     if (t.account !== account || isOpening(t) || t.date > asOf || (t.type !== 'BUY' && t.type !== 'SELL' && t.type !== 'SPLIT')) continue
-    if (!first.has(t.symbol!)) first.set(t.symbol!, t.date)
+    // najwcześniejsza data, nie pierwsza w kolejności rozliczania: sprzedaż bez godziny rozliczana na końcu dnia ma datę
+    // wcześniejszą niż zakup z godziną, a wpis bilansu musi leżeć przed wszystkimi operacjami dnia
+    const f = first.get(t.symbol!); if (f === undefined || t.date < f) first.set(t.symbol!, t.date)
     const q = qtyAfter(run.get(t.symbol!) ?? 0, t)
     run.set(t.symbol!, q)
-    if (q < -EPS && !gap.has(t.symbol!)) gap.set(t.symbol!, first.get(t.symbol!)!)
+    if (q < -EPS) gap.set(t.symbol!, '')
   }
+  for (const symbol of gap.keys()) gap.set(symbol, first.get(symbol)!)
   return gap
 }
 /** Wpis bilansu z datą późniejszą niż raport (cofnięcie importu przywróciło starszy) – inaczej sprzedaże sprzed tej daty nie mają pokrycia. Daty poprawionej przez użytkownika nie ruszamy. */

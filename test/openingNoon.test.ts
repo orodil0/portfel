@@ -47,3 +47,14 @@ it('historia zaczyna się od podziału i sprzedaży bez godziny: wpis sprzed pie
   await db.snapshots.put(snap('2025-07-10T15:00:00.000Z', 30, 50)); await createOpening(['P|9']); await syncOpenings()
   expect(await state()).toEqual([30, 0, 0])
 })
+
+it('bilans ustalony w jednym uzgodnieniu: sprzedaż bez godziny i zakup z godziną w dniu raportu', async () => {
+  // raport 16:00 czasu polskiego pokazuje 40 szt.; tego dnia sprzedaż 8 bez godziny (południe) i zakup 4 o 15:00
+  await db.tx.bulkAdd([op('2025-06-10T13:00:00.000Z', 'BUY', 4, 50), op('2025-06-10T10:00:00.000Z', 'SELL', 8, 50)])
+  await db.snapshots.put(snap('2025-06-10T14:00:00.000Z', 40, 50)); await createOpening(['P|9'])
+  expect(await state()).toEqual([40, 0, 0])
+  // wpis leży przed najwcześniejszą operacją dnia, a kolejne uzgodnienie niczego nie zmienia
+  const row = (await db.tx.toArray()).find(t => t.source === 'opening' && t.type === 'BUY')!
+  expect([row.quantity, row.date < '2025-06-10T12:00:00.000Z']).toEqual([44, true])
+  const was = JSON.stringify(await db.tx.toArray()); await syncOpenings(); expect(JSON.stringify(await db.tx.toArray())).toBe(was)
+})
