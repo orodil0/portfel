@@ -6,6 +6,7 @@ import { mbank } from './mbank'
 import { csv } from './csv'
 
 export * from './types'
+export { commit, ImportBatch } from './commit'
 export const BROKERS: BrokerModule[] = [xtb, pko, mbank, csv]
 
 export function recognize(content: FileContent): Recognized | null {

@@ -1,17 +1,19 @@
-/** Do którego rachunku trafiają wiersze pliku CSV: przypisania, decyzje użytkownika i ich zapis. */
-import { db, getMeta, setMeta } from '../../db'
-import type { Tx } from '../../core/types'
-import type { CsvRow } from '../../core/parsers/csv'
-import { undoneOf, type UndoneMap } from '../../core/undone'
-import { ImportNeedsAccount, ImportAliasConflict, type AccountAliases, type NewFileAccount, type ManualTarget } from '../account'
-import { csvIds, contentKey, zoneUnsure, zoneShift } from './ids'
+/** Do którego rachunku trafiają operacje z pliku: przypisania, decyzje użytkownika i ich zapis. Wspólne dla wszystkich domów. */
+import { db, getMeta, setMeta } from '../db'
+import type { Tx } from '../core/types'
+import { undoneOf, type UndoneMap } from '../core/undone'
+import { ImportNeedsAccount, ImportAliasConflict, type AccountAliases, type NewFileAccount, type ManualTarget } from './account'
+import type { Draft, DraftRow, RowIds } from './types'
+import { contentKey, zoneUnsure, zoneShift } from './match'
 
 /**
  * #71 B: decyzje z karty sprzecznego przypisania (meta 'importChoices', w kopii).
  * `aliasKept` – rachunki z pliku, dla których użytkownik potwierdził dopisywanie do innego rachunku, mimo że rachunek z pliku istnieje.
  * `skipped` – identyfikatory wierszy pominiętych przy wyborze „osobno”, bo są już zapisane na dawnym celu: ponowny import ich nie dopisze.
  */
-export interface ImportChoices { aliasKept: string[]; skipped: string[] }
+export interface ImportChoices { aliasKept: string[]; skipped: string[]
+  /** Wiersze pliku domu pominięte jako zbieżne z operacją zapisaną wcześniej z pliku CSV (identyfikatory wierszy). Obowiązuje, dopóki zbieżny wpis istnieje. */
+  passed?: string[] }
 const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
 
 /**
@@ -19,15 +21,24 @@ const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
  * Jawna decyzja z karty (`decided`) ma pierwszeństwo przed wszystkim, także przed istnieniem rachunku z pliku.
  * Zapamiętane przypisanie zmienia się tylko po jawnej decyzji.
  */
-export async function routeAccounts(file: File, rows: CsvRow[], decided: AccountAliases = {}, distinct: string[] = [], seen: Record<string, string | null> = {}, existed?: string[]) {
+const first = (x: RowIds) => (x.k ?? 1) === 1
+/** Opis wiersza na kartach pytań. */
+const rowText = ({ tx: r }: DraftRow) => `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
+const lineOf = (rows: DraftRow[], i: number) => rows[i].line ?? i + 1
+
+export type Route = Awaited<ReturnType<typeof routeAccounts>>
+
+export async function routeAccounts(file: File, draft: Draft, decided: AccountAliases = {}, distinct: string[] = [], seen: Record<string, string | null> = {}, existed?: string[]) {
+  const rows = draft.rows, csvIds = (_rows: DraftRow[], target: (key: string) => string) => draft.ids(target)
+  const fileAccounts = new Map(draft.accounts.map(a => [`${a.broker}|${a.number}`, a]))
   const accounts = await db.accounts.toArray(), have = new Map(accounts.map(a => [a.key, a]))
   const saved = await getMeta<AccountAliases>('accountAliases', {})
   const choices = { ...noChoices(), ...(await getMeta<Partial<ImportChoices>>('importChoices', {})) }
   const inFile = new Map<string, NewFileAccount>()
   for (const r of rows) {
-    const key = `${r.broker}|${r.number}`
-    const e: NewFileAccount = inFile.get(key) ?? { key, broker: r.broker, number: r.number, rows: 0, symbols: [] }
-    e.rows++; if (r.symbol && !e.symbols.includes(r.symbol)) e.symbols.push(r.symbol)
+    const key = r.account, fa = fileAccounts.get(key)!
+    const e: NewFileAccount = inFile.get(key) ?? { key, broker: fa.broker, number: fa.number, rows: 0, symbols: [] }
+    e.rows++; if (r.tx.symbol && !e.symbols.includes(r.tx.symbol)) e.symbols.push(r.tx.symbol)
     inFile.set(key, e)
   }
   // przekierowanie działa tylko na istniejący, niezarchiwizowany rachunek; inaczej wracamy do pytania
@@ -35,32 +46,32 @@ export async function routeAccounts(file: File, rows: CsvRow[], decided: Account
   /** Wiersze rachunku `key` z pliku, które są już zapisane na rachunku `other` (ten sam skrót treści liczony z tamtym rachunkiem). */
   const overlapWith = async (key: string, other: string) => {
     const mine = csvIds(rows, k => k), theirs = csvIds(rows, k => (k === key ? other : k))
-    const idx = rows.map((_, i) => i).filter(i => `${rows[i].broker}|${rows[i].number}` === key)
-    const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [theirs[i].extId, theirs[i].legacy, mine[i].extId, mine[i].legacy])).toArray()).map(t => t.extId!))
-    const exact = (i: number) => found.has(theirs[i].extId) || (theirs[i].k === 1 && found.has(theirs[i].legacy))
+    const idx = rows.map((_, i) => i).filter(i => rows[i].account === key)
+    const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [theirs[i].extId, theirs[i].legacy, mine[i].extId, mine[i].legacy]).filter((x): x is string => !!x)).toArray()).map(t => t.extId!))
+    const exact = (i: number) => found.has(theirs[i].extId) || (first(theirs[i]) && !!theirs[i].legacy && found.has(theirs[i].legacy!))
     // #71/#52: starsze wpisy na tamtym rachunku mogły zostać zapisane w innej strefie czasowej (np. kopia z innego urządzenia) –
     // ta sama treść z godziną przesuniętą o strefę liczy się jako możliwe powtórzenie; każdy zapisany wpis najwyżej dla jednego wiersza
     const older = new Map<string, Tx[]>()
-    for (const t of await db.tx.where('account').equals(other).toArray()) if (zoneUnsure(t) && !found.has(t.extId!)) { const k = contentKey(t); older.set(k, [...(older.get(k) ?? []), t]) }
+    if (draft.idsFrom === 'content') for (const t of await db.tx.where('account').equals(other).toArray()) if (zoneUnsure(t) && !found.has(t.extId!)) { const k = contentKey(t); older.set(k, [...(older.get(k) ?? []), t]) }
     const used = new Set<number>()
-    const twin = (i: number) => { const t = (older.get(contentKey({ ...rows[i], account: other })) ?? []).find(x => !used.has(x.id!) && zoneShift(x, rows[i].date)); if (t) used.add(t.id!); return t }
-    return idx.flatMap(i => { const r = rows[i], hit = exact(i), tw = hit ? undefined : twin(i)
+    const twin = (i: number) => { const t = (older.get(contentKey({ ...rows[i].tx, account: other })) ?? []).find(x => !used.has(x.id!) && zoneShift(x, rows[i].tx.date)); if (t) used.add(t.id!); return t }
+    return idx.flatMap(i => { const hit = exact(i), tw = hit ? undefined : twin(i)
       if (!hit && !tw) return []
-      return [{ row: i + 2, id: mine[i].extId,
-        text: `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
+      return [{ row: lineOf(rows, i), id: mine[i].extId,
+        text: rowText(rows[i])
           + (tw ? ` (zapisany z inną godziną: ${tw.date.slice(0, 16).replace('T', ' ')} UTC)` : ''),
-        onBoth: found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy)), ...(tw ? { shifted: true } : {}) }] })
+        onBoth: found.has(mine[i].extId) || (first(mine[i]) && !!mine[i].legacy && found.has(mine[i].legacy!)), ...(tw ? { shifted: true } : {}) }] })
   }
-  const rowText = (r: CsvRow) => `${r.date.slice(0, 10)} ${r.type} ${r.symbol ?? ''} ${r.quantity || ''} ${r.quantity ? '× ' + r.price : ''} ${r.amount || ''} ${r.currency}`.replace(/\s+/g, ' ').trim()
   /** Wiersze rachunku `key` z pliku, które są już zapisane na nim samym; `as` – identyfikator, jaki wiersz dostałby na rachunku `to`. */
   const onOwn = async (key: string, to: string = key) => {
     const mine = csvIds(rows, k => k), theirs = to === key ? mine : csvIds(rows, k => (k === key ? to : k))
-    const idx = rows.map((_, i) => i).filter(i => `${rows[i].broker}|${rows[i].number}` === key)
-    const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [mine[i].extId, mine[i].legacy])).toArray()).map(t => t.extId!))
-    return idx.filter(i => found.has(mine[i].extId) || (mine[i].k === 1 && found.has(mine[i].legacy))).map(i => ({ row: i + 2, id: mine[i].extId, as: theirs[i].extId, text: rowText(rows[i]) }))
+    const idx = rows.map((_, i) => i).filter(i => rows[i].account === key)
+    const found = new Set((await db.tx.where('extId').anyOf(idx.flatMap(i => [mine[i].extId, mine[i].legacy]).filter((x): x is string => !!x)).toArray()).map(t => t.extId!))
+    return idx.filter(i => found.has(mine[i].extId) || (first(mine[i]) && !!mine[i].legacy && found.has(mine[i].legacy!))).map(i => ({ row: lineOf(rows, i), id: mine[i].extId, as: theirs[i].extId, text: rowText(rows[i]) }))
   }
   /** #72: karta pytała o ten rachunek z pliku, gdy go jeszcze nie było w aplikacji. */
   const askedBefore = (key: string) => existed !== undefined && key in seen && !existed.includes(key)
+  const lines = new Map(rows.map((_, i) => [lineOf(rows, i), i])), indexOf = (line: number) => lines.get(line)!
   const map = new Map<string, string>()
   const unknown: NewFileAccount[] = []
   const kept = new Set(choices.aliasKept), skipIds = new Map<string, string>() // identyfikator wiersza → nazwa rachunku, na którym już jest
@@ -83,13 +94,13 @@ export async function routeAccounts(file: File, rows: CsvRow[], decided: Account
       // wcześniejsza decyzja obowiązuje tylko dla rachunku, na który plik trafia teraz (identyfikator wiersza na nim);
       // po zmianie celu pytamy jeszcze raz, bo pominięcie spod innego identyfikatora nie zadziałałoby i kwota liczyłaby się dwa razy
       const at = dest === key || !found.length ? undefined : csvIds(rows, k => (k === key ? dest : k))
-      const settled = (o: { row: number; id: string }) => decidedBefore.has(at ? at[o.row - 2].extId : o.id)
+      const settled = (o: { row: number; id: string }) => decidedBefore.has(at ? at[indexOf(o.row)].extId : o.id)
       const open = found.map(f => ({ key: f.key, label: f.label, overlap: f.ov.filter(o => !settled(o)).map(({ row, id, text }) => ({ row, id, text })) })).filter(f => f.overlap.length)
       if (open.length && pick === undefined) { e.left = open; unknown.push(e); continue }
       if (pick !== undefined && found.length) {
         // zapis na rachunku z pliku albo na innym rachunku: zbieżne wiersze tylko po jawnym potwierdzeniu
         const there = pick === key ? undefined : csvIds(rows, k => (k === key ? pick : k))
-        for (const f of found) for (const o of f.ov) if (!distinct.includes(o.id)) skipIds.set(there ? there[o.row - 2].extId : o.id, f.label)
+        for (const f of found) for (const o of f.ov) if (!distinct.includes(o.id)) skipIds.set(there ? there[indexOf(o.row)].extId : o.id, f.label)
       }
     }
     if (have.has(key)) {
@@ -139,8 +150,8 @@ export async function routeAccounts(file: File, rows: CsvRow[], decided: Account
     const offer = [...manual, ...unknown.flatMap(u => { const ks = u.conflict ? [u.conflict.key] : (u.left ?? []).map(l => l.key); return ks.filter(k => valid(k) && !manual.some(m => m.key === k)).map(k => have.get(k)!) })]
     for (const a of offer) { const sn = snaps.get(a.key); targets.push({ key: a.key, label: a.label, stateAsOf: sn?.asOf.slice(0, 10), positions: sn?.positions.length ?? 0, hasHistory: (await db.tx.where('account').equals(a.key).count()) > 0 }) }
     const asked = new Set(unknown.map(u => u.key))
-    const draft = rows.filter(r => asked.has(`${r.broker}|${r.number}`)).map(r => { const { broker, number, signFixed: _f, dateDevice: _d, ...rest } = r; return { ...rest, account: `${broker}|${number}`, source: 'csv' } as Tx })
-    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key), draft)
+    const preview = rows.filter(r => asked.has(r.account)).map(r => ({ ...r.tx, account: r.account, ...(draft.stamp?.source ? { source: draft.stamp.source } : {}) }) as Tx)
+    throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key), preview)
   }
   for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
   const moved = [...map].filter(([from, to]) => from !== to)
@@ -197,7 +208,7 @@ export async function routeAccounts(file: File, rows: CsvRow[], decided: Account
       for (const k of kept) if (!was.has(k)) keptNow.add(k)
       for (const k of was) if (!kept.has(k)) keptNow.delete(k)
       const merged: ImportChoices = { aliasKept: [...keptNow].sort(), skipped: [...new Set([...now.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
-      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', merged)
+      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', { ...now, ...merged })
     },
   }
 }

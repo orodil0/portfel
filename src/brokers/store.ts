@@ -1,4 +1,5 @@
 import { db, getMeta } from '../db'
+import { hash } from './hash'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from '../core/types'
 import { openingChanges } from '../core/opening'
 import { bookTx } from '../core/bookDay'
@@ -11,7 +12,7 @@ import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, t
 /** Wszystkie tabele, których dotyka import: jeden import = jedno zatwierdzenie (#8, #72). Błąd w dowolnym kroku niczego nie zostawia. */
 export const atomic = <T>(fn: () => Promise<T>) => db.transaction('rw', [db.tx, db.raw, db.accounts, db.snapshots, db.prices, db.issues, db.valuations, db.meta], fn)
 
-export const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) }
+export { hash }
 
 export async function ensureAccount(broker: string, number: string, wrapper: Account['wrapper'] = 'Zwykły') {
   const key = `${broker}|${number}`
@@ -76,7 +77,7 @@ export async function recordIssues(file: string, broker: string, account: string
   return probs.length
 }
 
-export const issuesNote = (n: number) => n ? `; ⚠ ${n} do sprawdzenia → Transakcje › Do poprawy` : ''
+export { issuesNote } from './notes'
 
 /** Bieżąca cena z raportu brokera – nie nadpisuje nowszej (np. z dziennego pliku notowań). */
 export async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string) {

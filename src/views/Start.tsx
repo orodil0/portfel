@@ -70,7 +70,7 @@ const stillOpenLine = (open: FailedFile[]) => `ℹ Poprawka zapisana, ale sprawa
 const failKey = (f: FailedFile) => `${f.print}\n${f.file}`
 /** Powiązanie wstrzymanego importu z błędnymi próbami, które ma poprawić; `card` = błędny plik, z którego karty wskazano poprawkę (#242: karta wraca po „Anuluj” albo błędzie, jeśli jego sprawa nadal czeka). */
 interface FixLink { chain: FailedFile[]; card?: FailedFile }
-type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | MappingHeld | ManualHeld
+type Held = import('../importer').ImportNeedsDecision | import('../importer').ImportNeedsAccount | import('../importer').ImportNeedsOverlap | MappingHeld | ManualHeld
 const importLog = (() => {
   let lines: string[] = [], busy = false, held: Held[] = [], fails: RowFail[] = []
   const subs = new Set<() => void>(), replaces = new WeakMap<File, FixLink>()
@@ -123,7 +123,7 @@ const useImportLog = () => useSyncExternalStore(importLog.subscribe, importLog.g
 async function importFiles(picked: File[], from?: RowFail) {
   // najpierw raporty stanu (PDF), potem historie – wtedy już pierwszy import porównuje historię z raportem,
   // a wynik nie zależy od kolejności wybrania plików
-  const files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
+  let files = [...picked.filter(f => /\.pdf$/i.test(f.name)), ...picked.filter(f => !/\.pdf$/i.test(f.name))]
   const out: string[] = []
   importLog.set([`⟳ Importuję ${files.length} ${files.length === 1 ? 'plik' : 'plików'}…`], true)
   let imp: typeof import('../importer')
@@ -137,6 +137,8 @@ async function importFiles(picked: File[], from?: RowFail) {
   const stamp = (file: string, print: string) => imp.openedStamp(file, print).catch(() => undefined)
   // kilka plików naraz: kontrolę mBank z raportem robimy po wszystkich, bo kolejność lat nie może tworzyć różnic
   const batch = files.length > 1 ? new imp.ImportBatch() : undefined
+  // plik bez numeru rachunku (historia zleceń) czytamy po pozostałych: rachunek z raportu powstaje wcześniej
+  if (files.length > 1) files = await imp.importOrder(files).catch(() => files)
   for (const [i, f] of files.entries()) {
     // #245: nieprzewidziany błąd nie może zostawić ekranu w „Import w toku” – kończymy i wymieniamy pominięte pliki
     try {
@@ -156,9 +158,10 @@ async function importFiles(picked: File[], from?: RowFail) {
         if (r.open.length) out.push(stillOpenLine(r.open))
       } catch (e: any) {
         // wstrzymany import poprawionego pliku: sprawa zamknie się po jego zapisaniu
-        if ((chain.length || from || prev) && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f, { chain, card: from ?? prev })
+        if ((chain.length || from || prev) && (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount || e instanceof imp.ImportNeedsOverlap || e instanceof imp.ImportNeedsMapping || (canRead(f.name) && (e instanceof UnknownCsvLayout || !KNOWN_EXT.test(f.name))))) importLog.replacing(f, { chain, card: from ?? prev })
         if (e instanceof imp.ImportNeedsDecision) { importLog.hold(e); out.push(`⏸ ${f.name}: wstrzymany, nic nie zmieniono – wybierz, co zrobić (poniżej)`); continue }
         if (e instanceof imp.ImportNeedsAccount) { importLog.hold(e); out.push(`⏸ ${f.name}: ${e.unknown.some(u => u.noNumber) ? 'plik bez numeru rachunku' : e.unknown.some(u => u.conflict) ? 'plik był wcześniej dopisywany do innego rachunku' : 'nowy rachunek w pliku'} – wybierz, gdzie zapisać operacje (poniżej), nic nie zmieniono`); continue }
+        if (e instanceof imp.ImportNeedsOverlap) { importLog.hold(e); out.push(`⏸ ${f.name}: takie same operacje są już zapisane z pliku CSV – zdecyduj, co z nimi zrobić (poniżej), nic nie zmieniono`); continue }
         if (e instanceof imp.ImportNeedsMapping) { importLog.hold({ file: e.file, sheets: e.sheets, need: e.need }); out.push(`⏸ ${f.name}: ${e.need.recognized ? 'nietypowy układ kolumn' : 'nieznany format'} – wskaż dane (poniżej), nic nie zmieniono`); continue }
         const msg = String(e?.message ?? e)
         // plik tabelaryczny o nieznanym układzie: zamiast samego błędu – propozycja ręcznego mapowania
@@ -200,7 +203,7 @@ export function ImportLog() {
         <ul>{f.rows.slice(0, 20).map((r, i) => <li key={i} data-row-error>{rowError(r)}</li>)}{f.rows.length > 20 && <li className="muted">… i {f.rows.length - 20} kolejnych</li>}</ul>
         {!busy && <label className="btn primary">Wybierz poprawiony plik<input type="file" hidden data-fixed-file accept=".csv,.txt" onChange={e => { const x = e.target.files?.[0]; e.target.value = ''; if (x) { importLog.take(f); void importFiles([x], f) } }} /></label>}
       </div>)}
-      {held.map(h => 'reason' in h ? <ManualImport key={h.file.name + h.file.size} h={h} /> : 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
+      {held.map(h => 'reason' in h ? <ManualImport key={h.file.name + h.file.size} h={h} /> : 'need' in h ? <MappingImport key={h.file.name + h.file.size} h={h} /> : 'unknown' in h ? <AccountChoiceImport key={heldId(h)} h={h} /> : 'print' in h ? <OverlapImport key={heldId(h)} h={h} /> : <HeldImport key={h.file.name + h.file.size} h={h} />)}
     </div>
   )
 }
@@ -240,7 +243,7 @@ function ManualImport({ h }: { h: ManualHeld }) {
         importFile={async f => (await import('../importer')).importFile(f)}
         readXlsx={async f => (await (await import('read-excel-file/universal-single-thread')).default(f)) as unknown as { sheet: string; data: unknown[][] }[]}
         // pytanie o rachunek albo o zastąpienie historii: przejmują je istniejące karty decyzji
-        onHeld={e => { if (!(e instanceof Error) || !('unknown' in e || 'risk' in e)) return false; importLog.carry(h.file, (e as Held).file); importLog.hold(e as Held); setHanded(true); return true }}
+        onHeld={e => { if (!(e instanceof Error) || !('unknown' in e || 'risk' in e || 'print' in e)) return false; importLog.carry(h.file, (e as Held).file); importLog.hold(e as Held); setHanded(true); return true }}
         onClose={close} />
     </Suspense>
   )
@@ -397,6 +400,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
     }
     catch (e: any) {
       if (e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: rachunki zmieniły się od wyświetlenia pytania – wybierz jeszcze raz`); importLog.hold(e); return }
+      if (e instanceof imp.ImportNeedsOverlap) { importLog.release(h, `⏸ ${h.file.name}: takie same operacje są już zapisane z pliku CSV – zdecyduj, co z nimi zrobić (poniżej)`); importLog.hold(e); return }
       const msg = String(e?.message ?? e)
       const note = await registerNote(imp.recordFileFailure(h.file, msg), false)
       importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${msg} (${note})`)
@@ -405,7 +409,7 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
   return (
     <div className="held">
       {h.unknown.some(u => u.noNumber)
-        ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – wskaż, którego rachunku dotyczy. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
+        ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Historia zleceń PKO nie podaje numeru rachunku – {h.unknown.some(u => u.noTarget) ? 'a w aplikacji nie ma jeszcze rachunku PKO. Najlepiej anuluj i najpierw wczytaj raport PKO z numerem rachunku (wycena na dzień albo raport instrumentów), a potem ten plik. Możesz też zapisać zlecenia na nowym, osobnym rachunku' : 'wskaż, którego rachunku dotyczy'}. Plik ma tylko zlecenia: cena to limit zlecenia (nie cena wykonania), dzień to ważność zlecenia, bez prowizji, wpłat, dywidend i obligacji.</p>
         : h.unknown.some(u => u.appeared) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Od wyświetlenia poprzedniego pytania rachunek wskazany w pliku powstał w aplikacji (np. po imporcie w innej karcie), więc wcześniejszy wybór nie odpowiada już bieżącej sytuacji. Wybierz jeszcze raz, gdzie zapisać operacje.</p>
         : h.unknown.some(u => u.left) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Dopisanie tego pliku do innego rachunku zostało cofnięte, ale na innych rachunkach są operacje zbieżne z jego wierszami. Te same wiersze zapisane teraz gdzie indziej policzyłyby się drugi raz – zdecyduj, co z nimi zrobić.</p>
         : h.unknown.every(u => u.conflict) ? <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Operacje z tego pliku były wcześniej dopisywane do innego rachunku, a rachunek wskazany w pliku też istnieje. Wybierz, gdzie zapisać operacje – inaczej te same operacje mogłyby policzyć się dwa razy.</p>
@@ -457,6 +461,34 @@ function AccountChoiceImport({ h }: { h: import('../importer').ImportNeedsAccoun
   )
 }
 
+/** Dom obsługiwany teraz przez moduł, a wcześniej wczytany z pliku CSV (własne mapowanie): te same operacje mają inne identyfikatory. Nic nie zapisano. */
+function OverlapImport({ h }: { h: import('../importer').ImportNeedsOverlap }) {
+  const [busy, setBusy] = useState(false)
+  const [distinct, setDistinct] = useState<string[]>([])
+  const run = async () => {
+    setBusy(true)
+    const imp = await import('../importer')
+    try { importLog.release(h, '✓ ' + (await imp.importFile(h.file, { ...h.answers, overlap: { print: h.print, distinct } }))) }
+    catch (e: any) {
+      if (e instanceof imp.ImportNeedsOverlap) { importLog.release(h, `⏸ ${h.file.name}: dane zmieniły się od wyświetlenia pytania – sprawdź listę jeszcze raz`); importLog.hold(e); return }
+      if (e instanceof imp.ImportNeedsDecision || e instanceof imp.ImportNeedsAccount) { importLog.release(h, `⏸ ${h.file.name}: dane zmieniły się od wyświetlenia pytania – wybierz jeszcze raz (poniżej)`); importLog.hold(e); return }
+      const msg = String(e?.message ?? e)
+      const note = await registerNote(imp.recordFileFailure(h.file, msg), false)
+      importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${msg} (${note})`)
+    }
+  }
+  return (
+    <div className="held" data-overlap>
+      <p><b>{h.file.name}</b> – import wstrzymany, dane bez zmian. Na rachunku <b>{h.label}</b> są już operacje wczytane wcześniej z pliku CSV o tej samej treści (dzień, typ, walor, ilość, kwota lub cena) co {h.rows.length === 1 ? '1 wiersz' : `${h.rows.length} wierszy`} tego pliku. Zapisane drugi raz policzyłyby się podwójnie.</p>
+      <p className="small">Te wiersze <b>nie zostaną dopisane</b>. Zaznacz tylko te, które są odrębnymi operacjami. Pominięcie zostanie zapamiętane, więc ponowny import ich nie dopisze.</p>
+      {h.rows.slice(0, 200).map(o => <label key={o.id} className="small" style={{ display: 'block' }}><input type="checkbox" disabled={busy} checked={distinct.includes(o.id)} onChange={e => setDistinct(e.target.checked ? [...distinct, o.id] : distinct.filter(x => x !== o.id))} /> wiersz {o.row}: {o.text} (zapisana: {o.stored}) – to odrębna operacja</label>)}
+      {h.rows.length > 200 && <p className="small muted">…i {h.rows.length - 200} kolejnych wierszy – zostaną pominięte jako już zapisane.</p>}
+      <button onClick={() => importLog.release(h, `✗ ${h.file.name}: anulowano, dane bez zmian`)} disabled={busy}>Anuluj (nic nie zmieniaj)</button>{' '}
+      <button className="primary" onClick={run} disabled={busy}>Zaimportuj bez zbieżnych</button>
+    </div>
+  )
+}
+
 /** Import, który mógłby usunąć dotychczasową historię (audyt #8): nic nie zapisano, decyduje użytkownik. */
 function HeldImport({ h }: { h: import('../importer').ImportNeedsDecision }) {
   const r = h.risk
@@ -469,6 +501,7 @@ function HeldImport({ h }: { h: import('../importer').ImportNeedsDecision }) {
     catch (e: any) {
       // zakres zmienił się od wyświetlenia ostrzeżenia: zgoda nieważna, pokaż nowe ostrzeżenie
       if (e instanceof imp.ImportNeedsDecision) { importLog.release(h, `⏸ ${h.file.name}: zakres zastąpienia się zmienił – sprawdź ostrzeżenie jeszcze raz`); importLog.hold(e); return }
+      if (e instanceof imp.ImportNeedsOverlap) { importLog.release(h, `⏸ ${h.file.name}: takie same operacje są już zapisane z pliku CSV – zdecyduj, co z nimi zrobić (poniżej)`); importLog.hold(e); return }
       importLog.release(h, `⚠ ${h.file.name}: nie zaimportowano – ${String(e?.message ?? e)}`) }
   }
   return (

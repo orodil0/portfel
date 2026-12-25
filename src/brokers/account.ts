@@ -7,6 +7,8 @@ export interface NewFileAccount { key: string; broker: string; number: string; r
   suggest?: string
   /** Plik bez numeru rachunku: pytamy zawsze, a wyboru nie zapamiętujemy na przyszłe pliki. */
   noNumber?: boolean
+  /** Plik bez numeru rachunku, a w aplikacji nie ma jeszcze żadnego rachunku tego domu: nowy rachunek albo najpierw raport z numerem. */
+  noTarget?: boolean
   /** Ten rachunek z pliku był już dopisywany do innego rachunku, który zniknął albo trafił do archiwum: nowy rachunek policzyłby te same operacje drugi raz. */
   lost?: { key: string; label: string; archived?: string; ops: number }
   /**
@@ -50,5 +52,20 @@ export class ImportAliasConflict extends Error {
   constructor(public file: File, public account: string, public current: string, public wanted: string) {
     super(`w tym samym czasie inny import przypisał rachunek ${account} z pliku do „${current}”, a ten plik miał trafić na „${wanted}”. Nic nie zapisano – zaimportuj plik ponownie i wybierz rachunek`)
     this.name = 'ImportAliasConflict'
+  }
+}
+
+/** Wiersz pliku zbieżny treścią z operacją zapisaną wcześniej z pliku według własnego mapowania. */
+export interface OverlapRow { row: number; /** Identyfikator, jaki wiersz dostałby przy zapisie. */ id: string; text: string; /** Dzień i plik zapisanej operacji. */ stored: string }
+/**
+ * Import wstrzymany przed zapisem: na rachunku są operacje z pliku CSV (własne mapowanie) o tej samej treści co wiersze tego pliku.
+ * Zbieżne wiersze są domyślnie pomijane; `print` – odcisk pokazanej listy, odsyłany z odpowiedzią i sprawdzany przy zapisie.
+ */
+export class ImportNeedsOverlap extends Error {
+  constructor(public file: File, public account: string, public label: string, public rows: OverlapRow[], public print: string,
+    /** Wcześniejsze odpowiedzi tego importu (rachunek, zgoda na zastąpienie) – ponowienie z karty przekazuje je dalej. */
+    public answers: object = {}) {
+    super(`na rachunku „${label}” są już operacje z pliku CSV o tej samej treści co ${rows.length} ${rows.length === 1 ? 'wiersz' : 'wierszy'} tego pliku – zdecyduj, czy to te same operacje`)
+    this.name = 'ImportNeedsOverlap'
   }
 }

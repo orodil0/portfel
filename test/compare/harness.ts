@@ -39,10 +39,14 @@ async function importOne(file: File, log: string[], batch: any) {
     try { log.push(`${file.name}: ${await imp.importFile(file, opt)}`); return }
     catch (e: any) {
       if (e instanceof imp.ImportNeedsAccount) {
-        // stała odpowiedź: plik z numerem – własny rachunek; bez numeru – pierwszy rachunek PKO
-        const pko = (await db.accounts.toArray()).map(a => a.key).filter(k => k.startsWith('PKO|')).sort()[0] ?? 'PKO|1'
+        // stała odpowiedź: plik z numerem – własny rachunek; bez numeru – pierwszy rachunek PKO, a gdy żadnego nie ma, nowy rachunek
+        const pko = (await db.accounts.toArray()).map(a => a.key).filter(k => k.startsWith('PKO|')).sort()[0]
         log.push(`${file.name}: pytanie o rachunek (${e.unknown.length})`)
-        opt = { ...opt, accounts: Object.fromEntries(e.unknown.map(u => [u.key, u.noNumber ? pko : u.key])), seen: e.seen, existed: e.existed }
+        opt = { ...opt, accounts: Object.fromEntries(e.unknown.map(u => [u.key, u.noNumber ? pko ?? u.key : u.key])), seen: e.seen, existed: e.existed }
+      } else if (e instanceof imp.ImportNeedsOverlap) {
+        // stała odpowiedź: zbieżne z operacjami z pliku CSV pomijamy (wybór domyślny na karcie)
+        log.push(`${file.name}: pytanie o zbieżne operacje (${e.rows.length})`)
+        opt = { ...opt, overlap: { print: e.print, distinct: [] } }
       } else if (e instanceof imp.ImportNeedsDecision) { log.push(`${file.name}: pytanie o zastąpienie`); opt = { ...opt, force: e.consent, layout: e.layout, remember: e.remember } }
       else {
         log.push(`${file.name}: błąd: ${String(e?.message ?? e)}`)
@@ -87,16 +91,31 @@ export async function runImports(files: File[]) {
     const run = async (order: File[], times = 1) => {
       await clear()
       const log: string[] = []
-      const { ImportBatch } = await import('../../src/importer')
+      const { ImportBatch, importOrder } = await import('../../src/importer')
       for (let i = 0; i < times; i++) {
         const batch = new ImportBatch() // jak na ekranie przy kilku plikach
-        for (const f of order) await importOne(f, log, batch)
+        for (const f of await importOrder(order)) await importOne(f, log, batch) // plik bez numeru rachunku po pozostałych, jak na ekranie
         log.push(...(await batch.finish()))
       }
       return result(log)
     }
     const screen = screenOrder(files)
     return { ekran: await run(screen), odwrotnie: await run([...screen].reverse()), powtórnie: await run(screen, 2) }
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
+}
+
+/** Jeden import zestawu w podanej kolejności wyboru plików (paczka jak na ekranie). */
+export async function runOrder(files: File[]) {
+  stubNbp()
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
+  try {
+    await clear()
+    const log: string[] = []
+    const { ImportBatch, importOrder } = await import('../../src/importer')
+    const batch = new ImportBatch()
+    for (const f of await importOrder(screenOrder(files))) await importOne(f, log, batch)
+    log.push(...(await batch.finish()))
+    return result(log)
   } finally { vi.useRealTimers(); vi.unstubAllGlobals() }
 }
 
