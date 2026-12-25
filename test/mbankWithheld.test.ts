@@ -10,7 +10,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 
 const { db } = await import('../src/db')
-const { parseMbankCsv, withheld } = await import('../src/brokers/mbank/csv')
+const { parseMbankCsv, withheld, manualTaxRemark } = await import('../src/brokers/mbank/csv')
 const { TaxEngine } = await import('../src/core/tax')
 const { FX } = await import('../src/core/fx')
 
@@ -78,5 +78,62 @@ describe('P4-1: plik wczytany przed zmianą i wczytany ponownie', () => {
     await importFile(csv(text))
     all = await db.tx.toArray()
     expect(all).toHaveLength(3)
+  })
+  describe('podatek dopisany wcześniej ręcznie', () => {
+    const text = head + row('15%', '18,28'), parsed = parseMbankCsv(text), [div] = parsed.tx
+    const manual = (over: Record<string, unknown> = {}) => ({ account: div.account, date: '2024-12-21T11:00:00.000Z', type: 'WHT' as const, symbol: 'US0000000001', quantity: 0, price: 0, fee: 0, amount: -3.22, currency: 'PLN', source: 'manual' as const, ...over })
+    const warnings = async () => (await db.issues.toArray()).filter(i => /podatek od tego papieru/.test(i.reason))
+    const run = async (file = text) => { const { importFile } = await import('../src/importer'); return importFile(csv(file)) }
+
+    it('ręczny podatek i ręczne uzupełnienie obok starej dywidendy: import dopisuje swoją parę i zgłasza jedną sprawę z datą i kwotą ręcznego wpisu', async () => {
+      await db.tx.bulkAdd([{ ...div, file: 'finanse.csv' }, manual(), manual({ type: 'DIVIDEND', amount: 3.22 })])
+      await run()
+      expect((await db.tx.toArray()).filter(t => t.type === 'WHT')).toHaveLength(2)
+      const w = await warnings()
+      expect(w).toHaveLength(1)
+      expect(w[0]).toMatchObject({ level: 'warning', symbol: 'US0000000001', amount: -3.22 })
+      expect(w[0].reason).toContain('2024-12-21: 3,22 PLN')
+      expect(w[0].extId).toBe(`${div.extId}:wht`)
+    })
+    it('ponowny import tego samego pliku nie zgłasza sprawy drugi raz ani nie dopisuje operacji', async () => {
+      await db.tx.bulkAdd([{ ...div, file: 'finanse.csv' }, manual()])
+      await run()
+      const n = await db.tx.count()
+      await run()
+      expect(await db.tx.count()).toBe(n)
+      expect(await warnings()).toHaveLength(1)
+    })
+    it('pierwszy import pliku na rachunku z ręcznym podatkiem (bez starej dywidendy) też ostrzega', async () => {
+      await db.accounts.add({ key: div.account, broker: 'mBank', number: '11112222', label: 'mBank', wrapper: 'Zwykły' })
+      await db.tx.add(manual())
+      await run()
+      expect(await warnings()).toHaveLength(1)
+    })
+    it('bez ręcznego podatku: żadnej sprawy', async () => {
+      await db.tx.add({ ...div, file: 'finanse.csv' })
+      await run()
+      expect(await warnings()).toHaveLength(0)
+    })
+    it('nie ostrzega: podatek innego papieru, podatek spoza okna dni, podatek innej dywidendy zapisany z opisu mBanku, stawka 0%', async () => {
+      await db.tx.bulkAdd([{ ...div, file: 'finanse.csv' }, manual({ symbol: 'US0000000002' }), manual({ date: '2024-12-10T11:00:00.000Z' }), manual({ date: '2025-03-01T11:00:00.000Z' }),
+        manual({ date: '2024-12-05T11:00:00.000Z', source: 'mbank', extId: 'mbank:11112222:f:inna#1:wht' })])
+      await run()
+      expect(await warnings()).toHaveLength(0)
+      await Promise.all([db.tx.clear(), db.issues.clear()])
+      await db.tx.add(manual())
+      await run(head + row('0%', '21,50'))
+      expect(await warnings()).toHaveLength(0)
+    })
+    it('manualTaxRemark: papier rozpoznany po ISIN albo symbolu bez względu na wielkość liter; okno od 3 dni przed do 60 dni po', () => {
+      const wht = parsed.tx[2]
+      const at = (date: string, over: Record<string, unknown> = {}) => [{ ...manual({ date, ...over }), id: 1 }]
+      expect(manualTaxRemark(wht, at('2024-12-17T11:00:00.000Z'))).toBeDefined()
+      expect(manualTaxRemark(wht, at('2024-12-16T11:00:00.000Z'))).toBeUndefined()
+      expect(manualTaxRemark(wht, at('2025-02-18T11:00:00.000Z'))).toBeDefined()
+      expect(manualTaxRemark(wht, at('2025-02-19T11:00:00.000Z'))).toBeUndefined()
+      expect(manualTaxRemark(wht, at('2024-12-20T11:00:00.000Z', { symbol: 'alfa', isin: 'us0000000001' }))).toBeDefined()
+      expect(manualTaxRemark(wht, at('2024-12-20T11:00:00.000Z', { symbol: 'ALFA' }))).toBeUndefined()
+      expect(manualTaxRemark(wht, at('2024-12-20T11:00:00.000Z', { extId: wht.extId }))).toBeUndefined()
+    })
   })
 })

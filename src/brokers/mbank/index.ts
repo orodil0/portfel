@@ -3,7 +3,7 @@ import { spinOffProposal } from '../../core/issues'
 import { coverOf } from '../../core/issueClose'
 import { issuesNote } from '../notes'
 import type { BrokerModule, CheckResult, DeferredCheck, Draft } from '../types'
-import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './csv'
+import { detectMbankCsv, fillDividendNames, manualTaxRemark, mbankPosition, parseMbankCsv } from './csv'
 import { detectMbank, parseMbank } from './pdf'
 import { mbankInfo } from './info'
 
@@ -49,7 +49,8 @@ function history(text: string): Draft {
   return {
     broker: 'mBank', routing: 'file', idsFrom: 'broker',
     accounts: [{ broker: 'mBank', number: f.number, wrapper: f.ikze ? 'IKZE' : 'Zwykły' }],
-    rows: f.tx.map(t => ({ account: t.account, tx: t })), ids: () => f.tx.map(t => ({ extId: t.extId! })),
+    // podatek u źródła z opisu dywidendy: uwaga, gdy przy pierwszym dopisaniu jest już na rachunku inny podatek od tej wypłaty
+    rows: f.tx.map(t => ({ account: t.account, tx: t, ...(t.type === 'WHT' ? { whenAdded: (stored: Tx[]) => manualTaxRemark(t, stored) } : {}) })), ids: () => f.tx.map(t => ({ extId: t.extId! })),
     // Stare dywidendy mają tylko ISIN: nazwę bierzemy z nowszych wpisów tego samego papieru.
     after: all => { const before = new Map(all.map(t => [t.id, t.symbol])); return fillDividendNames(all).filter(t => before.get(t.id) !== t.symbol).map(t => ({ id: t.id!, changes: { symbol: t.symbol } })) },
     // #230: historia transakcji i historia finansowa mają tę samą nazwę eksportu – błąd wiersza niesie rodzaj i zamyka go tylko plik tego samego rodzaju
