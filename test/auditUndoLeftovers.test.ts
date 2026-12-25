@@ -104,3 +104,22 @@ it('koszt podany też przez inny wczytany raport zostaje, a koszt bez oznaczenia
   await undo('pko_instrumenty.pdf')
   expect((await cost())[0]![0]![0]).toBe(5000)
 })
+
+const open = async () => (await db.issues.where('status').equals('open').toArray()).length
+it('cofnięcie ostatniego z dwóch importów nie otwiera z powrotem uwagi o cofniętym pliku', async () => {
+  const c1 = csv('c1.csv', DEP(1, 100)), c2 = csv('c2.csv', DEP(1, 100) + DEP(2, 200))
+  await load(c1, 'X|1'); await load(c2, 'X|1'); await load(c2, 'X|1')
+  expect((await importJournal()).filter(e => e.file === 'c2.csv').length).toBe(2)
+  await undo('c1.csv'); expect(await open()).toBe(0)
+  await undo('c2.csv'); expect(await open()).toBe(0)
+})
+it('przywrócony pominięty raport odzyskuje też ceny papierów, których nowszy raport nie miał', async () => {
+  const p = (n: string, day: string, ...rows: string[]) => text(n, ['eMAKLER - Portfel', 'Nr rachunku BM - 11112222', `Data - ${day}`, ...rows].join('\n'))
+  const prices = async () => (await db.prices.toArray()).map(x => x.symbol).sort()
+  await load(p('p1.pdf', '31.12.2024', 'ALFA WWA-GPW 9 60,00 PLN 540,00 PLN'))
+  await load(p('p2.pdf', '30.12.2024', 'ALFA WWA-GPW 5 60,00 PLN 300,00 PLN', 'BETA WWA-GPW 8 50,00 PLN 400,00 PLN'))
+  await undo('p1.pdf')
+  expect(await prices()).toEqual(['ALFA', 'BETA'])
+  await undo('p2.pdf')
+  expect([await prices(), await db.snapshots.count()]).toEqual([[], 0])
+})
