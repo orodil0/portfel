@@ -11,9 +11,9 @@ import { mbankInfo } from './info'
 export const mbank: BrokerModule = {
   info: mbankInfo,
   recognize({ kind, text }) {
-    if (kind === 'pdf') return detectMbank(text) ? { label: 'mBank – portfel', run: c => importPortfolio(text, c.fileName) } : null
+    if (kind === 'pdf') return detectMbank(text) ? { label: 'mBank – portfel', run: c => importPortfolio(text, c.file.name) } : null
     const k = detectMbankCsv(text)
-    return k ? { label: `mBank eMakler – historia ${k === 'transakcje' ? 'transakcji' : 'finansowa'}`, run: c => importHistory(text, c.fileName, c.batch) } : null
+    return k ? { label: `mBank eMakler – historia ${k === 'transakcje' ? 'transakcji' : 'finansowa'}`, run: c => importHistory(text, c.file.name, c.batch) } : null
   }
 }
 

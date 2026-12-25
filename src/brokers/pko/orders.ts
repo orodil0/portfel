@@ -1,5 +1,5 @@
-import type { ImportProblem, Tx } from '../types'
-import { warsawIso } from '../warsaw'
+import type { ImportProblem, Tx } from '../../core/types'
+import { warsawIso } from '../../core/warsaw'
 
 /** PKO Supermakler: eksport CSV „Historia zleceń” (UTF-8, separator „;”).
  *  Plik opisuje ZLECENIA, a nie transakcje: nie ma numeru rachunku, ceny wykonania, daty wykonania ani prowizji.

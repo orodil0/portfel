@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectPkoRaport, detectPkoWycena, parsePkoRaport, parsePkoWycena } from '../src/core/parsers/pko'
+import { detectPkoRaport, detectPkoWycena, parsePkoRaport, parsePkoWycena } from '../src/brokers/pko/reports'
 
 // Dane fikcyjne w układzie wydruków PKO Supermakler (tekst tak, jak składa go aplikacja z PDF).
 const WYCENA = `WYCENA NA DZIEŃ : 2026-12-15

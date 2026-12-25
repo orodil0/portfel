@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { detectPkoOrders, parsePkoOrders } from '../src/core/parsers/pkoOrders'
+import { detectPkoOrders, parsePkoOrders } from '../src/brokers/pko/orders'
 
 vi.mock('read-excel-file/universal-single-thread', () => ({ default: async () => [] }))
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))

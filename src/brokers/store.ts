@@ -1,5 +1,8 @@
-import { db } from '../db'
-import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/types'
+import { db, getMeta } from '../db'
+import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from '../core/types'
+import { openingChanges } from '../core/opening'
+import { bookTx } from '../core/bookDay'
+import { safeEdit } from '../core/validate'
 import { rowProposal } from '../core/issues'
 import { resolvedByReimport, reimportClose, closedByReimport, type Cover } from '../core/issueClose'
 
@@ -99,4 +102,32 @@ function fillCosts(into: Snapshot, from: Snapshot) {
     const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
     if (q) p.cost = q.cost
   }
+}
+
+/**
+ * #72: bilans otwarcia rachunków `targets` liczony i zapisywany wewnątrz transakcji importu (te same reguły co „Utwórz bilans”:
+ * operacje po korektach wpisów, uzgodnienie na chwilę raportu). `made` – rachunki, na których bilans powstał dopiero teraz.
+ */
+export async function openingInTx(targets: string[]): Promise<{ changed: number; made: string[] }> {
+  let changed = 0
+  const made: string[] = []
+  if (!targets.length) return { changed, made }
+  const edits = await getMeta<Record<string, object>>('txEdits', {})
+  for (const to of [...new Set(targets)]) {
+    const snap = await db.snapshots.get(to)
+    if (!snap) continue
+    // odczyt w pętli: bilans poprzedniego rachunku jest już zapisany
+    const raw = await db.tx.toArray()
+    const tx = bookTx(raw.map(t => (t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } as Tx : t)))
+    const had = raw.some(t => t.account === to && t.source === 'opening')
+    const c = openingChanges(snap, tx, true)
+    const n = c.add.length + c.update.length + c.remove.length
+    if (!n) continue
+    if (c.remove.length) await db.tx.bulkDelete(c.remove)
+    for (const u of c.update) await db.tx.update(u.id, u.changes)
+    for (const t of c.add) if (!(await db.tx.where('extId').equals(t.extId!).count())) await db.tx.add(t)
+    changed += n
+    if (!had) made.push(to)
+  }
+  return { changed, made }
 }

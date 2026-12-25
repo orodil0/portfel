@@ -1,4 +1,5 @@
 import type { Tx } from '../core/types'
+import type { AccountAliases } from './account'
 
 export type BrokerId = 'xtb' | 'pko' | 'mbank' | 'csv'
 
@@ -16,7 +17,14 @@ export interface BrokerInfo {
 /** Treść pliku odczytana raz, wspólna dla wszystkich domów. */
 export interface FileContent { kind: 'text' | 'pdf'; text: string }
 
-export interface ImportContext { fileName: string; batch?: ImportBatch }
+export interface ImportContext {
+  file: File
+  batch?: ImportBatch
+  /** Decyzje z karty wyboru rachunku: rachunek z pliku → rachunek docelowy. */
+  accounts?: AccountAliases
+  /** Rachunki, dla których w tym samym zapisie utworzyć bilans otwarcia. */
+  opening?: string[]
+}
 
 /** Plik rozpoznany przez dom: opis na listę wybranych plików i odczyt z zapisem. */
 export interface Recognized {
