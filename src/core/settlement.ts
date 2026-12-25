@@ -36,10 +36,10 @@ export function settleDay(tradeDay: string, market: Market): string {
   return day
 }
 
-/** Dzień rozrachunku, gdy wypada w innym roku niż dzień transakcji; inaczej null. */
-/** Papiery spoza sesji: obligacje detaliczne Skarbu Państwa (np. EDO1036) i aktywa kwotowe (@…) – nie mają rozrachunku giełdowego. */
-const OFF_EXCHANGE = /^(@|(EDO|TOS|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$)/
+/** Papiery spoza sesji: obligacje detaliczne Skarbu Państwa (np. EDO1036, dawne TOZ) i aktywa kwotowe (@…) – nie mają rozrachunku giełdowego. */
+const OFF_EXCHANGE = /^(@|(EDO|TOS|TOZ|COI|ROS|ROD|OTS|DOS|DOR|ROR)\d{4}$)/
 
+/** Dzień rozrachunku, gdy wypada w innym roku niż dzień transakcji; inaczej null. */
 export function settlesNextYear(t: { date: string; symbol?: string; currency: string }): string | null {
   const day = t.date.slice(0, 10)
   if (t.symbol && OFF_EXCHANGE.test(t.symbol.toUpperCase())) return null

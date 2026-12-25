@@ -35,6 +35,7 @@ describe('dzień rozrachunku na przełomie roku', () => {
   })
   it('obligacje detaliczne i aktywa kwotowe nie są sprzedawane na sesji – bez dnia rozrachunku', () => {
     expect(settlesNextYear({ date: '2026-12-30', symbol: 'EDO1036', currency: 'PLN' })).toBeNull()
+    expect(settlesNextYear({ date: '2026-12-30', symbol: 'TOZ0128', currency: 'PLN' })).toBeNull()
     expect(settlesNextYear({ date: '2026-12-30', symbol: '@Lokata', currency: 'PLN' })).toBeNull()
     expect(settlesNextYear({ date: '2026-12-30', symbol: 'EDOX.PL', currency: 'PLN' })).toBe('2027-01-05')
   })
