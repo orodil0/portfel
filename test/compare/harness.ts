@@ -70,7 +70,7 @@ async function result(log: string[]) {
     if (t === 'meta') rows = rows.filter(r => r.key !== JOURNAL && !CACHE.some(c => (c.endsWith(':') ? r.key.startsWith(c) : r.key === c)))
     // spis walorów: identyfikatory importów są losowe – porównujemy liczbę potwierdzeń
     if (t === 'meta') rows = rows.map(r => r.key !== 'instruments' ? r : { ...r, value: Object.fromEntries(Object.entries(r.value as Record<string, { imports: string[] }[]>).map(([s, l]) => [s, l.map(f => ({ ...f, imports: f.imports.length }))])) })
-    dump[t] = sorted(rows.map(({ id, imports: _imports, ...r }) => (t === 'tx' || t === 'issues' ? r : { ...r, ...(id !== undefined ? { id } : {}) })))
+    dump[t] = sorted(rows.map(({ id, imports: _imports, by: _by, about: _about, ...r }) => (t === 'tx' || t === 'issues' ? r : { ...r, ...(id !== undefined ? { id } : {}) })))
   }
   const m = await buildModel(db)
   const accounts = [...m.accounts.keys()].sort()

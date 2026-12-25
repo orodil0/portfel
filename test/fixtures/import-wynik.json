@@ -437,6 +437,7 @@
     "positions": [
      {
       "cost": 5000,
+      "costCarried": true,
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
@@ -577,6 +578,7 @@
     "level": "mismatch",
     "raw": "ALFA: z historii 6, w raporcie 5",
     "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "report": "2024-12-31T11:00:00.000Z",
     "status": "open",
     "symbol": "ALFA",
     "where": "raport portfela PDF z 2024-12-31"
@@ -1252,6 +1254,7 @@
     "positions": [
      {
       "cost": 5000,
+      "costCarried": true,
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
@@ -1392,6 +1395,7 @@
     "level": "mismatch",
     "raw": "ALFA: z historii 6, w raporcie 5",
     "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "report": "2024-12-31T11:00:00.000Z",
     "status": "open",
     "symbol": "ALFA",
     "where": "raport portfela PDF z 2024-12-31"
@@ -2077,6 +2081,7 @@
     "positions": [
      {
       "cost": 5000,
+      "costCarried": true,
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
@@ -2217,6 +2222,7 @@
     "level": "mismatch",
     "raw": "ALFA: z historii 6, w raporcie 5",
     "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "report": "2024-12-31T11:00:00.000Z",
     "status": "open",
     "symbol": "ALFA",
     "where": "raport portfela PDF z 2024-12-31"

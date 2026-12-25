@@ -75,6 +75,8 @@ export interface Recorded { id: string; file: string; print: string; broker: str
   recognised: number[]
   /** Fakty o walorach, które podaje plik (spis walorów). */
   facts: Observation[]
+  /** Koszty nabycia podane przez raport z pliku. */
+  costs?: [string, number, number][]
   /** Starszy raport pominięty przy zapisie. */
   shadow?: ShadowRow[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */
@@ -126,6 +128,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const registry = await readRegistry()
   // fakt, którego spis jeszcze nie ma, to też zmiana – także przy ponownym imporcie pliku sprzed spisu
   if (!w.added && !changes.length && !removed && !bringsNew(registry, r.facts) && (again || (!r.recognised.length && !echo.length && !shadow.length))) return
+  const costs = r.costs ?? []
   const id = r.id
   j.seq++
   // pochodzenie: nowe operacje należą do tego importu (operacje z pliku mają znacznik od zapisu; tu dochodzą wpisy dodane obok nich,
@@ -134,7 +137,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const confirm = (await db.tx.bulkGet(r.recognised)).filter((t): t is Tx => !!t?.imports && !t.imports.includes(id))
   if (confirm.length) await db.tx.bulkPut(confirm.map(t => ({ ...t, imports: [...t.imports!, id] })))
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
-  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
+  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
   if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }
