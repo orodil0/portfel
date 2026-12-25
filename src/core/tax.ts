@@ -96,7 +96,9 @@ export interface DividendIssue { account: string; label: string; symbol: string 
 
 /** Najdłuższy odstęp (dni) między dywidendą a podatkiem od niej zaksięgowanym już w następnym roku. */
 const WHT_LAG_DAYS = 60
-interface DivPayout { account: string; symbol: string | null; day: string; year: number; gross: number; wht: number; currencies: Set<string> }
+/** Tolerancja porównań kwot w walucie operacji. */
+const CCY_EPS = 0.005
+interface DivPayout { account: string; symbol: string | null; day: string; year: number; gross: number; wht: number; /** W walucie operacji – do dopasowania zwrotów i storn. */ grossCcy: number; whtCcy: number; currencies: Set<string> }
 interface DivGroup { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number
   /** Suma dopłat liczonych osobno dla każdej wypłaty (zagranica). */ due: number; /** Podatek bez przypisanej wypłaty (już wliczony w `wht`). */ orphan: number }
 
@@ -239,33 +241,72 @@ export class TaxEngine {
    * razem z podatkiem pobranym od nich u źródła. Podatek zagraniczny zalicza się osobno dla każdej wypłaty (art. 30a ust. 9 ustawy o PIT:
    * odliczenie nie może przekroczyć 19% tego przychodu), więc nadwyżka z jednej wypłaty nie obniża dopłaty od innej.
    *
-   * Przypisanie podatku (WHT) do wypłaty, w tej kolejności:
+   * Pobranie podatku (WHT) trafia do wypłaty w tej kolejności:
    * 1. ostatnia wypłata nie późniejsza niż dzień podatku – jeśli jest z tego samego roku albo najwyżej 60 dni wcześniej
    *    (podatek od grudniowej dywidendy zaksięgowany w styczniu należy do roku dywidendy),
    * 2. najbliższa późniejsza wypłata z tego samego roku (podatek zaksięgowany przed dywidendą),
    * 3. inaczej podatek zostaje bez wypłaty – sprawa „podatek bez dywidendy” w roku zaksięgowania.
+   *
+   * Zwrot podatku (korekta brokera, kwota dodatnia) trafia do wypłaty, której pobrany podatek go pokrywa: spośród wcześniejszych tej
+   * o najwyższej stawce pobrania (to ją broker koryguje), przy równej stawce – ostatniej; gdy żadna wcześniejsza nie pokrywa zwrotu,
+   * najbliższej późniejszej z tego samego roku. Podatek wypłaty nigdy nie spada poniżej zera, a zwrot bez pokrycia zostaje sprawą
+   * do wyjaśnienia. Ponowne pobranie z dnia zwrotu (storno + nowa kwota) idzie do tej samej wypłaty, chyba że tego dnia jest dywidenda.
+   *
+   * Storno dywidendy (kwota ujemna) zmniejsza wcześniejszą wypłatę: najpierw o tej samej kwocie brutto, potem ostatnią, która je pokrywa;
+   * gdy takiej nie ma, liczy się w dniu zaksięgowania jak dotąd.
    */
   private payoutsCache?: { payouts: DivPayout[]; orphans: { year: number; account: string; symbol: string | null; pln: number }[] }
   private payouts() {
     if (this.payoutsCache) return this.payoutsCache
-    const by = new Map<string, DivPayout[]>(), whts: CashEv[] = []
+    const by = new Map<string, DivPayout[]>(), whts = new Map<string, CashEv[]>(), cuts: CashEv[] = []
+    const keyOf = (e: CashEv) => `${e.account}§${e.symbol ?? ''}`
+    const payout = (e: CashEv) => {
+      const list = by.get(keyOf(e)) ?? by.set(keyOf(e), []).get(keyOf(e))!, day = e.date.slice(0, 10)
+      let p = list.find(x => x.day === day)
+      if (!p) list.push(p = { account: e.account, symbol: e.symbol ?? null, day, year: e.year, gross: 0, wht: 0, grossCcy: 0, whtCcy: 0, currencies: new Set<string>() })
+      return p
+    }
+    const addGross = (p: DivPayout, e: CashEv) => { p.gross += e.pln; p.grossCcy += e.amount; p.currencies.add(e.currency) }
     for (const e of this.cash) {
       if (!TAXED.has(e.wrapper)) continue
-      if (e.type === 'WHT') { whts.push(e); continue }
-      if (e.type !== 'DIVIDEND') continue
-      const k = `${e.account}§${e.symbol ?? ''}`, day = e.date.slice(0, 10), list = by.get(k) ?? by.set(k, []).get(k)!
-      let p = list.find(x => x.day === day)
-      if (!p) list.push(p = { account: e.account, symbol: e.symbol ?? null, day, year: e.year, gross: 0, wht: 0, currencies: new Set<string>() })
-      p.gross += e.pln; p.currencies.add(e.currency)
+      if (e.type === 'WHT') { const k = `${keyOf(e)}§${e.date.slice(0, 10)}`; (whts.get(k) ?? whts.set(k, []).get(k)!).push(e) }
+      else if (e.type === 'DIVIDEND') { if (e.amount < 0) cuts.push(e); else addGross(payout(e), e) }
     }
-    const orphans: { year: number; account: string; symbol: string | null; pln: number }[] = []
-    const days = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
     for (const list of by.values()) list.sort((a, b) => a.day.localeCompare(b.day))
-    for (const w of whts) {
-      const list = by.get(`${w.account}§${w.symbol ?? ''}`) ?? [], day = w.date.slice(0, 10)
+    // storno dywidendy: do wcześniejszej wypłaty, która je pokrywa; inaczej w swoim dniu
+    for (const e of cuts) {
+      const day = e.date.slice(0, 10), earlier = (by.get(keyOf(e)) ?? []).filter(p => p.day < day).reverse(), need = -e.amount
+      const hit = earlier.find(p => Math.abs(p.grossCcy - need) < CCY_EPS) ?? earlier.find(p => p.grossCcy >= need - CCY_EPS)
+      if (hit) { hit.gross = Math.max(0, hit.gross + e.pln); hit.grossCcy = Math.max(0, hit.grossCcy + e.amount) } else addGross(payout(e), e)
+    }
+    for (const list of by.values()) list.sort((a, b) => a.day.localeCompare(b.day))
+    const orphans: { year: number; account: string; symbol: string | null; pln: number }[] = []
+    const orphan = (w: CashEv) => orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -w.pln })
+    const days = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
+    const charge = (p: DivPayout, w: CashEv) => { p.wht += -w.pln; p.whtCcy += -w.amount }
+    /** Wypłata dla pobrania podatku według reguł 1–2. */
+    const target = (w: CashEv) => {
+      const list = by.get(keyOf(w)) ?? [], day = w.date.slice(0, 10)
       const before = [...list].reverse().find(p => p.day <= day)
-      const hit = before && (before.year === w.year || days(day, before.day) <= WHT_LAG_DAYS) ? before : list.find(p => p.day > day && p.year === w.year)
-      if (hit) hit.wht += -w.pln; else orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -w.pln })
+      return before && (before.year === w.year || days(day, before.day) <= WHT_LAG_DAYS) ? before : list.find(p => p.day > day && p.year === w.year)
+    }
+    const groups = [...whts.values()].sort((a, b) => a[0].date.localeCompare(b[0].date))
+    const isRefund = (w: CashEv) => w.amount > 0
+    // najpierw dni z samymi pobraniami – zwroty dopasowujemy do znanego już podatku wypłat
+    for (const g of groups) if (!g.some(isRefund)) for (const w of g) { const p = target(w); if (p) charge(p, w); else orphan(w) }
+    for (const g of groups) {
+      if (!g.some(isRefund)) continue
+      const day = g[0].date.slice(0, 10), list = by.get(keyOf(g[0])) ?? []
+      let last: DivPayout | undefined
+      for (const w of g.filter(isRefund)) {
+        const covers = (p: DivPayout) => p.whtCcy >= w.amount - CCY_EPS
+        const rate = (p: DivPayout) => p.whtCcy / Math.max(p.grossCcy, CCY_EPS)
+        const earlier = list.filter(p => p.day <= day && covers(p)).sort((a, b) => rate(b) - rate(a) || b.day.localeCompare(a.day))
+        const hit = earlier[0] ?? list.find(p => p.day > day && p.year === w.year && covers(p))
+        if (hit) { hit.wht = Math.max(0, hit.wht - w.pln); hit.whtCcy = Math.max(0, hit.whtCcy - w.amount); last = hit } else orphan(w)
+      }
+      const sameDay = list.find(p => p.day === day && p.grossCcy > CCY_EPS)
+      for (const w of g.filter(x => !isRefund(x))) { const p = sameDay ?? last ?? target(w); if (p) charge(p, w); else orphan(w) }
     }
     return (this.payoutsCache = { payouts: [...by.values()].flat(), orphans })
   }
