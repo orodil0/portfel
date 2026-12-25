@@ -123,3 +123,12 @@ it('przywrócony pominięty raport odzyskuje też ceny papierów, których nowsz
   await undo('p2.pdf')
   expect([await prices(), await db.snapshots.count()]).toEqual([[], 0])
 })
+
+const { openingChanges } = await import('../src/core/opening')
+it('po przywróceniu starszego raportu wpis bilansu nie zostaje z datą późniejszą niż raport (chyba że datę wpisał użytkownik)', () => {
+  const snap = { account: 'X|1', broker: 'X', number: '1', asOf: '2026-02-10T12:00:00.000Z', cash: 100, positions: [{ symbol: 'ALFA', name: 'ALFA', quantity: 50, price: 10, currency: 'PLN', value: 500, valueCurrency: 'PLN', cost: 500 }] }
+  const row = (o: object) => ({ account: 'X|1', date: '2026-08-10T12:00:00.000Z', symbol: null, name: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'opening', ...o }) as any
+  const tx = [row({ id: 1, type: 'BUY', symbol: 'ALFA', quantity: 17, price: 10, extId: 'opening:X|1:ALFA' }), row({ id: 2, type: 'DEPOSIT', amount: 5, extId: 'opening:X|1:gotówka' })]
+  expect(openingChanges(snap, tx, false).update.map(u => [u.id, u.changes.date])).toEqual([[1, snap.asOf], [2, snap.asOf]])
+  expect(openingChanges(snap, tx.map(t => ({ ...t, handEdited: true })), false).update.map(u => u.changes.date)).toEqual([undefined, undefined])
+})

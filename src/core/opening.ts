@@ -44,6 +44,8 @@ export function gapsBefore(tx: Tx[], account: string, asOf: string) {
   }
   return gap
 }
+/** Wpis bilansu z datą późniejszą niż raport (cofnięcie importu przywróciło starszy) – inaczej sprzedaże sprzed tej daty nie mają pokrycia. Daty poprawionej przez użytkownika nie ruszamy. */
+const late = (t: Tx, asOf: string) => t.date > asOf && !t.handEdited && !t.edited
 const before = (iso: string) => new Date(Date.parse(iso) - 1000).toISOString()
 
 export interface OpeningChanges { add: Tx[]; update: { id: number; changes: Partial<Tx> }[]; remove: number[] }
@@ -80,6 +82,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (Math.abs(keep.quantity - need) > EPS) ch.quantity = need
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
+      else if (late(keep, s.asOf)) ch.date = s.asOf
       // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
       if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
@@ -106,7 +109,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
   else if (Math.abs(adj) < 0.005) { if (ck) out.remove.push(ck.id!) }
   else {
     const type = adj > 0 ? 'DEPOSIT' : 'WITHDRAWAL'
-    if (ck) { if (Math.abs(ck.amount - adj) >= 0.005 || ck.type !== type) out.update.push({ id: ck.id!, changes: { amount: adj, type } }) }
+    if (ck) { if (Math.abs(ck.amount - adj) >= 0.005 || ck.type !== type || late(ck, s.asOf)) out.update.push({ id: ck.id!, changes: { amount: adj, type, ...(late(ck, s.asOf) ? { date: s.asOf } : {}) } }) }
     else out.add.push({ account: s.account, date: s.asOf, type, quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: adj, source: 'opening',
       extId: openingId(s.account, null), note: `bilans otwarcia – wolne środki z raportu (${s.cash!.toFixed(2)} zł)` })
   }
