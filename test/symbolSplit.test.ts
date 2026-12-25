@@ -166,7 +166,8 @@ it('bilans otwarcia z ceną poprawioną przez użytkownika zostaje przy rozdzial
   await db.tx.add(op('P|9', '2025-03-10', 'SELL', 4, 70, B))
     await createOpening(['P|9'])
   const row = (await db.tx.toArray()).find(t => t.source === 'opening' && t.type === 'BUY')!
-  await db.tx.update(row.id!, { price: 77 })
+  await db.tx.update(row.id!, { price: 77, handEdited: true })
+  expect((await previewSymbolSplit('ABC', decision())).openingsToCheck).toBe(1)
   await save(decision())
   expect((await db.tx.get(row.id!))!.price).toBe(77)
   await save(null)
@@ -245,4 +246,63 @@ it('wynik z decyzją = wynik danych, w których drugi walor ma od początku wła
     await save(null)
     expect(await view()).toBe(joined)
   }
+})
+
+// ── bilans otwarcia utworzony ze starszego raportu (uwagi z odbioru #278) ──
+const pr = (day: string, a: [number, number] | null, b: [number, number] | null) => ({ account: 'P|9', broker: 'P', number: '9', asOf: `${day}T12:00:00.000Z`, cash: 0, cashCurrency: 'PLN', positions: [
+  ...(a ? [{ symbol: 'ABC', quantity: a[0], value: a[0] * 300, valueCurrency: 'PLN', cost: a[0] * a[1], isin: A }] : []),
+  ...(b ? [{ symbol: 'ABC', quantity: b[0], value: b[0] * 50, valueCurrency: 'PLN', cost: b[0] * b[1], isin: B }] : [])] }) as any
+const held = async () => (await model()).holdings.map(h => [h.symbol, h.quantity, Math.round(h.cost)])
+async function opened() {
+  await acc('P|9')
+  await db.snapshots.put(pr('2025-01-10', [20, 200], [30, 40])); await db.tx.add(op('P|9', '2025-03-10', 'SELL', 4, 60, B)); await createOpening(['P|9'])
+}
+const newer = async () => { await db.tx.add(op('P|9', '2025-04-10', 'BUY', 4, 260, A)); await db.snapshots.put(pr('2025-06-10', [24, 210], [26, 40])); await syncOpenings() }
+
+it('nowszy raport z innym kosztem niż bilans, potem rozdział: walor przy symbolu dostaje własny koszt z raportu, nie średnią obu', async () => {
+  await opened(); await newer()
+  expect((await db.tx.toArray()).find(t => t.extId === 'opening:P|9:ABC')!.price).toBe(104)
+  const pre = await previewSymbolSplit('ABC', decision())
+  expect(pre.openingsToCheck).toBe(0)
+  await saveSymbolSplit('ABC', decision(), pre.print)
+  expect((await db.tx.toArray()).find(t => t.extId === 'opening:P|9:ABC')!.price).toBe(210)
+  expect((await readSplits()).ABC!.openings).toEqual({ 'opening:P|9:ABC': 104 })
+  // zapamiętana cena przechodzi przez kopię zapasową i przez poprawienie decyzji
+  const copy = JSON.parse(JSON.stringify(await exportAll()))
+  expect(checkBackup(copy).splits).toBe(true)
+  await save(decision({ ops: { 't:1': P } }))
+  expect((await readSplits()).ABC!.openings).toEqual({ 'opening:P|9:ABC': 104 })
+  await importAll(copy)
+  await save(null)
+  expect((await db.tx.toArray()).filter(t => t.source === 'opening' && t.type === 'BUY').map(t => [t.extId, t.price])).toEqual([['opening:P|9:ABC', 104]])
+})
+
+it('rozdział, nowszy raport z innym kosztem, „Cofnij rozdział”: wspólny wpis wraca do ceny sprzed rozdziału', async () => {
+  await opened()
+  const before = await income(2025)
+  await save(decision()); await newer()
+  await save(null)
+  expect(await income(2025)).toBe(before)
+  expect(await held()).toEqual([['ABC', 50, 5824]])
+})
+
+it('rozdział, raport znika, cofnięcie, raport wraca: jeden wpis bilansu z ceną sprzed rozdziału', async () => {
+  await opened()
+  await save(decision())
+  await db.snapshots.clear()
+  await save(null)
+  expect((await db.tx.toArray()).filter(t => t.source === 'opening' && t.type === 'BUY').map(t => [t.extId, t.quantity, t.price])).toEqual([['opening:P|9:ABC', 50, 104]])
+  await db.snapshots.put(pr('2025-01-10', [20, 200], [30, 40])); await syncOpenings()
+  expect(await held()).toEqual([['ABC', 46, 4784]])
+})
+
+it('rozdział bez raportu rachunku: kosztu wspólnego wpisu nie da się rozdzielić – podgląd to mówi, cena zostaje', async () => {
+  await opened()
+  await db.snapshots.clear()
+  const pre = await previewSymbolSplit('ABC', decision())
+  expect(pre.openingsToCheck).toBe(1)
+  await saveSymbolSplit('ABC', decision(), pre.print)
+  expect((await db.tx.toArray()).find(t => t.extId === 'opening:P|9:ABC')!.price).toBe(104)
+  expect(validSplits({ ABC: decision({ openings: { x: -1 } }) })).toBe(false)
+  expect(validSplits({ ABC: decision({ openings: { x: 104 } }) })).toBe(true)
 })
