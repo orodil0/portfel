@@ -1,4 +1,4 @@
-import { qtyAfter, txOrder } from '../../core/lots'
+import { qtyAfter, sortTx } from '../../core/lots'
 import type { ImportProblem, Tx } from '../../core/types'
 import { warsawIso } from '../../core/warsaw'
 export { warsawIso }
@@ -104,7 +104,7 @@ export function fillDividendNames(tx: Tx[]) {
 export function mbankPosition(tx: Tx[]) {
   const qty: Record<string, number> = {}
   let cash = 0
-  for (const t of [...tx].sort(txOrder)) {
+  for (const t of sortTx([...tx])) {
     if (t.type === 'SPLIT') { qty[t.symbol!] = qtyAfter(qty[t.symbol!] ?? 0, t); continue }
     if (t.type === 'BUY') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) + t.quantity; cash -= t.quantity * t.price + t.fee }
     else if (t.type === 'SELL') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) - t.quantity; cash += t.quantity * t.price - t.fee }
