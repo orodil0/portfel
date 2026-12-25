@@ -14,7 +14,7 @@ import type { Table } from 'dexie'
 import { db, getMeta, setMeta } from './db'
 import { buildModel, editTx, readModelData, type ModelData } from './model'
 import { qtyAfter, txOrder } from './core/lots'
-import { openingChanges, type OpeningChanges } from './core/opening'
+import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
 import { performance } from './core/performance'
 import { accountState } from './core/accountState'
 import { TX_PL, type Account, type Price, type Snapshot, type Tx } from './core/types'
@@ -121,7 +121,9 @@ async function planOf(e: JournalEntry, live: JournalEntry[], keep?: number[]): P
     const same = cur === undefined ? c.after === '' : rowHash(c.table, cur) === c.after
     // zmienił to później tylko pominięty starszy raport (np. uzupełnił koszt) – nadal wraca on sam, bez danych cofanego
     const filled = !same && !!heir(c)?.shadow?.some(x => x.table === c.table && stable(x.key) === stable(c.key))
-    if (!same && !filled) { const to = heir(c); if (to) pass.push({ to: to.id, change: c })
+    // także gdy wiersz wygląda jak po tym imporcie, ale późniejszy zmienił go i kolejny przywrócił tę samą treść – dane należą dalej do nich
+    const to = heir(c)
+    if ((!same || to) && !filled) { if (to) pass.push({ to: to.id, change: c })
       kept[c.table] = (kept[c.table] ?? 0) + 1; if (c.table === 'meta') stays.push(`${META_LABEL[c.key as string] ?? c.key}: zmienione po tym imporcie`); continue }
     let back = c
     if (ECHO_TABLES.includes(c.table)) {
@@ -170,27 +172,35 @@ async function planOf(e: JournalEntry, live: JournalEntry[], keep?: number[]): P
   if (kept.issues) stays.push(`sprawy w „Do poprawy” z Twoją decyzją albo zmienione później: ${kept.issues}`)
   if (kept.accounts) stays.push('rachunek: zmieniony po tym imporcie')
   if (kept.tx) stays.push(`wpisy zmienione później: ${kept.tx}`)
-  if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
+  const shared = unlink.filter(t => t.source !== 'opening').length
+  if (shared) stays.push(`${plural(shared, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
   if (edited.length) {
     const names = new Map((await db.accounts.toArray()).map(a => [a.key, a.label]))
     for (const t of edited) stays.push(`zmieniona ręcznie, zostaje: ${t.date.slice(0, 10)} ${TX_PL[t.type]}${t.symbol ? ` ${t.symbol}` : ''}${t.quantity ? ` ${t.quantity} szt.` : t.amount ? ` ${t.amount} ${t.currency}` : ''} · „${names.get(t.account) ?? t.account}”`)
   }
-  // bilans otwarcia z tego importu: jeśli na rachunku zostają inne operacje, uzgadniamy go jak przy „Cofnij dopisanie”
+  // bilans otwarcia: po każdej zmianie aplikacja uzgadnia go z raportem (syncOpenings), więc plan liczy to samo na każdym rachunku,
+  // z którego coś usuwa albo przywraca – bez względu na to, do kogo bilans należy. Bilans dodany tylko przez ten import znika, gdy
+  // na rachunku nie zostaje nic innego; przy innych operacjach zostaje.
   const balances: Balance[] = []
-  for (const account of new Set(remove.filter(t => t.source === 'opening').map(t => t.account))) {
+  const txBefore = new Map(revert.filter(c => c.table === 'tx' && c.before).map(c => [c.key as number, c.before as Tx]))
+  const touchedAccounts = new Set([...remove.map(t => t.account), ...[...txBefore.values()].map(t => t.account)])
+  for (const account of touchedAccounts) {
     const snapBack = revert.find(c => c.table === 'snapshots' && c.key === account)
     const snap = snapBack ? snapBack.before as Snapshot | null : await db.snapshots.get(account)
     if (!snap) continue
-    const rest = (await db.tx.where('account').equals(account).toArray()).filter(t => !gone.has(t.id!) || t.source === 'opening')
-    const others = rest.filter(t => t.source !== 'opening')
-    if (!others.length) continue
-    const kept = remove.filter(t => t.account === account && t.source === 'opening')
+    const all = await db.tx.where('account').equals(account).toArray()
+    const others = all.filter(t => !gone.has(t.id!) && t.source !== 'opening')
+    const kept = others.length ? remove.filter(t => t.account === account && t.source === 'opening') : []
     remove = remove.filter(t => !kept.includes(t))
     for (const t of kept) gone.delete(t.id!)
+    const rest = all.filter(t => !gone.has(t.id!)).map(t => txBefore.get(t.id!) ?? t)
+    if (!rest.some(t => t.source === 'opening')) continue
     const edits = await getMeta<Record<string, unknown>>('txEdits', {})
-    balances.push({ account, kept, changes: openingChanges(snap, editTx(rest, { settings: { txEdits: edits } }), false),
-      imports: [...new Set(others.flatMap(t => t.imports ?? []))].filter(x => x !== e.id).sort() })
-    restore.push('bilans otwarcia zostaje i jest uzgadniany z raportem (na rachunku są też inne operacje)')
+    const booked = editTx(rest, { settings: { txEdits: edits } })
+    const changes = openingChanges(snap, booked, needsAutoOpening(snap, booked))
+    if (!kept.length && !changes.add.length && !changes.update.length && !changes.remove.length) continue
+    balances.push({ account, kept, changes, imports: kept.length ? [...new Set(others.flatMap(t => t.imports ?? []))].filter(x => x !== e.id).sort() : [] })
+    restore.push('bilans otwarcia zostanie uzgodniony z raportem')
   }
   if (spared.length) stays.push(`${plural(spared.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo mogła zostać zmieniona ręcznie (wybór poniżej)`)
   // skutek dla ilości: wszystkie papiery, których dotyczy usuwana albo przywracana operacja (także sam podział), liczone na operacjach,
@@ -275,7 +285,7 @@ export async function previewImportUndo(id: string, keep?: number[]): Promise<Un
   const names = new Map(data.accounts.map(a => [a.key, a.label]))
   const negative: UndoPreview['negative'] = p.negative.map(n => ({ account: names.get(n.key) ?? n.key, symbol: n.symbol, quantity: n.quantity }))
   const row = (await importJournal()).find(x => x.id === id)!
-  return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.length, restore: p.restore, stays: p.stays, negative,
+  return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.filter(t => t.source !== 'opening').length, restore: p.restore, stays: p.stays, negative,
     value: { before: valueOf(mb, today), after: valueOf(ma, today) },
     accounts: p.accounts.map(key => ({ key, label: names.get(key) ?? key, before: stateText(mb, key), after: stateText(ma, key) })), print: p.print,
     ...(p.check?.length ? { check: p.check.map(({ tx: t, keep: k, suspect }) => ({ id: t.id!, keep: k, suspect,
@@ -329,7 +339,7 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
       return { ...x, changes, ...(x.echo ? { echo: x.echo.filter(([t, k]) => !moved(t, k, got)) } : {}), ...(x.shadow ? { shadow: x.shadow.filter(s => !moved(s.table, s.key, taken)) } : {}) }
     })
     await setMeta(JOURNAL_KEY, { seq: j.seq, entries })
-    out = { removed: p.remove.length, kept: p.unlink.length }
+    out = { removed: p.remove.length, kept: p.unlink.filter(t => t.source !== 'opening').length }
   })
   return out
 }
