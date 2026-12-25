@@ -13,6 +13,8 @@ export const zoneShift = (t: Tx, date: string) => { const d = Math.abs(Date.pars
 
 /** Wpis z pliku według szablonu aplikacji albo własnego mapowania: identyfikator jest skrótem treści wiersza. */
 export const fromOwnFile = (t: Tx) => t.source === 'csv' && /^csv2?:/.test(t.extId ?? '')
+/** Wpis z pliku domu maklerskiego (nie ręczny, nie z bilansu i nie z CSV). */
+export const fromHouseFile = (t: Tx) => t.source !== 'csv' && t.source !== 'manual' && t.source !== 'opening'
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
 /** Ta sama treść operacji: dzień (czasu polskiego), typ, walor, ilość, kwota lub cena, waluta. */
 export const sameContent = (a: Pick<Tx, 'date' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency'>, b: Pick<Tx, 'date' | 'type' | 'symbol' | 'quantity' | 'price' | 'amount' | 'currency'>) =>

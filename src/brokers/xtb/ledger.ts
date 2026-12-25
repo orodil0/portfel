@@ -249,6 +249,8 @@ export interface XtbReplaceRisk {
   uncovered: { date: string; type: string; symbol: string; quantity?: number; amount?: number }[]
   /** Stare wpisy bez dokładnego odpowiednika, ale o tej samej sumie dnia co wpisy z pliku (inne pogrupowanie częściowych wykonań) – pokazywane, nie blokują. */
   ambiguous: number
+  /** Stare wpisy z ręczną korektą, notatką albo zmianą – nie przejdą na nowe wpisy. */
+  manual?: { date: string; type: string; symbol: string; note?: string }[]
   /** Powody wątpliwości; pusta lista = zastąpienie bezpieczne. */
   reasons: string[]
 }

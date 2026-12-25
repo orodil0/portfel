@@ -56,7 +56,7 @@ export class ImportAliasConflict extends Error {
 }
 
 /** Wiersz pliku zbieżny treścią z operacją zapisaną wcześniej z pliku według własnego mapowania. */
-export interface OverlapRow { row: number; /** Identyfikator, jaki wiersz dostałby przy zapisie. */ id: string; text: string; /** Dzień i plik zapisanej operacji. */ stored: string }
+export interface OverlapRow { row: number; /** Identyfikator, jaki wiersz dostałby przy zapisie. */ id: string; text: string; /** Dzień i plik zapisanej operacji. */ stored: string; /** Nazwa rachunku wiersza (CSV może obejmować kilka). */ account?: string }
 /**
  * Import wstrzymany przed zapisem: na rachunku są operacje z pliku CSV (własne mapowanie) o tej samej treści co wiersze tego pliku.
  * Zbieżne wiersze są domyślnie pomijane; `print` – odcisk pokazanej listy, odsyłany z odpowiedzią i sprawdzany przy zapisie.
@@ -64,8 +64,10 @@ export interface OverlapRow { row: number; /** Identyfikator, jaki wiersz dosta�
 export class ImportNeedsOverlap extends Error {
   constructor(public file: File, public account: string, public label: string, public rows: OverlapRow[], public print: string,
     /** Wcześniejsze odpowiedzi tego importu (rachunek, zgoda na zastąpienie) – ponowienie z karty przekazuje je dalej. */
-    public answers: object = {}) {
-    super(`na rachunku „${label}” są już operacje z pliku CSV o tej samej treści co ${rows.length} ${rows.length === 1 ? 'wiersz' : 'wierszy'} tego pliku – zdecyduj, czy to te same operacje`)
+    public answers: object = {},
+    /** Pytanie w drugą stronę: wczytywany jest CSV, a operacje pochodzą z pliku domu maklerskiego. */
+    public house = false) {
+    super(`na rachunku „${label}” są już operacje z pliku ${house ? 'domu maklerskiego' : 'CSV'} o tej samej treści co ${rows.length} ${rows.length === 1 ? 'wiersz' : 'wierszy'} tego pliku – zdecyduj, czy to te same operacje`)
     this.name = 'ImportNeedsOverlap'
   }
 }

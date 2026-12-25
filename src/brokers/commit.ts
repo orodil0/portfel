@@ -11,7 +11,7 @@ import { watch, record, amend, nextId, type Watch } from './journal'
 import { observations } from '../core/instruments'
 import { ImportNeedsAccount, ImportNeedsOverlap, type AccountAliases, type ManualTarget, type OverlapRow } from './account'
 import { routeAccounts, type ImportChoices } from './route'
-import { contentKey, zoneUnsure, zoneShift, fromOwnFile, sameContent } from './match'
+import { contentKey, zoneUnsure, zoneShift, fromOwnFile, fromHouseFile, sameContent } from './match'
 import type { CheckState, DeferredCheck, Draft, DraftAccount, DraftRow, ImportBatchLike, ImportContext, Outcome } from './types'
 
 const keyOf = (a: DraftAccount) => `${a.broker}|${a.number}`
@@ -94,7 +94,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     if (draft.replace && main) {
       const old = (await db.tx.where('account').equals(main).toArray()).filter(t => draft.replace!.old(t)).sort((x, y) => x.id! - y.id!)
       const rawRows = await db.raw.where('account').equals(main).toArray()
-      const a = draft.replace.assess(old, rawRows, ctx.force)
+      const a = draft.replace.assess(old, rawRows, ctx.force, await getMeta<Record<string, unknown>>('txEdits', {}))
       if ('ask' in a) throw a.ask
       await db.tx.bulkDelete(old.map(t => t.id!))
       await db.raw.where('account').equals(main).delete()
@@ -112,7 +112,10 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     // Zapisany wpis może odpowiadać najwyżej JEDNEMU wierszowi pliku. Pierwszeństwo ma dokładne dopasowanie (czas polski):
     // wpis rozpoznany dokładnie przez jeden wiersz nie może już „pokryć” innego wiersza przez identyfikator ze strefy urządzenia.
     const claimed = new Set<number>()
-    const exact = (p: (typeof plan)[number]) => find(p, p.extId) ?? (p.k === 1 ? find(p, p.legacy) : undefined)
+    // identyfikator domu jest unikalny w całej bazie: operacja przeniesiona ręcznie na inny rachunek to nadal ta sama operacja
+    const elsewhere = new Map(content ? [] : stored.map(t => [t.extId!, t]))
+    const byOwnId = (p: (typeof plan)[number]) => find(p, p.extId) ?? elsewhere.get(p.extId)
+    const exact = (p: (typeof plan)[number]) => byOwnId(p) ?? (p.k === 1 ? find(p, p.legacy) : undefined)
     for (const p of plan) { const t = exact(p); if (t) claimed.add(t.id!) }
     const loose = new Map<string, Tx[]>()
     // gdy każdy wiersz pliku jest już rozpoznany dokładnie (zwykłe ponowienie), kandydatów nie trzeba czytać
@@ -128,28 +131,34 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     // Dom dodany modułem po imporcie tych samych operacji z pliku według własnego mapowania: inne identyfikatory, ta sama treść.
     // Każdy zapisany wpis odpowiada najwyżej jednemu wierszowi (dopasowanie 1:1); pytamy przed zapisem, zbieżne domyślnie pomijamy.
     const choices = await getMeta<Partial<ImportChoices>>('importChoices', {})
-    const passedBefore = new Set(content ? [] : choices.passed ?? [])
-    const own = content ? [] : onTargets.filter(fromOwnFile)
+    const passedBefore = new Set(choices.passed ?? [])
+    // plik domu szuka zbieżnych wśród operacji z CSV, a CSV – wśród operacji z plików domów (z tą samą regułą 1:1)
+    const own = onTargets.filter(content ? fromHouseFile : fromOwnFile)
     const taken = new Set<number>(), overlap = new Map<number, Tx>()
     const match = (p: (typeof plan)[number]) => { const t = own.find(x => !taken.has(x.id!) && x.account === p.account && sameContent(x, p.r.tx)); if (t) taken.add(t.id!); return t }
     // Wcześniejsze pominięcie obowiązuje tylko, dopóki zbieżny wpis nadal jest na rachunku: wiersz pominięty wcześniej najpierw
     // zajmuje swój wpis (1:1), a gdy wpisu już nie ma (usunięty, cofnięty import), wiersz jest zwykłą nową operacją.
     const stillPassed = new Map<number, Tx>(), passedGone: string[] = []
-    for (const p of plan) if (!exact(p) && passedBefore.has(p.extId)) { const t = match(p); if (t) stillPassed.set(p.i, t); else passedGone.push(p.extId) }
+    // najpierw rozpoznanie po identyfikatorze i przesuniętej godzinie; wiersz pomijany wcześniejszą decyzją o rachunku też nie pyta
+    const otherwise = (p: (typeof plan)[number]) => !!exact(p) || (content && (!!find(p, p.deviceId) || !!find(p, p.deviceLegacy) || !!shifted(p.account, p.r) || !!route.skip(p.extId)))
+    for (const p of plan) if (!otherwise(p) && passedBefore.has(p.extId)) { const t = match(p); if (t) stillPassed.set(p.i, t); else passedGone.push(p.extId) }
     for (const p of plan) {
-      if (exact(p) || passedBefore.has(p.extId)) continue
+      if (otherwise(p) || passedBefore.has(p.extId)) continue
       const t = match(p)
       if (t) overlap.set(p.i, t)
     }
     // #268: odpowiedź sprawdzamy także wtedy, gdy zbieżnych już nie ma – dotyczyła innego stanu danych
     if (ctx.overlap && !overlap.size) throw new Error('dane zmieniły się od wyświetlenia pytania o zbieżne operacje – żadnej już nie ma. Nic nie zapisano – zaimportuj plik jeszcze raz (tym razem bez pytania)')
     if (overlap.size) {
-      const list: OverlapRow[] = [...overlap].map(([i, t]) => ({ row: plan[i].line, id: plan[i].extId, text: rowLine(rows[i]), stored: `${t.date.slice(0, 10)}${t.file ? `, plik ${t.file}` : ''}` }))
+      const names = new Map((await db.accounts.toArray()).map(a => [a.key, a.label]))
+      const list: OverlapRow[] = [...overlap].map(([i, t]) => ({ row: plan[i].line, id: plan[i].extId, text: rowLine(rows[i]), stored: `${t.date.slice(0, 10)}${t.file ? `, plik ${t.file}` : ''}`,
+        ...(content ? { account: names.get(plan[i].account) ?? plan[i].account } : {}) }))
       const print = hash([...overlap].map(([i, t]) => `${plan[i].extId}\n${t.id}\n${t.extId}`).join('\n'))
       // odpowiedź dotyczy dokładnie pokazanej listy: zmiana danych od wyświetlenia pytania wstrzymuje zapis
       if (ctx.overlap?.print !== print) {
         const { file: _f, batch: _b, overlap: _o, ...answers } = ctx
-        throw new ImportNeedsOverlap(file, main, (await db.accounts.get(main))?.label ?? main, list, print, answers)
+        const where = content ? [...new Set(list.map(o => o.account!))].join('”, „') : names.get(main) ?? main
+        throw new ImportNeedsOverlap(file, main, where, list, print, answers, content)
       }
     }
     const apart = new Set(ctx.overlap?.distinct ?? [])
@@ -164,7 +173,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     const unmark = new Set<number>(), passed: typeof plan = []
     const seen = (t: Tx) => { recognised.push(t.id!); if (t.linked && t.linked !== batch) unmark.add(t.id!) }
     for (const p of plan) {
-      const have = find(p, p.extId)
+      const have = byOwnId(p)
       if (have) {
         out.same++; recognised.push(have.id!)
         if (!content) continue
@@ -209,7 +218,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       if (twinOwn && !apart.has(p.extId)) {
         overlapSkipped++; passedNow.push(p.extId); recognised.push(twinOwn.id!)
         // #269: dwa zlecenia o tej samej treści, ale różnych identyfikatorach domu, to dwie sprawy
-        note(p.account, { ...(content ? {} : { opId: p.extId }), ...warning(p, `taka sama operacja jest już zapisana z pliku CSV${twinOwn.file ? ` (${twinOwn.file})` : ''} – pominięta. Jeśli to osobna operacja, dodaj ją z tej propozycji`) })
+        note(p.account, { ...(content ? {} : { opId: p.extId }), ...warning(p, `taka sama operacja jest już zapisana ${content ? 'z pliku domu' : 'z pliku CSV'}${twinOwn.file ? ` (${twinOwn.file})` : ''} – pominięta. Jeśli to osobna operacja, dodaj ją z tej propozycji`) })
         continue
       }
       const redirected = draft.routing === 'ask' && p.account !== p.r.account
@@ -291,7 +300,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
   }).finally(() => journal?.stop())
   const later = draft.check?.deferred
   if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later, jid)
-  return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej z pliku CSV` : '')
+  return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej ${content ? 'z pliku domu maklerskiego' : 'z pliku CSV'}` : '')
 }
 
 async function stateOf(account: string, withTx: boolean, batch: boolean): Promise<CheckState> {
