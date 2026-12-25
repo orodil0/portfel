@@ -66,14 +66,16 @@ if (wanted.size) {
   const since = known.length && known.every(s => s.gpwSince) ? known.map(s => s.gpwSince).sort().at(-1) : undefined
   const older = backfillRange(since ?? iso(new Date(Date.now() + 864e5)), BACK_TO, BACK_CHUNK)
   const days = [...new Set([...(older ? weekdays(older.from, older.to) : []), ...(since ? weekdays(iso(new Date(Date.now() - REFRESH * 864e5)), today) : [])])]
-  let olderErr = 0
+  let olderErr = 0, olderRows = 0
   for (const day of days) {
     const [y, m, d] = day.split('-')
     for (const type of GPW_ETF_TYPES) {
       try {
         const r = await fetch(`https://www.gpw.pl/archiwum-notowan?fetch=0&type=${type}&instrument=&date=${d}-${m}-${y}&show_x=Poka%C5%BC+wyniki`, { headers: UA })
         if (!r.ok) throw new Error('HTTP ' + r.status)
-        for (const row of parseGpwArchive(await r.text())) {
+        const rows = parseGpwArchive(await r.text())
+        if (type === GPW_ETF_TYPES[0] && older && day <= older.to) olderRows += rows.length
+        for (const row of rows) {
           const id = (cfg.gpwTickers[row.name] ?? row.name) + '.WA'
           if (wanted.has(id) && (row.currency ?? 'PLN') === 'PLN' && row.close > 0) (etf[id] ??= []).push({ date: day, value: row.close })
         }
@@ -81,8 +83,10 @@ if (wanted.size) {
       await sleep(process.env.FEED_FAST ? 0 : 250)
     }
   }
-  // nieudane dni z dociąganej porcji zostaną pobrane jeszcze raz przy następnym przebiegu
-  etfSince = olderErr ? since : older?.from ?? since
+  // Porcja liczy się jako sprawdzona tylko bez błędów i z wierszami ETF: odpowiedź 200 bez wierszy (inna strona, blokada,
+  // zmiana układu) to awaria, bo ETF-y są w archiwum przez cały okres. Wyjątek: końcówka przy BACK_TO, która może nie mieć sesji.
+  const tail = !!older && older.from === BACK_TO && weekdays(older.from, older.to).length <= 5
+  etfSince = olderErr || !(olderRows || tail) ? since : older?.from ?? since
   log(`GPW ETF/ETC: ${days.length} dni, ${Object.keys(etf).length} z ${wanted.size} walorów, błędów ${etfErr}`)
 }
 

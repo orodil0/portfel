@@ -25,7 +25,8 @@ function setup() {
 }
 const today = new Date().toISOString().slice(0, 10)
 const recent = (() => { const d = new Date(); do d.setUTCDate(d.getUTCDate() - 1); while (!(d.getUTCDay() % 6)); return d.toISOString().slice(0, 10) })()
-const rows = { 241: { [recent]: [['ETFAAA', 312.5], ['INNY', 5]] }, 560: {} }
+// '*' – wiersze w każdym innym dniu: archiwum zawsze ma jakieś ETF-y
+const rows = { 241: { [recent]: [['ETFAAA', 312.5], ['INNY', 5]], '*': [['INNY', 5]] }, 560: {} }
 const at = (doc, date) => doc.p.find(([d]) => d === date)?.[1]
 
 describe('kursy ETF i ETC z archiwum GPW', () => {
@@ -69,5 +70,18 @@ describe('kursy ETF i ETC z archiwum GPW', () => {
     const pts = [{ date: '2026-01-01', value: 70 }, { date: '2026-01-02', value: 310 }, { date: '2026-01-03', value: 70 }]
     expect(dropSpikes(pts).map(p => p.value)).toEqual([70, 70])
     expect(dropSpikes(pts, [], new Set(['2026-01-02'])).map(p => p.value)).toContain(310)
+  })
+})
+
+describe('archiwum odpowiada bez wierszy', () => {
+  it('pusta odpowiedź nie oznacza okresu jako sprawdzonego, a następny udany przebieg pobiera go jeszcze raz', () => {
+    const { run } = setup()
+    const empty = run({ gpwEmpty: true })
+    expect(empty.doc.gpwSince).toBeUndefined()
+    const ok = run({ gpwEtf: rows })
+    expect(at(ok.doc, recent)).toBe(312.5)
+    expect(ok.doc.gpwSince).toBeDefined()
+    // kolejna porcja z pustą odpowiedzią też nie przesuwa znacznika
+    expect(run({ gpwEmpty: true }).doc.gpwSince).toBe(ok.doc.gpwSince)
   })
 })
