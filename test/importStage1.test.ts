@@ -109,7 +109,7 @@ describe('etap 1: ISIN, komunikat XTB, schematy mapowania', () => {
     await db.meta.put({ key: 'manualMappings', value: { dobry: good } })
     const copy: any = JSON.parse(JSON.stringify(await exportAll()))
     await db.meta.clear()
-    for (const [name, typ] of [['napis', 'BUY'], ['pusty', null], ['ujemny', { col: -1 }], ['inny', {}]] as const)
+    for (const [name, typ] of [['napis', 'BUY'], ['pusty', null], ['ujemny', { col: -1 }], ['inny', {}], ['oba', { col: 2, value: 'PLN' }], ['obaLiczba', { col: 2, value: 123 }]] as const)
       copy.settings.manualMappings[name] = { ...good, mapping: { ...good.mapping, fields: { typ } } }
     await importAll(copy)
     expect((await db.meta.get('manualMappings'))!.value).toEqual({ dobry: good })
