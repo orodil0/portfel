@@ -2,13 +2,14 @@
  * #52: wykaz operacji z przełomu roku do ręcznej kontroli. Tylko odczyt – przeglądanie niczego nie zapisuje
  * i żadna data nie jest przesuwana; „Pokaż wpis” prowadzi do operacji na liście, gdzie można ją otworzyć i poprawić.
  */
+import { BROKER_SOURCE_LABEL } from '../brokers/info'
 import type { Model } from '../model'
 import { yearEdgeOps } from '../core/bookDay'
 import { TX_PL, type Tx } from '../core/types'
 import { useSort } from './sort'
 
 const n2 = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-const SOURCE_PL: Record<string, string> = { manual: 'wpis ręczny', csv: 'plik CSV', mbank: 'mBank' }
+const SOURCE_PL: Record<string, string> = { manual: 'wpis ręczny', csv: 'plik CSV', ...BROKER_SOURCE_LABEL }
 /** Czas ścienny zapisany jak ISO → „31.12.2026 23:30”. */
 const wall = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)} ${iso.slice(11, 16)}`
 

@@ -87,9 +87,9 @@ export async function runImports(files: File[]) {
     const run = async (order: File[], times = 1) => {
       await clear()
       const log: string[] = []
-      const { MbankBatch } = await import('../../src/importer')
+      const { ImportBatch } = await import('../../src/importer')
       for (let i = 0; i < times; i++) {
-        const batch = new MbankBatch() // jak na ekranie przy kilku plikach
+        const batch = new ImportBatch() // jak na ekranie przy kilku plikach
         for (const f of order) await importOne(f, log, batch)
         log.push(...(await batch.finish()))
       }

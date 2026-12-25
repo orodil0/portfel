@@ -4,11 +4,8 @@ import { AMOUNT, plNum, splitQtyPrice } from '../num'
 /** Raporty PDF zawierają PESEL i nr dowodu – parsery ich nie czytają i nigdzie nie zapisują. */
 
 const PKO_LINE = new RegExp(`^(\\S+)\\s+([\\d ,]+?)\\s+([A-Z]{3})\\s+(${AMOUNT})\\s+\\3(?:\\s+(${AMOUNT})\\s+PLN)?$`)
-const MB_LINE = new RegExp(`^(.+?)\\s+([A-Z]{3}-[A-Z]+)\\s+([\\d ,()]+?)\\s+([A-Z]{3})\\s+(${AMOUNT})\\s+([A-Z]{3})$`)
-const FX_GUESS: Record<string, number> = { PLN: 1, EUR: 4.3, USD: 4.0, GBP: 5.0, CHF: 4.6 }
 
 export const detectPko = (t: string) => t.includes('INSTRUMENTY FINANSOWE RAPORT') && t.includes('Rachunek inwestycyjny')
-export const detectMbank = (t: string) => t.includes('eMAKLER - Portfel')
 
 export function parsePko(text: string): Snapshot {
   const number = /Rachunek inwestycyjny:\s*(\d+)/.exec(text)![1]
@@ -38,22 +35,6 @@ export function parsePko(text: string): Snapshot {
     positions.push(p)
   })
   return { account: `PKO|${number}`, broker: 'PKO', number, asOf: new Date(`${asOf[1]}T${asOf[2]}`).toISOString(), positions }
-}
-
-export function parseMbank(text: string): Snapshot {
-  const number = /Nr rachunku BM\s*-\s*(\d+)/.exec(text)![1]
-  const d = /Data\s*-\s*(\d{2})\.(\d{2})\.(\d{4})/.exec(text)!
-  const positions: SnapshotPos[] = []
-  for (const raw of text.split('\n')) {
-    const m = MB_LINE.exec(raw.trim())
-    if (!m) continue
-    const val = plNum(m[5])
-    const { qty, price } = splitQtyPrice(m[3].replace(/\([^)]*\)/g, ' ').trim().split(/\s+/), val, FX_GUESS[m[4]] ?? 1)
-    const name = m[1].trim()
-    positions.push({ symbol: name.split(' ')[0], name, quantity: qty, price, currency: m[4], value: val, valueCurrency: m[6],
-      cost: null, exchange: m[2], category: name.endsWith(' ETF') || name.startsWith('ETF') ? 'ETF' : undefined })
-  }
-  return { account: `mBank|${number}`, broker: 'mBank', number, asOf: new Date(`${d[3]}-${d[2]}-${d[1]}T12:00:00`).toISOString(), positions }
 }
 
 /** Składa tekst strony z pozycji elementów pdf.js (grupowanie po współrzędnej Y). */

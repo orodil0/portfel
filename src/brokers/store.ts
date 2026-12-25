@@ -1,0 +1,102 @@
+import { db } from '../db'
+import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/types'
+import { rowProposal } from '../core/issues'
+import { resolvedByReimport, reimportClose, closedByReimport, type Cover } from '../core/issueClose'
+
+/** Zapis do bazy wspólny dla modułów domów maklerskich. */
+
+/** Wszystkie tabele, których dotyka import: jeden import = jedno zatwierdzenie (#8, #72). Błąd w dowolnym kroku niczego nie zostawia. */
+export const atomic = <T>(fn: () => Promise<T>) => db.transaction('rw', [db.tx, db.raw, db.accounts, db.snapshots, db.prices, db.issues, db.valuations, db.meta], fn)
+
+export const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) }
+
+export async function ensureAccount(broker: string, number: string, wrapper: Account['wrapper'] = 'Zwykły') {
+  const key = `${broker}|${number}`
+  const cur = await db.accounts.get(key)
+  if (!cur) await db.accounts.put({ key, broker, number, label: `${broker} …${number.slice(-4)}`, wrapper })
+  // plik może doprecyzować propozycję (np. „IKZE WPŁATA” w mBanku), ale nigdy nie zmienia wyboru użytkownika
+  else if (!cur.wrapperSet && wrapper !== 'Zwykły' && cur.wrapper === 'Zwykły') await db.accounts.update(key, { wrapper })
+  return key
+}
+
+/** #73: rachunek w archiwum nie przyjmuje nowych operacji – z pliku tak samo jak z formularza. Wywoływać w transakcji zapisu. */
+export async function assertNotArchived(account: string, fresh: number) {
+  if (!fresh) return
+  const a = await db.accounts.get(account)
+  if (a?.archived) throw new Error(`plik zawiera ${fresh} ${fresh === 1 ? 'nową operację' : 'nowych operacji'} na rachunku „${a.label}”, który jest w archiwum od ${a.archived}. Nic nie zapisano. Przywróć rachunek w Dane i ustawienia › Rachunki › Archiwum i zaimportuj plik ponownie`)
+}
+
+/** Zapisuje problemy do rejestru. Ten sam wiersz z ponownego importu nie tworzy duplikatu i zachowuje status.
+ *  Niezgodności z raportem (`mismatch`) danego rachunku, których już nie ma, zamykamy automatycznie. */
+/** Zakres uzgodnienia, które faktycznie się odbyło: tylko w nim wolno zamknąć różnicę, której już nie ma (#10, #53). */
+export interface MismatchScope { account: string; positions: boolean; cash: boolean }
+const AUTO_FIXED = 'uzgodnione z raportem'
+
+export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null, kind?: string) {
+  const at = new Date().toISOString()
+  // #240: sprawa „cały plik” ma w kluczu odcisk zawartości – inny błędny plik o tej samej nazwie to osobna sprawa z własną decyzją
+  const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}${p.print ? `:${p.print}` : ''}`
+  await db.transaction('rw', db.issues, async () => {
+    const keys = new Set<string>()
+    for (const p of probs) {
+      const k = key(p); keys.add(k)
+      const old = await db.issues.where('key').equals(k).first()
+      const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
+      // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
+      // #230: to samo dotyczy błędu wiersza albo całego pliku zamkniętego samoczynnie przez ponowny import
+      const autoClosed = !!old && ((old.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)) || closedByReimport(old))
+      const status = old && !changed && !autoClosed ? old.status : 'open'
+      const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
+      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
+      if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
+    }
+    // 05/#230: błąd wiersza, którego ponowny import pliku o tej nazwie na tym rachunku już nie zgłasza, zamyka się sam – o ile plik obejmuje datę wiersza
+    if (account) for (const i of resolvedByReimport(await db.issues.where('account').equals(account).toArray(), file, keys, account, cover, kind)) await db.issues.update(i.id!, reimportClose(i, at))
+    // Tylko gdy uzgodnienie z raportem faktycznie się odbyło: różnice, których już nie ma, zamykamy z wpisem w historii (#10 B).
+    if (mismatchScope) {
+      const inScope = (i: ImportIssue) => i.symbol ? mismatchScope.positions : mismatchScope.cash
+      const stale = (await db.issues.where('account').equals(mismatchScope.account).toArray()).filter(i => i.level === 'mismatch' && i.status === 'open' && !keys.has(i.key) && inScope(i))
+      for (const i of stale) await db.issues.update(i.id!, { status: 'fixed', history: [...(i.history ?? []), { at, status: 'fixed', why: `${AUTO_FIXED} przy imporcie ${file}` }] })
+    }
+  })
+  return probs.length
+}
+
+export const issuesNote = (n: number) => n ? `; ⚠ ${n} do sprawdzenia → Transakcje › Do poprawy` : ''
+
+/** Bieżąca cena z raportu brokera – nie nadpisuje nowszej (np. z dziennego pliku notowań). */
+export async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string) {
+  const old = await db.prices.get(symbol)
+  // nowsza cena wygrywa; przy tej samej dacie wygrywa cena wpisana ręcznie (#9)
+  if (old && (old.asOf > asOf || (old.asOf === asOf && old.source === 'ręcznie' && source !== 'ręcznie'))) return
+  await db.prices.put({ symbol, price, currency, asOf, source })
+}
+
+export async function saveSnapshot(s: Snapshot) {
+  const old = await db.snapshots.get(s.account)
+  if (old && old.asOf > s.asOf) {
+    // starszy raport może mieć koszt nabycia, którego brak w nowszym (PKO: „raport instrumentów” vs „wycena na dzień”)
+    fillCosts(old, s); await db.snapshots.put(old); return
+  }
+  if (old) fillCosts(s, old)
+  await db.snapshots.put(s)
+  const agg = new Map<string, { v: number; q: number; c: string; unknown?: boolean }>()
+  for (const p of s.positions) {
+    const a = agg.get(p.symbol) ?? { v: 0, q: 0, c: p.valueCurrency }
+    a.v += p.value; a.q += p.quantity; if (p.noPrice) a.unknown = true; agg.set(p.symbol, a)
+  }
+  // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
+  for (const [symbol, a] of agg) if (a.q && !a.unknown) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
+}
+/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza) i ISIN (gdy dla symbolu jest jeden). */
+function fillCosts(into: Snapshot, from: Snapshot) {
+  for (const p of into.positions) {
+    if (!p.isin) {
+      const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
+      if (isins.size === 1) p.isin = [...isins][0]
+    }
+    if (p.cost !== null) continue
+    const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
+    if (q) p.cost = q.cost
+  }
+}
