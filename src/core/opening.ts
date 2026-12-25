@@ -102,12 +102,14 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       const unit = a.q > EPS ? (a.cost ?? a.v) / a.q : null
       // wpis sprzed tego pola: zwykły bilans ma datę swojego raportu i cenę z niego; bilans „przed pierwszą sprzedażą” ma datę
       // sztuczną, więc podstawę daje tylko cena równa cenie z bieżącego raportu
-      const legacy = keep.note?.includes(GAP_NOTE) ? (unit !== null && near(keep.price, unit) ? { unit, asOf: s.asOf } : null) : { unit: keep.price, asOf: keep.date }
-      const basis = keep.handEdited || keep.edited ? null : keep.priced ?? legacy
+      const legacy: Tx['priced'] | null = keep.note?.includes(GAP_NOTE) ? (unit !== null && near(keep.price, unit) ? { unit, asOf: s.asOf } : null) : { unit: keep.price, asOf: keep.date }
+      // cena inna niż ostatnio wyliczona z podstawy = zmienił ją użytkownik (nie każda ręczna zmiana zostawia znacznik)
+      const own = keep.priced && near(keep.price, keep.priced.unit * (keep.priced.by ?? 1)) ? keep.priced : null
+      const basis = keep.handEdited || keep.edited ? null : keep.priced ? own : legacy
       if (basis) {
-        const price = basis.unit * splitFactor(symbol, date, basis.asOf)
+        const by = splitFactor(symbol, date, basis.asOf), price = basis.unit * by
         if (!near(keep.price, price)) ch.price = price
-        if (!keep.priced && (ch.price !== undefined || ch.date !== undefined)) ch.priced = basis
+        if ((basis.by ?? 1) !== by || (!keep.priced && ch.date !== undefined)) ch.priced = { unit: basis.unit, asOf: basis.asOf, ...(by !== 1 ? { by } : {}) }
       } else if (splitFactor(symbol, date, s.asOf) !== 1 && ch.quantity !== undefined && !keep.note?.includes(SPLIT_CHECK)) ch.note = `${keep.note ? `${keep.note}; ` : ''}${SPLIT_CHECK}`
       // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
       if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
@@ -119,7 +121,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       const date = gap ? before(gap) : bondDate && bondDate < s.asOf ? bondDate : s.asOf
       const factor = splitFactor(symbol, date, s.asOf), unit = bond ? BOND_NOMINAL : (a.cost ?? a.v) / a.q
       // koszt z raportu jest w zł: przenosimy go do historii w zł, bez drugiego przeliczenia po kursie waluty wyceny (#55)
-      out.add.push({ account: s.account, date, type: 'BUY', symbol, name: symbol, quantity: need / factor, price: unit * factor, priced: { unit, asOf: s.asOf },
+      out.add.push({ account: s.account, date, type: 'BUY', symbol, name: symbol, quantity: need / factor, price: unit * factor, priced: { unit, asOf: s.asOf, ...(factor !== 1 ? { by: factor } : {}) },
         currency: a.cost !== null ? 'PLN' : a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
         note: gap ? `bilans otwarcia – ${GAP_NOTE} bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt`
           : bond ? 'bilans otwarcia z raportu – obligacja: koszt 100 zł za sztukę, data zakupu z nazwy serii'

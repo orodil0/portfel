@@ -194,7 +194,7 @@ const reportUnit = (snap: Snapshot, symbol: string): number | null => {
   return q > 1e-9 ? (cost ?? v) / q : null
 }
 /** Wspólny wpis bilansu otwarcia sprzed rozdziału – to, co mógł ustawić użytkownik albo raport. */
-export interface OpeningStash { price: number; date: string; currency: string; note?: string; priced?: { unit: number; asOf: string }; /** Wpis był już zmieniony ręcznie. */ hand?: true }
+export interface OpeningStash { price: number; date: string; currency: string; note?: string; priced?: Tx['priced']; /** Wpis był już zmieniony ręcznie. */ hand?: true }
 const STASHED = ['price', 'date', 'currency', 'note'] as const
 
 /**

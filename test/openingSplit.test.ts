@@ -122,6 +122,16 @@ it('wpis sprzed pola `priced`: zwykły bilans liczy podziały od swojej daty, bi
   expect([other.quantity, other.price, other.note!.includes(SPLIT_CHECK)]).toEqual([10, undefined, true])
 })
 
+it('cena zmieniona przez użytkownika bez znacznika ręcznej zmiany też zostaje', async () => {
+  await db.tx.add(op('2025-01-10', 'SELL', 5, 120)); await db.snapshots.put(R()); await createOpening(['P|9']); await syncOpenings()
+  const row = (await db.tx.toArray()).find(t => t.source === 'opening' && t.type === 'BUY')!
+  await db.tx.update(row.id!, { price: 150 }); await syncOpenings()
+  expect((await db.tx.get(row.id!))!.price).toBe(150)
+  await db.tx.add(op('2025-03-10', 'SPLIT', 2, 0)); await syncOpenings()
+  const now = (await db.tx.get(row.id!))!
+  expect([now.quantity, now.price, now.note!.includes(SPLIT_CHECK)]).toEqual([10, 150, true])
+})
+
 it('podstawa ceny przechodzi przez kopię zapasową', async () => {
   await db.snapshots.put(R()); await createOpening(['P|9'])
   const rows = async () => (await db.tx.toArray()).filter(t => t.source === 'opening').map(t => [t.extId, t.priced])
