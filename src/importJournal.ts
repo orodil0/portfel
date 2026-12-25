@@ -84,6 +84,7 @@ interface Plan {
 
 /** Pozostałe importy, które nadal da się cofnąć (zmianę przejmuje ten, który zapisał wiersz po cofanym imporcie). */
 const liveOf = (j: { entries: JournalEntry[] }, e: JournalEntry) => j.entries.filter(l => l !== e && !l.undone)
+const newerOf = (j: { entries: JournalEntry[] }, e: JournalEntry) => new Set(j.entries.slice(j.entries.indexOf(e) + 1))
 /** CSV: identyfikator to skrót treści wiersza z rachunkiem – gdy nie pasuje do wpisu, wpis zmieniono po imporcie. */
 const changedCsv = (t: Tx) => {
   const m = /^csv2:([^:]+):\d+$/.exec(t.extId ?? '')
@@ -91,11 +92,11 @@ const changedCsv = (t: Tx) => {
 }
 
 /** Plan cofnięcia na bieżącym stanie bazy. */
-async function planOf(e: JournalEntry, live: JournalEntry[], keep?: number[]): Promise<Plan> {
+async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalEntry>, keep?: number[]): Promise<Plan> {
   const pass: Plan['pass'] = [], take: Plan['take'] = []
   const later = live.filter(l => l.changes)
   const hashOf = (t: JournalTable, v: unknown) => (v === null || v === undefined ? '' : rowHash(t, v))
-  const heir = (c: JournalChange) => later.find(l => l.changes?.some(x => x.table === c.table && stable(x.key) === stable(c.key) && hashOf(c.table, x.before) === c.after))
+  const heir = (c: JournalChange, among = later) => among.find(l => l.changes?.some(x => x.table === c.table && stable(x.key) === stable(c.key) && hashOf(c.table, x.before) === c.after))
   const mine = await db.tx.filter(t => !!t.imports?.includes(e.id)).toArray()
   // #267: operacja zmieniona ręcznie zostaje – traci tylko znacznik tego importu
   const only = mine.filter(t => t.imports!.length === 1)
@@ -122,7 +123,8 @@ async function planOf(e: JournalEntry, live: JournalEntry[], keep?: number[]): P
     // zmienił to później tylko pominięty starszy raport (np. uzupełnił koszt) – nadal wraca on sam, bez danych cofanego
     const filled = !same && !!heir(c)?.shadow?.some(x => x.table === c.table && stable(x.key) === stable(c.key))
     // także gdy wiersz wygląda jak po tym imporcie, ale późniejszy zmienił go i kolejny przywrócił tę samą treść – dane należą dalej do nich
-    const to = heir(c)
+    // wiersz bez zmian: dane przejmuje tylko import PÓŹNIEJSZY; wcześniejszy, który przypadkiem zastał tę samą treść, nie jest spadkobiercą
+    const to = same ? heir(c, later.filter(l => newer.has(l))) : heir(c)
     if ((!same || to) && !filled) { if (to) pass.push({ to: to.id, change: c })
       kept[c.table] = (kept[c.table] ?? 0) + 1; if (c.table === 'meta') stays.push(`${META_LABEL[c.key as string] ?? c.key}: zmienione po tym imporcie`); continue }
     let back = c
@@ -266,7 +268,7 @@ const stateText = (m: Awaited<ReturnType<typeof buildModel>>, key: string) => {
 export async function previewImportUndo(id: string, keep?: number[]): Promise<UndoPreview | null> {
   const j = await readJournal(), e = j.entries.find(x => x.id === id)
   if (!e || !e.changes || e.undone) return null
-  const p = await planOf(e, liveOf(j, e), keep)
+  const p = await planOf(e, liveOf(j, e), newerOf(j, e), keep)
   const edits = await getMeta<Record<string, unknown>>('txEdits', {})
   const data = await readModelData(), today = new Date().toISOString()
   const gone = new Set(p.remove.map(t => t.id!))
@@ -301,7 +303,7 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
   await db.transaction('rw', [db.tx, db.accounts, db.snapshots, db.prices, db.valuations, db.issues, db.meta], async () => {
     const j = await readJournal(), e = j.entries.find(x => x.id === id)
     if (!e || !e.changes || e.undone) throw new ImportUndoChanged(true)
-    const p = await planOf(e, liveOf(j, e), keep)
+    const p = await planOf(e, liveOf(j, e), newerOf(j, e), keep)
     if (p.print !== print) throw new ImportUndoChanged()
     await db.tx.bulkDelete(p.remove.map(t => t.id!))
     const stay = [...p.unlink, ...p.edited, ...p.spared]
