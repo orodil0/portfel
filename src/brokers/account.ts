@@ -44,3 +44,11 @@ export class ImportNeedsAccount extends Error {
 }
 /** Trwałe przekierowania rachunku z pliku na istniejący rachunek (meta 'accountAliases'): ponowny import trafia w to samo miejsce. */
 export type AccountAliases = Record<string, string>
+
+/** #72: w trakcie importu inny import przypisał ten sam rachunek z pliku gdzie indziej. Nic z tego pliku nie zostało zapisane. */
+export class ImportAliasConflict extends Error {
+  constructor(public file: File, public account: string, public current: string, public wanted: string) {
+    super(`w tym samym czasie inny import przypisał rachunek ${account} z pliku do „${current}”, a ten plik miał trafić na „${wanted}”. Nic nie zapisano – zaimportuj plik ponownie i wybierz rachunek`)
+    this.name = 'ImportAliasConflict'
+  }
+}

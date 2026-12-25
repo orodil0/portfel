@@ -4,8 +4,9 @@ import type { BrokerInfo } from './types'
 import { xtbInfo } from './xtb/info'
 import { mbankInfo } from './mbank/info'
 import { pkoInfo } from './pko/info'
+import { csvInfo } from './csv/info'
 
-export const BROKER_INFOS: BrokerInfo[] = [xtbInfo, mbankInfo, pkoInfo]
+export const BROKER_INFOS: BrokerInfo[] = [xtbInfo, mbankInfo, pkoInfo, csvInfo]
 /** Cecha domu po nazwie zapisanej na rachunku. */
 export const brokerInfo = (name: string) => BROKER_INFOS.find(b => b.name === name)
 /** Etykiety źródeł operacji pochodzące z domów maklerskich. */
