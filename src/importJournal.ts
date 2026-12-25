@@ -18,6 +18,8 @@ import { performance } from './core/performance'
 import { accountState } from './core/accountState'
 import type { Account, Price, Snapshot, Tx } from './core/types'
 import { hash } from './brokers/hash'
+import { confirmedBy, keepImports } from './core/instruments'
+import { readRegistry, writeRegistry } from './brokers/instruments'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
 export type { JournalEntry }
@@ -131,8 +133,11 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
       if (q < -1e-9) negative.push({ key, symbol, quantity: Math.round(q * 1e8) / 1e8 })
     }
   }
+  // spis walorów: cofnięcie zdejmuje potwierdzenia tego importu (po identyfikatorze, niezależnie od `revert`)
+  const facts = confirmedBy(await readRegistry(), e.id)
+  if (facts.gone) restore.push(`ISIN, rynek i waluta zapamiętane z tego pliku: ${facts.gone}`)
   const was = (c: JournalChange) => (c.before === null ? '' : rowHash(c.table, c.before))
-  const print = hash(stable({ id: e.id, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
+  const print = hash(stable({ id: e.id, facts, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
     pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative }))
   return { remove, unlink, revert, pass, restore, stays, negative, print }
 }
@@ -209,6 +214,7 @@ export async function undoImport(id: string, print: string): Promise<{ removed: 
       if (c.table === 'tx') { const cur = await db.tx.get(c.key as number); await db.tx.put({ ...(c.before as Tx), ...(cur?.imports ? { imports: cur.imports } : {}) }); continue }
       await t.put(c.before)
     }
+    await writeRegistry(keepImports(await readRegistry(), x => x !== id))
     const entries = j.entries.map(x => {
       if (x.id === id) { const { changes: _c, ...rest } = x; return { ...rest, undone: new Date().toISOString() } }
       const got = p.pass.filter(h => h.to === x.id)

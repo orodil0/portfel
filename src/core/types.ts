@@ -60,6 +60,8 @@ export interface SnapshotPos {
   symbol: string; name: string; quantity: number; price: number | null; currency: string
   value: number; valueCurrency: string; cost: number | null; isin?: string; exchange?: string
   category?: string; maturity?: string; section?: string
+  /** `isin` przeniesiony z innego raportu tego rachunku – ten raport go nie podawał (spis walorów go nie liczy). */
+  isinCarried?: boolean
   /** Ręczny wpis bez ceny – wartość nieznana (nie 0). */
   noPrice?: boolean
 }

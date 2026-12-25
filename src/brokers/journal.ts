@@ -13,6 +13,8 @@ import Dexie, { type Table } from 'dexie'
 import { db, getMeta, setMeta } from '../db'
 import type { Tx } from '../core/types'
 import { hash } from './hash'
+import { bringsNew, confirm as confirmFacts, type Observation } from '../core/instruments'
+import { readRegistry, writeRegistry } from './instruments'
 import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, beforeFits, type JournalTable, type JournalChange, type JournalEntry, type Journal } from '../core/importJournal'
 
 export { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, validJournal, journalFor, beforeFits }
@@ -71,6 +73,8 @@ export const nextId = async () => `i${((await readJournal()).seq + 1).toString(3
 export interface Recorded { id: string; file: string; print: string; broker: string; accounts: string[]; same: number
   /** Zapisane operacje rozpoznane przez plik (do potwierdzenia pochodzenia). */
   recognised: number[]
+  /** Fakty o walorach, które podaje plik (spis walorów). */
+  facts: Observation[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */
   noUndo?: string }
 
@@ -113,7 +117,9 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const j = await readJournal()
   // ten sam plik = ta sama treść, także pod inną nazwą
   const again = j.entries.some(e => e.print === r.print && !e.undone)
-  if (!w.added && !changes.length && !removed && (again || !r.recognised.length)) return
+  const registry = await readRegistry()
+  // fakt, którego spis jeszcze nie ma, to też zmiana – także przy ponownym imporcie pliku sprzed spisu
+  if (!w.added && !changes.length && !removed && !bringsNew(registry, r.facts) && (again || !r.recognised.length)) return
   const id = r.id
   j.seq++
   // pochodzenie: nowe operacje należą do tego importu (operacje z pliku mają znacznik od zapisu; tu dochodzą wpisy dodane obok nich,
@@ -124,6 +130,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
   j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
+  if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }
 
 /** Stan „sprzed” tylko dla ostatnich importów; lista ma ograniczoną długość. */

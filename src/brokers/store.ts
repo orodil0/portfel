@@ -108,7 +108,7 @@ function fillCosts(into: Snapshot, from: Snapshot) {
   for (const p of into.positions) {
     if (!p.isin) {
       const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
-      if (isins.size === 1) p.isin = [...isins][0]
+      if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
     }
     if (p.cost !== null) continue
     const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
