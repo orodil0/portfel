@@ -238,3 +238,6 @@ header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; he
   .duo-side:empty { display: none } .duo-main:has(+ .duo-side:empty), .duo-side:has(+ .duo-main:empty) { grid-column: 1 / -1 } .duo-main:empty { display: none }
   .duo-side:only-child, .duo-main:only-child { grid-column: 1 / -1 }
 }
+
+.split-editor { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; overflow-wrap: anywhere }
+.split-editor fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; min-width: 0 } .split-editor select { max-width: 100% }
