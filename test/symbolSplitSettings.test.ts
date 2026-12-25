@@ -7,13 +7,10 @@ vi.mock('read-excel-file/universal-single-thread', () => ({ default: async (f: a
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.reject(new Error('x')) }) }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 vi.stubGlobal('fetch', async () => { throw new Error('x') })
-const { importFile, ImportNeedsAccount } = await import('../src/importer') as any
-const { importJournal, previewImportUndo, undoImport } = await import('../src/importJournal')
-const { db, exportAll, importAll, dataPrint } = await import('../src/db')
-const { buildModel, readModelData, syncOpenings, createOpening } = await import('../src/model')
-const { previewSymbolSplit, saveSymbolSplit, undoSymbolSplit, SplitChanged, readSplits } = await import('../src/symbolSplits')
-const { assign, partId, paperTx, paperSnapshots, splitFacts, validSplits, unassigned, SPLITS_KEY } = await import('../src/core/symbolSplit')
-const { checkBackup } = await import('../src/core/backup')
+const { db } = await import('../src/db')
+const { buildModel, readModelData } = await import('../src/model')
+const { previewSymbolSplit, saveSymbolSplit } = await import('../src/symbolSplits')
+const { partId } = await import('../src/core/symbolSplit')
 import type { SymbolSplit } from '../src/core/symbolSplit'
 import type { Tx } from '../src/core/types'
 
@@ -24,11 +21,8 @@ const op = (account: string, date: string, type: Tx['type'], q: number, price: n
   ({ account, date: `${date}T12:00:00.000Z`, type, symbol: 'ABC', name: 'ABC', quantity: q, price, currency: 'PLN', fee: 0, amount: 0, source: 'csv', extId: `t:${++n}`, ...(isin ? { isin } : {}), ...extra })
 const decision = (extra: Partial<SymbolSplit> = {}): SymbolSplit => ({ symbol: 'ABC', parts: [{ id: P, name: 'ABC drugi', isins: [B] }], accounts: {}, ops: {}, at: '2026-12-25T08:00:00.000Z', ...extra })
 const model = async () => buildModel(db, await readModelData())
-const rows = async () => (await model()).holdings.map(h => [h.account, h.symbol, h.quantity, Math.round(h.cost * 100) / 100]).sort()
-const income = async (y: number) => Math.round((await model()).engine.pit38(y).income * 100) / 100
 const save = async (d: SymbolSplit | null) => saveSymbolSplit('ABC', d, (await previewSymbolSplit('ABC', d)).print)
 /** Stan bazy bez numerów wierszy – do porównań „jak przed”. */
-const state = async () => JSON.stringify([(await db.tx.toArray()).map(({ id: _id, ...t }) => t).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))), await db.snapshots.toArray(), await db.meta.get(SPLITS_KEY) ?? null])
 
 beforeEach(async () => { await Promise.all(db.tables.map(t => t.clear())); n = 0 })
 

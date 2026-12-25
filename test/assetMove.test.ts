@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../src/db'
 import { movableAssets, valuationFromAsset, withoutAsset } from '../src/core/assetMove'
-import { propertiesSummary, type Property } from '../src/core/property'
+import { propertiesSummary } from '../src/core/property'
 import { buildModel } from '../src/model'
 import { moveAssetToProperty } from '../src/wealth'
 

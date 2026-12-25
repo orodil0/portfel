@@ -175,4 +175,3 @@ export function refreshQuotes(symbols: string[], manual = false): Promise<Quotes
 export const QUOTES_RECHECK_MS = 30 * 60_000
 /** Czy od ostatniego udanego odświeżenia minął odstęp – wtedy sprawdzamy plik notowań ponownie (mały indeks; serie tylko gdy plik się zmienił). */
 export const quotesDue = (last: string | null, now = new Date()) => !last || now.getTime() - new Date(last).getTime() >= QUOTES_RECHECK_MS
-export const refreshedToday = (last: string | null, now = new Date()) => !!last && new Date(last).toDateString() === now.toDateString()

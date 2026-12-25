@@ -52,8 +52,6 @@ export function bookTx(tx: Tx[]): Tx[] {
   })
 }
 
-/** Wpisy, którym reguła zmienia dzień (do pokazania użytkownikowi i do testów). */
-export const movedDays = (tx: Tx[]) => bookTx(tx).filter(t => t.at && t.at.slice(0, 10) !== t.date.slice(0, 10))
 
 /** Operacja z przełomu roku do ręcznej kontroli (#52). Sama obecność na liście nie oznacza błędu. */
 export interface YearEdgeOp {

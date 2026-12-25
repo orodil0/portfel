@@ -219,7 +219,6 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
   const set = (t: Tx, ch: Partial<Tx>) => update.set(t.id!, { ...update.get(t.id!), ...ch })
   const mine = tx.filter(t => t.source === 'opening' && t.type === 'BUY' && t.symbol === symbol && t.id !== undefined && !!t.extId)
   const family = [symbol, ...(was?.parts ?? []).map(p => p.id), ...(now?.parts ?? []).map(p => p.id)]
-  const nowIds = new Set(now?.parts.map(p => p.id) ?? [])
   for (const account of new Set(mine.map(t => t.account))) {
     const joint = openingId(account, symbol)
     const rows = mine.filter(t => t.account === account && family.some(id => t.extId === openingId(account, id)))

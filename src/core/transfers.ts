@@ -29,7 +29,6 @@ type Timed = TransferLeg & { t: number }
 const fits = (a: Timed, b: Timed, exact: boolean) => a.amount > 0 && b.amount < 0 && Math.abs(b.t - a.t) <= PAIR_DAYS * DAY
   && (exact ? b.currency === a.currency && b.account !== a.account && Math.abs(b.amount + a.amount) < 0.005
     : b.currency !== a.currency && Math.abs(b.pln + a.pln) <= Math.max(1, PAIR_TOLERANCE * Math.abs(a.pln)))
-const timed = (l: TransferLeg): Timed => ({ ...l, t: Date.parse(l.date) })
 /** Dobieranie par: indeks w `legs` → indeks drugiej strony (w obie strony). */
 function matchPairs(legs: TransferLeg[], keep: (account: string) => boolean) {
   const all = legs.map((l, i) => ({ ...l, i, t: Date.parse(l.date) })).sort((a, b) => a.t - b.t)

@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest'
 // @ts-ignore – surowy tekst pliku (Vite ?raw)
 import doc from '../docs/slownik-miar.md?raw'
-import { MEASURES, accountsCount, dateRange, periodLabel, trackedLabel, valueLabel, versus } from '../src/ui/labels'
+import { MEASURES, accountsCount, dateRange, periodLabel, valueLabel, versus } from '../src/ui/labels'
 import { inCcy, n2, n2csv, pct, pp, sign, zero, zl, zl0, zlSigned } from '../src/fmt'
 
 const nb = (s: string) => s.replace(/[\u00a0\u202f]/g, ' ')
@@ -22,7 +22,6 @@ describe('słownik miar: nazwy', () => {
     expect(valueLabel(1)).toBe('Wartość · 1 rachunek')
     expect(valueLabel(5, undefined, 2)).toBe('Znana wartość · brak ceny 2 poz.')
     expect([1, 2, 5, 12, 22, 25].map(accountsCount)).toEqual(['1 rachunek', '2 rachunki', '5 rachunków', '12 rachunków', '22 rachunki', '25 rachunków'])
-    expect(trackedLabel(2, 3)).toBe('Wartość objęta wynikiem · 2 z 3')
     expect(versus('WIG')).toBe('Porównanie z WIG')
   })
   it('okres z rzeczywistymi datami', () => {
