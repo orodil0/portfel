@@ -55,3 +55,11 @@ it('B. raport X, inny raport Y nadpisuje ten sam dzień, znów X: cofnięcie pie
   await undoImport(first.id, (await previewImportUndo(first.id))!.print)
   expect((await db.valuations.toArray()).map(v => [v.date, v.total])).toEqual([['2025-12-28', 80], ['2025-12-31', 999]])
 })
+it('B2. po X, Y, X cofnięcie OSTATNIEGO X zostawia wartość z Y, a cofnięcie wszystkich nie zostawia dni', async () => {
+  const x = () => pkoV('x.pdf', [['31.12.2025', '999,00']])
+  await load(x()); await load(pkoV('y.pdf', [['31.12.2025', '110,00']])); await load(x())
+  await undo('x.pdf') // lista ma najnowsze na początku: to ostatni X
+  expect((await db.valuations.toArray()).map(v => [v.date, v.total])).toEqual([['2025-12-31', 110]])
+  await undo('y.pdf'); await undo('x.pdf')
+  expect(await db.valuations.count()).toBe(0)
+})
