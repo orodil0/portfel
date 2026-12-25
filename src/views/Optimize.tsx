@@ -69,7 +69,7 @@ export function Optimize({ m }: { m: Model }) {
             <div className="kpi" data-sim-after><span>Podatek {sim.year} po</span><b>{sim.short > 1e-9 ? '—' : zl(sim.taxAfter)}</b></div>
             <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
           </div>}
-          {sim?.settles && <p className="small warn" data-sim-settles>Sprzedaż dzisiaj rozliczy się dopiero {date(sim.settles)}. Broker wykaże ją zwykle w PIT-8C za {sim.settles.slice(0, 4)} r., więc nie zmieni podatku za {sim.year} r. – inaczej niż w wyliczeniu powyżej, które przyjmuje dzień transakcji.</p>}
+          {sim?.settles && <p className="small warn" data-sim-settles>Sprzedaż dzisiaj rozliczy się dopiero {date(sim.settles)}, więc należy do {sim.year} r. – tak jak w PIT-8C. Wyliczenie powyżej dotyczy podatku za {sim.year} r.; podatku za {+sim.settles.slice(0, 4) - 1} r. ta sprzedaż nie zmieni.</p>}
           {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
             ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
             : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
