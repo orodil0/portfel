@@ -21,6 +21,10 @@ import { stable } from './brokers/journal'
 
 export type { SymbolSplit, SymbolSplits }
 
+/** Ustawienia z kluczem „symbol”, których wydzielony walor nie dziedziczy po symbolu z pliku (ma własne, pod swoim identyfikatorem). */
+const PAPER_SETTINGS = [...SYMBOL_KEYED, 'dividendSource'] as const
+const SETTING_LABEL: Record<(typeof PAPER_SETTINGS)[number], string> = { classOverrides: 'klasyfikacja', okiOverrides: 'kwalifikacja do OKI', dividendSource: 'źródło dywidendy' }
+
 /** Dane zmieniły się od wyświetlenia podglądu: nic nie zapisano. */
 export class SplitChanged extends Error {
   constructor() { super('Dane zmieniły się od wyświetlenia podglądu. Nic nie zmieniono – sprawdź nowy podgląd i zdecyduj jeszcze raz.'); this.name = 'SplitChanged' }
@@ -99,6 +103,8 @@ export interface SplitEffect {
   openings: number
   /** Cofnięcie rozdziału usuwa to, co należało tylko do znikającego waloru: liczba jego zapisanych cen. */
   droppedPrices: number
+  /** Ustawienia symbolu z pliku, których nowo wydzielony walor nie przejmuje – trzeba je dla niego ustawić osobno. */
+  notInherited: string[]
   /**
    * Wspólne wpisy bilansu otwarcia, których kosztu nie da się rozdzielić między walory (cena zmieniona ręcznie albo brak raportu
    * rachunku): koszt waloru przy symbolu zostaje jak dotąd i wymaga sprawdzenia przez użytkownika.
@@ -129,8 +135,11 @@ async function effectOf(data: ModelData, symbol: string, next: SymbolSplit | nul
   const now = new Date().getFullYear(), yb = yearsOf(mb, now), ya = yearsOf(ma, now)
   const years = [...new Set([...yb.keys(), ...ya.keys()])].sort().map(year => ({ year, before: yb.get(year) ?? { year, income: 0, tax: 0 }, after: ya.get(year) ?? { year, income: 0, tax: 0 } }))
     .filter(y => cents(y.before.income) !== cents(y.after.income) || cents(y.before.tax) !== cents(y.after.tax))
+  const fresh = (next?.parts ?? []).some(p => !(before[symbol]?.parts ?? []).some(x => x.id === p.id))
+  const notInherited: string[] = []
+  if (fresh) for (const k of PAPER_SETTINGS) { const v = (await db.meta.get(k))?.value as Record<string, unknown> | undefined; if (v && Object.prototype.hasOwnProperty.call(v, symbol)) notInherited.push(SETTING_LABEL[k]) }
   const effect: Omit<SplitEffect, 'print'> = { symbol, holdings: { before: rowsOf(mb, ids), after: rowsOf(ma, ids) }, years, unassigned: unassigned(change.tx, change.snapshots, after).filter(u => u.symbol === symbol),
-    openings: change.update.length + change.add.length + change.remove.length, openingsToCheck: change.kept, droppedPrices: data.prices.filter(p => change.gone.includes(p.symbol)).length }
+    openings: change.update.length + change.add.length + change.remove.length, openingsToCheck: change.kept, droppedPrices: data.prices.filter(p => change.gone.includes(p.symbol)).length, notInherited }
   const inputs = inputsOf(data.tx, data.snapshots, data.settings.txEdits, before, next, symbol, change)
   // odcisk: dane wejściowe i pokazany wynik – zmiana któregokolwiek unieważnia zgodę
   return { effect: { ...effect, print: hash(stable([inputs, effect.holdings, years])) }, inputs }
@@ -161,11 +170,20 @@ export async function saveSymbolSplit(symbol: string, next: SymbolSplit | null, 
     // cena i ustawienia znikającego waloru: bez decyzji nic ich nie używa, a zostałyby w kopii zapasowej
     if (change.gone.length) {
       await db.prices.bulkDelete(change.gone)
-      for (const k of [...SYMBOL_KEYED, ...ACCOUNT_KEYED]) {
+      for (const k of [...PAPER_SETTINGS, ...ACCOUNT_KEYED]) {
         const row = await db.meta.get(k), v = row?.value as Record<string, unknown> | undefined
         if (!v || typeof v !== 'object') continue
-        const keep = Object.entries(v).filter(([key]) => !change.gone.some(id => key === id || key.endsWith(`§${id}`)))
-        if (keep.length !== Object.keys(v).length) await db.meta.put({ key: k, value: Object.fromEntries(keep) })
+        const next: Record<string, unknown> = {}
+        let changed = false
+        for (const [key, value] of Object.entries(v)) {
+          const id = change.gone.find(g => key === g || key.endsWith(`§${g}`))
+          if (!id) { next[key] = value; continue }
+          changed = true
+          // ustawienie rachunku (koszt, data, cena) wpisane dla znikającego waloru wraca pod symbol z pliku, jeśli ten nie ma własnego
+          const back = key === id ? null : `${key.slice(0, -id.length)}${symbol}`
+          if (back && !Object.prototype.hasOwnProperty.call(v, back)) next[back] = value
+        }
+        if (changed) await db.meta.put({ key: k, value: next })
       }
     }
     if (Object.keys(after).length) await db.meta.put({ key: SPLITS_KEY, value: after }); else await db.meta.delete(SPLITS_KEY)

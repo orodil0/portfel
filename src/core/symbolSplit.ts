@@ -303,3 +303,31 @@ export function paperPrices<P extends { symbol: string; price: number; currency:
   }
   return [...out.values()]
 }
+
+/** Walory rodziny symbolu, które rachunek ma według decyzji: z raportu i z operacji (bez bilansu otwarcia). */
+export function accountPapers(account: string, symbol: string, splits: SymbolSplits, tx: Tx[], snapshots: Snapshot[]): string[] {
+  const ids = [symbol, ...(own(splits, symbol)?.parts ?? []).map(p => p.id)]
+  const snap = snapshots.find(s => s.account === account)
+  const ops = tx.filter(t => t.account === account && t.source !== 'opening' && !!t.symbol && ids.includes(t.symbol))
+  return [...new Set([...(snap ? paperSnapshots([snap], splits)[0]!.positions.map(p => p.symbol) : []), ...paperTx(ops, splits).map(t => t.symbol!)].filter(id => ids.includes(id)))].sort()
+}
+/**
+ * Ustawienia z kluczem „rachunek§symbol” (koszt i data z raportu, cena rachunku) w zapisie obliczeń. Gdy rachunek ma wyłącznie
+ * jeden wydzielony walor, to, co użytkownik ustawił tam dla symbolu z pliku, dotyczyło właśnie tego waloru – ustawienie idzie
+ * za nim, o ile walor nie ma już własnego. Ustawienia w bazie się nie zmieniają. `tx`, `snapshots` – dane z bazy.
+ */
+export function paperAccountSettings<T>(map: Record<string, T>, tx: Tx[], snapshots: Snapshot[], splits: SymbolSplits): Record<string, T> {
+  if (!Object.keys(splits).length) return map
+  let out = map
+  for (const key of Object.keys(map)) {
+    const i = key.lastIndexOf('§'), account = key.slice(0, i), symbol = key.slice(i + 1)
+    if (i < 0 || !own(splits, symbol)) continue
+    const papers = accountPapers(account, symbol, splits, tx, snapshots)
+    if (papers.length !== 1 || papers[0] === symbol) continue
+    const to = `${account}§${papers[0]}`
+    if (out === map) out = { ...map }
+    if (!Object.prototype.hasOwnProperty.call(map, to)) out[to] = map[key]!
+    delete out[key]
+  }
+  return out
+}
