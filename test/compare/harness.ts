@@ -31,10 +31,10 @@ const sorted = (rows: unknown[]) => rows.map(r => JSON.stringify(norm(r))).sort(
 /** Kolejność jak na ekranie: najpierw raporty PDF, potem historie. */
 export const screenOrder = <T extends { name: string }>(files: T[]) => [...files.filter(f => /\.pdf$/i.test(f.name)), ...files.filter(f => !/\.pdf$/i.test(f.name))]
 
-async function importOne(file: File, log: string[]) {
+async function importOne(file: File, log: string[], batch: any) {
   const imp = await import('../../src/importer')
   const { db } = await import('../../src/db')
-  let opt: Parameters<typeof imp.importFile>[1] = {}
+  let opt: Parameters<typeof imp.importFile>[1] = { batch }
   for (let attempt = 0; attempt < 4; attempt++) {
     try { log.push(`${file.name}: ${await imp.importFile(file, opt)}`); return }
     catch (e: any) {
@@ -87,7 +87,12 @@ export async function runImports(files: File[]) {
     const run = async (order: File[], times = 1) => {
       await clear()
       const log: string[] = []
-      for (let i = 0; i < times; i++) for (const f of order) await importOne(f, log)
+      const { MbankBatch } = await import('../../src/importer')
+      for (let i = 0; i < times; i++) {
+        const batch = new MbankBatch() // jak na ekranie przy kilku plikach
+        for (const f of order) await importOne(f, log, batch)
+        log.push(...(await batch.finish()))
+      }
       return result(log)
     }
     const screen = screenOrder(files)

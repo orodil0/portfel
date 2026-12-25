@@ -54,7 +54,7 @@ describe('ręczne mapowanie → importer', () => {
     expect(await importFile(templateFile(file(), v))).toMatch(/0 nowych transakcji.*3 już było/)
     expect(await db.tx.count()).toBe(3)
   })
-  it('zapamiętane mapowanie wraca dla pliku o tych samych kolumnach i nie wchodzi do ustawień kopii', async () => {
+  it('zapamiętane mapowanie wraca dla pliku o tych samych kolumnach i wchodzi do ustawień kopii', async () => {
     const { columns, m } = await mapped(file())
     expect(await loadMapping(columns)).toBeNull()
     await saveMapping(columns, m)
@@ -62,6 +62,6 @@ describe('ręczne mapowanie → importer', () => {
     const other = await mapped(file(TEXT.replace('Kurs', 'Cena')))
     expect(await loadMapping(other.columns)).toBeNull()
     const { SETTINGS_KEYS } = await import('../src/core/backup')
-    expect(SETTINGS_KEYS).not.toContain(MAPPINGS_KEY)
+    expect(SETTINGS_KEYS).toContain(MAPPINGS_KEY)
   })
 })

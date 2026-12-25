@@ -116,9 +116,13 @@ async function saveSnapshot(s: Snapshot) {
   // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
   for (const [symbol, a] of agg) if (a.q && !a.unknown) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
 }
-/** Uzupełnia brakujący koszt nabycia z innego raportu tego rachunku, gdy ilość papieru się zgadza. */
+/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza) i ISIN (gdy dla symbolu jest jeden). */
 function fillCosts(into: Snapshot, from: Snapshot) {
   for (const p of into.positions) {
+    if (!p.isin) {
+      const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
+      if (isins.size === 1) p.isin = [...isins][0]
+    }
     if (p.cost !== null) continue
     const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
     if (q) p.cost = q.cost
@@ -266,6 +270,8 @@ export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout
   seen?: Record<string, string | null>
   /** #72: rachunki z pliku istniejące przy wyświetleniu karty (ImportNeedsAccount.existed) – powstanie rachunku od tej chwili wstrzymuje zapis na inny cel. */
   existed?: string[]
+  /** Paczka kilku plików: kontrolę mBank z raportem robimy raz, po wszystkich (`MbankBatch.finish`). */
+  batch?: MbankBatch
   /**
    * #72: rachunki docelowe, na których po dopisaniu pliku ma powstać bilans otwarcia z ręcznego stanu. Bilans i jego oznaczenie
    * zapisują się W TEJ SAMEJ transakcji co operacje, przypisanie i powiązanie – błąd w dowolnym kroku zostawia stan sprzed importu.
@@ -434,6 +440,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
     const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
       : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
+      : superseded ? 'z obecnym stanem nie porównano'
       : !ok ? 'niezgodność z raportem XTB'
       : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
     const older = superseded ? `; raport w pliku jest starszy niż zapisany stan z ${(superseded as string).slice(0, 10)} – otwarte różnice bez zmian` : ''
@@ -464,7 +471,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     }
     const s = detectPko(t) ? parsePko(t) : detectMbank(t) ? parseMbank(t) : null
     if (!s) throw new Error('Nieznany PDF (obsługiwane: PKO Supermakler – wycena na dzień, raport wyceny portfela, raport instrumentów; mBank eMakler – portfel).')
-    let note = ''
+    let note = '', later = ''
     await atomic(async () => {
     await ensureAccount(s.broker, s.number, s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły')
     await saveSnapshot(s)
@@ -472,13 +479,16 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     if (s.broker === 'mBank') {
       const cur = await db.snapshots.get(s.account)
       const txs = await db.tx.where('account').equals(s.account).toArray()
-      if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
+      // w paczce kontrolę robimy po zapisaniu wszystkich plików – historia z tej samej paczki może jeszcze nie być w bazie
+      if (cur && cur.asOf === s.asOf && opt.batch) later = s.account
+      else if (cur && cur.asOf === s.asOf && txs.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))) {
         const mism = await mbankMismatches(s.account)
         const n = await recordIssues(file.name, 'mBank', s.account, mism, { account: s.account, positions: true, cash: false })
         note = (mism.length ? `; ${mism.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(n)
       }
     }
     })
+    if (later) opt.batch!.noteReport(later, file.name)
     return `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${note}`
   }
   if (name.endsWith('.csv') || name.endsWith('.txt')) {
@@ -486,7 +496,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
     let text: string
     try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { text = new TextDecoder('windows-1250').decode(buf) }
     if (detectPkoOrders(text)) return importPkoOrders(text, file, opt.accounts, opt.opening)
-    if (detectMbankCsv(text)) return importMbank(text, file.name)
+    if (detectMbankCsv(text)) return importMbank(text, file.name, opt.batch)
     const rows = parseCsv(text)
     const batch = hash(text)
     let n = 0, same = 0, warn = 0, skipped = 0, held = 0, opened = 0
@@ -861,7 +871,43 @@ async function importPkoOrders(text: string, file: File, decided: AccountAliases
   return `PKO (historia zleceń ${f.from}–${f.to}) → ${label}: ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} zleceń bez wykonania${f.partial ? `, ${f.partial} wykonane częściowo` : ''}. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia${issuesNote(n)}${opened ? '; pozostałe pozycje i wolne środki uzupełniono bilansem otwarcia z raportu' : ''}`
 }
 
-async function importMbank(text: string, fileName: string): Promise<string> {
+/**
+ * Historie mBanku z jednej paczki plików. Kontrola w trakcie paczki porównywałaby raport z niepełną historią (kolejność lat),
+ * więc zbieramy rachunki z historią transakcji albo raportem i sprawdzamy każdy raz na końcu – także gdy paczka została przerwana.
+ */
+export class MbankBatch {
+  /** Rachunek → plik historii transakcji o najpóźniejszym końcu zakresu. */
+  private read = new Map<string, { file: string; to: string }>()
+  /** Rachunek → raport PDF z paczki (sam raport wystarcza, gdy zapisana historia sięga jego daty). */
+  private reports = new Map<string, string>()
+  noteReport(account: string, file: string) { this.reports.set(account, file) }
+  note(account: string, file: string, to: string) { const cur = this.read.get(account); if (!cur || to > cur.to) this.read.set(account, { file, to }) }
+  async finish(): Promise<string[]> {
+    const out: string[] = []
+    for (const account of new Set([...this.read.keys(), ...this.reports.keys()])) {
+      const history = this.read.get(account), report = this.reports.get(account)
+      let day = '', mism: ImportProblem[] = [], n = 0
+      await atomic(async () => {
+        const snap = await db.snapshots.get(account)
+        // tylko pełny zakres: historia musi sięgać daty raportu, inaczej to nie kontrola (#10 B)
+        if (!snap) return
+        const asOf = snap.asOf.slice(0, 10)
+        let file = history && history.to >= asOf ? history.file : undefined
+        // ta sama reguła co dla pojedynczego raportu: zapisane transakcje sięgają daty raportu
+        if (!file && report && (await db.tx.where('account').equals(account).toArray()).some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= asOf)) file = report
+        if (!file) return
+        day = snap.asOf.slice(0, 10)
+        mism = await mbankMismatches(account)
+        n = await recordIssues(file, 'mBank', account, mism, { account, positions: true, cash: false })
+      })
+      if (day) out.push(`mBank …${account.slice(-4)}: ${mism.length ? `${mism.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}`)
+    }
+    this.read.clear(); this.reports.clear()
+    return out
+  }
+}
+
+async function importMbank(text: string, fileName: string, batch?: MbankBatch): Promise<string> {
   const f = parseMbankCsv(text)
   const account = `mBank|${f.number}`
   let added = 0, n = 0, mism: ImportProblem[] = [], ran = false
@@ -879,13 +925,14 @@ async function importMbank(text: string, fileName: string): Promise<string> {
     for (const t of fillDividendNames(all)) if (before.get(t.id) !== t.symbol) await db.tx.update(t.id!, { symbol: t.symbol })
   snap = await db.snapshots.get(account)
   // Porównanie tylko dla pełnego zakresu – brak kontroli to nie jest zgodność (#10 B).
-  ran = !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
+  ran = !batch && !!snap && f.kind === 'transakcje' && f.to >= snap.asOf.slice(0, 10)
   mism = ran ? await mbankMismatches(account) : []
   // #230: historia transakcji i historia finansowa mają tę samą nazwę eksportu – błąd wiersza niesie rodzaj i zamyka go tylko plik tego samego rodzaju
   n = await recordIssues(fileName, 'mBank', account, [...f.unknown.map(p => ({ ...p, kind: f.kind })), ...mism], ran ? { account, positions: true, cash: false } : undefined, coverOf([...f.tx.map(t => t.date), ...f.unknown.map(p => p.date)]), f.kind)
   })
+  if (f.kind === 'transakcje') batch?.note(account, fileName, f.to)
   const label = f.kind === 'transakcje' ? 'historia transakcji' : 'historia finansowa'
-  const check = !snap ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
+  const check = !snap || (batch && f.kind === 'transakcje') ? '' : ran ? (mism.length ? `; ${mism.length} różnic z raportem z ${snap.asOf.slice(0, 10)}` : `; zgodne z raportem z ${snap.asOf.slice(0, 10)}`)
     : f.kind === 'transakcje' ? `; zgodności z raportem z ${snap.asOf.slice(0, 10)} nie sprawdzono – historia kończy się ${f.to}` : ''
   return `mBank ${f.ikze ? 'IKZE ' : ''}(${label} ${f.from}–${f.to}): ${added} nowych operacji (z ${f.tx.length}), pominięto ${f.skipped} blokad/rozliczeń${check}${issuesNote(n)}`
 }

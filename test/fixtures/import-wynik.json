@@ -6,11 +6,12 @@
    "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
    "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
    "PLN_11111111.xlsx: XTB PLN: 15 nowych operacji (z 15), stan zgodny z raportem XTB",
-   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń",
    "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 2 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
    "Raport_historia_zlecen.csv: pytanie o rachunek (1)",
    "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 2 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
-   "wlasne.csv: CSV: 3 nowych transakcji (z 3)"
+   "wlasne.csv: CSV: 3 nowych transakcji (z 3)",
+   "mBank …2222: 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy"
   ],
   "tx": [
    {
@@ -437,6 +438,7 @@
      {
       "cost": 5000,
       "currency": "PLN",
+      "isin": "IE0000000001",
       "name": "ETFX",
       "price": 300,
       "quantity": 20,
@@ -753,7 +755,8 @@
    "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
    "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
    "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
-   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji"
+   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji",
+   "mBank …2222: 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy"
   ],
   "tx": [
    {
@@ -1187,6 +1190,7 @@
      {
       "cost": 5000,
       "currency": "PLN",
+      "isin": "IE0000000001",
       "name": "ETFX",
       "price": 300,
       "quantity": 20,
@@ -1307,6 +1311,26 @@
     "reason": "nieznany rodzaj operacji: „Coś nowego” – kwota nie została ujęta",
     "status": "open",
     "where": "linia 19"
+   },
+   {
+    "account": "mBank|11112222",
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "file": "mbank_transakcje.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_transakcje.csv"
+     }
+    ],
+    "key": "m:mBank|11112222:ALFA",
+    "level": "mismatch",
+    "raw": "ALFA: z historii 6, w raporcie 5",
+    "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "status": "open",
+    "symbol": "ALFA",
+    "where": "raport portfela PDF z 2024-12-31"
    }
   ],
   "valuations": [
@@ -1506,20 +1530,22 @@
    "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
    "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
    "PLN_11111111.xlsx: XTB PLN: 15 nowych operacji (z 15), stan zgodny z raportem XTB",
-   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń",
    "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 2 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
    "Raport_historia_zlecen.csv: pytanie o rachunek (1)",
    "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 2 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
    "wlasne.csv: CSV: 3 nowych transakcji (z 3)",
+   "mBank …2222: 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
    "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji",
    "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
    "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
    "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
    "PLN_11111111.xlsx: XTB PLN: 0 nowych operacji (z 15), stan zgodny z raportem XTB",
-   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 0 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 0 nowych operacji (z 4), pominięto 0 blokad/rozliczeń",
    "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 0 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
    "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 0 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
-   "wlasne.csv: CSV: 0 nowych transakcji (z 3), 3 już było w aplikacji"
+   "wlasne.csv: CSV: 0 nowych transakcji (z 3), 3 już było w aplikacji",
+   "mBank …2222: 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy"
   ],
   "tx": [
    {
@@ -1946,6 +1972,7 @@
      {
       "cost": 5000,
       "currency": "PLN",
+      "isin": "IE0000000001",
       "name": "ETFX",
       "price": 300,
       "quantity": 20,

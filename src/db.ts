@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import { BACKUP_VERSION, KEEP_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
+import { BACKUP_VERSION, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck, type TableName } from './core/backup'
 import { backupStatus, digestOf, type BackupMark, type BackupStatus, type DataPrint, type PersistState } from './core/backupState'
 import { matchesPending, type PendingBackup } from './core/backupSave'
 import { exportExtStorage, importExtStorage, wipeExtStorage, type ExtData } from './ext/storage'
@@ -171,10 +171,11 @@ export async function writeBackup(target: PortfelDB, chk: BackupCheck, f: Record
       if (!absent) await ((target as any)[t] as Table<any, any>).bulkPut(f[t])
     }
     if (chk.settings) {
-      await target.meta.bulkDelete(SETTINGS_KEYS)
+      await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !(KEEP_SETTINGS_IF_ABSENT.includes(k) && !(k in chk.settings!))))
       await target.meta.bulkPut(Object.entries(chk.settings).map(([key, value]) => ({ key, value })))
     } else {
-      if (opt.v1Settings === 'defaults') await target.meta.bulkDelete(SETTINGS_KEYS)
+      // zapamiętane schematy mapowania nie są „ustawieniem domyślnym” – kopia bez nich nie może ich skasować
+      if (opt.v1Settings === 'defaults') await target.meta.bulkDelete(SETTINGS_KEYS.filter(k => !KEEP_SETTINGS_IF_ABSENT.includes(k)))
       await target.meta.put({ key: 'settingsUnconfirmed', value: true })
     }
   })
@@ -195,7 +196,8 @@ export async function importAll(d: unknown, opt: RestoreOptions = {}) {
   // (nie dotyczy przywrócenia częściowego: zostawione lokalne sekcje albo ustawienia różnią się od pliku)
   // sekcja niezależna, której plik nie zawiera, została z urządzenia: jeśli ma wiersze, stan urządzenia nie jest już treścią pliku
   const keptLocal = (await Promise.all(chk.missing.filter(t => KEEP_IF_ABSENT.includes(t)).map(t => ((db as any)[t] as Table<any, any>).count()))).some(n => n > 0)
-  if (chk.settings && !keptLocal && !keptExt && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
+  const keptSettings = !!chk.settings && (await db.meta.bulkGet(KEEP_SETTINGS_IF_ABSENT.filter(k => !(k in chk.settings!)))).some(Boolean)
+  if (chk.settings && !keptLocal && !keptSettings && !keptExt && (chk.missing.length === 0 || opt.missing !== 'keep')) await markBackup(chk.exportedAt ?? new Date().toISOString())
   // #135: przywrócenie niepełne (brak sekcji albo ustawień w pliku) – dane na urządzeniu nie odpowiadają już żadnemu jednemu plikowi.
   // Wcześniejsze potwierdzenie kopii przestaje obowiązywać do czasu zapisania pełnej kopii bieżącego stanu, także po przeładowaniu.
   else await db.meta.bulkDelete(['lastBackup', 'backupPending'])

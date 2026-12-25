@@ -5,7 +5,7 @@
  * baza tymczasowa jest usuwana także po błędzie, a pozostałości po przerwanej próbie – przy następnym uruchomieniu.
  */
 import Dexie from 'dexie'
-import { CACHE_KEYS, KEEP_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck } from './core/backup'
+import { CACHE_KEYS, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck } from './core/backup'
 import { setAssetNames } from './core/assetId'
 import { PortfelDB, db, importAll, writeBackup, type RestoreOptions } from './db'
 import { buildModel } from './model'
@@ -66,7 +66,7 @@ export async function trialRestore(d: unknown, opt: RestoreOptions = {}, source:
       // to, co po odtworzeniu ZOSTAJE z urządzenia: sekcje nieobecne w starszej kopii, ustawienia przy kopii v1, pamięć kursów
       for (const t of check.missing) if (opt.missing === 'keep' || KEEP_IF_ABSENT.includes(t)) await (temp as any)[t].bulkPut(await (source as any)[t].toArray())
       const local = await source.meta.toArray()
-      const keep = local.filter(m => (isCache(m.key) && !m.key.startsWith('feed:')) || (!check.settings && SETTINGS_KEYS.includes(m.key)))
+      const keep = local.filter(m => (isCache(m.key) && !m.key.startsWith('feed:')) || (!check.settings && SETTINGS_KEYS.includes(m.key)) || (KEEP_SETTINGS_IF_ABSENT.includes(m.key) && !(m.key in (check.settings ?? {}))))
       if (keep.length) await temp.meta.bulkPut(keep)
       await writeBackup(temp, check, f, opt)
       // odczyt zwrotny: w bazie próbnej jest tyle wierszy, ile w pliku

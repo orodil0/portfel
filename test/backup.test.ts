@@ -61,6 +61,15 @@ describe('starsza kopia v1', () => {
     expect(await getMeta('settingsUnconfirmed', false)).toBe(true)
   })
 
+  it('powrót do domyślnych nie kasuje zapamiętanych schematów mapowania', async () => {
+    await seed()
+    const schema = { a: { at: '2026-12-01T00:00:00.000Z', mapping: { sheet: '', header: 0, fields: {}, types: {} } } }
+    await setMeta('manualMappings', schema)
+    await importAll(v1(), { v1Settings: 'defaults' })
+    expect(await getMeta('manualMappings', null)).toEqual(schema)
+    expect(await getMeta('pitRate', null)).toBeNull()
+  })
+
   it('brak sekcji ≠ pusta lista: wycen nie ma w pliku – wybór użytkownika', async () => {
     const c = checkBackup(v1())
     expect(c.missing).toEqual(['issues', 'valuations', 'wealth'])

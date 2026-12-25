@@ -24,6 +24,15 @@ const REQUIRED: TableName[] = ['tx', 'accounts']
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const mapOf = (check: (v: unknown) => boolean) => (v: unknown) => isObj(v) && Object.values(v).every(x => x === null || check(x))
 
+/** Schemat ręcznego mapowania na tyle poprawny, żeby kreator mógł go użyć. */
+// dokładnie jeden z kluczy: przy obu kreator pokazywałby kolumnę, a konwersja brała stałą
+const validSource = (s: unknown) => isObj(s) && ('col' in s) !== ('value' in s)
+  && ('col' in s ? Number.isInteger(s.col) && (s.col as number) >= 0 : typeof s.value === 'string')
+const validMapping = (x: unknown) => isObj(x) && typeof x.at === 'string' && isObj(x.mapping) && typeof x.mapping.sheet === 'string'
+  && typeof x.mapping.header === 'number' && isObj(x.mapping.fields) && Object.values(x.mapping.fields).every(validSource)
+  && isObj(x.mapping.types) && Object.values(x.mapping.types).every(t => typeof t === 'string')
+/** Ustawienia dodane do kopii później: plik bez nich nie kasuje tego, co jest na urządzeniu. */
+export const KEEP_SETTINGS_IF_ABSENT = ['manualMappings']
 /**
  * Ustawienia użytkownika wpływające na wyniki – jawna lista (wchodzi do kopii v2).
  * Nowy klucz ustawień trzeba świadomie dopisać tutaj albo do CACHE/LOCAL (pilnuje test).
@@ -75,6 +84,8 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   retireYears: v => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 60,
   /** A17: stopa referencyjna NBP do symulacji podatku OKI od 2028 r. (ułamek, 0–0,3). */
   okiRefRate: v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 0.3,
+  /** Zapamiętane ręczne mapowania plików (src/mapping): układ kolumn → { at, mapping }. */
+  manualMappings: v => isObj(v) && Object.values(v).every(validMapping),
   /** Znacznik „ustawienia nie pochodzą z kopii – do sprawdzenia”; przenosi się z kopią, żeby nie zginął. */
   settingsUnconfirmed: v => typeof v === 'boolean',
 }
@@ -86,6 +97,8 @@ export const SETTINGS_KEYS = Object.keys(SETTINGS)
  */
 const REPAIR: Record<string, (v: unknown) => unknown> = {
   pitRate: v => (typeof v === 'number' ? undefined : null),
+  // uszkodzony schemat mapowania odpada sam – nie blokuje reszty kopii
+  manualMappings: v => (isObj(v) ? Object.fromEntries(Object.entries(v).filter(([, x]) => validMapping(x))) : undefined),
   fxFallback: v => (isObj(v) && Object.values(v).every(x => x === null || typeof x === 'number') ? Object.fromEntries(Object.entries(v).filter(([, x]) => x === null || (Number.isFinite(x) && (x as number) > 0))) : null),
 }
 /** Zakresy sprawdzane przy zapisie w formularzach – te same co przy odtwarzaniu kopii. */
@@ -99,7 +112,7 @@ export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', '
 export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych', wrapperFlows: 'przelewy i zwroty na IKE/IKZE', retireYears: 'lata do emerytury', okiRefRate: 'stopa referencyjna NBP (symulacja OKI)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
-  columnAliases: 'mapowanie kolumn importu', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
+  columnAliases: 'mapowanie kolumn importu', manualMappings: 'zapamiętane schematy ręcznego mapowania', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
   txEdits: 'korekty wpisów z importu', importLinks: 'pliki dopisane do innych rachunków', importUndone: 'cofnięte dopisania plików', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', badQuotes: 'kursy oznaczone jako błędne', jumpOk: 'potwierdzone nagłe skoki kursu', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', capitalConfirmed: 'potwierdzona kompletność wpłat', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
