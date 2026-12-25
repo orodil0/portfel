@@ -233,7 +233,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     // kroku wycofuje wszystko, także usunięcie starej historii.
     for (const [k, v] of Object.entries(draft.meta ?? {})) await setMeta(k, v)
     // spis walorów: fakty z treści pliku – zebrane przed zapisem raportu, który dopisuje do niego ISIN z poprzedniego
-    const facts = observations(rows.map(r => ({ broker: r.account.split('|')[0]!, tx: r.tx })), main ? draft.snapshot : undefined)
+    const facts = observations(rows.map(r => ({ broker: r.account.split('|')[0]!, tx: { ...r.tx, ...draft.stamp } })), main ? draft.snapshot : undefined)
     if (draft.snapshot && main) await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main })
     for (const p of draft.prices ?? []) await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source)
     if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))

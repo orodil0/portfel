@@ -14,6 +14,7 @@ const { importFile, ImportNeedsAccount } = await import('../src/importer')
 const { importJournal, previewImportUndo, undoImport } = await import('../src/importJournal')
 const { checkBackup, knownMetaKey } = await import('../src/core/backup')
 const { readInstruments } = await import('../src/brokers/instruments')
+const { commit } = await import('../src/brokers/commit')
 
 const ISIN = 'PLABC0000018', OTHER = 'PLXYZ0000027'
 const H = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin\n'
@@ -28,6 +29,9 @@ async function load(file: File): Promise<string> {
 }
 const id = async (file: string) => (await importJournal()).find(e => e.file === file)!.id
 const undo = async (file: string) => { const i = await id(file); const p = (await previewImportUndo(i))!; await undoImport(i, p.print); return p }
+/** Raport rachunku przez wspólny zapis, jak z modułu domu. */
+const apply = (s: Snapshot, name: string) => commit({ broker: s.broker, routing: 'file', idsFrom: 'broker', accounts: [{ broker: s.broker, number: s.number }], rows: [], ids: () => [], snapshot: s, message: () => '' },
+  { file: new File([name], name) } as any, name)
 const registry = () => getMeta<Record<string, any[]>>('instruments', {})
 /** Spis bez losowych identyfikatorów. */
 const shape = async () => Object.fromEntries(Object.entries(await registry()).map(([s, l]) => [s, l.map(f => ({ ...f, imports: f.imports.length }))]))
@@ -41,7 +45,7 @@ const snap = (over: Partial<Snapshot['positions'][number]> = {}, asOf = '2026-01
 
 describe('fakty z pliku', () => {
   it('ISIN tylko o poprawnej budowie; pusty i błędny pomijane', () => {
-    const rows = ['', 'ABC', 'PL123', 'PLABC000001X', ` ${ISIN.toLowerCase()} `].map((isin, i) => ({ broker: 'X', tx: { symbol: 'ABC', isin, date: `2026-01-0${i + 1}` } }))
+    const rows = ['', 'ABC', 'PL123', 'PLABC000001X', ` ${ISIN.toLowerCase()} `].map((isin, i) => ({ broker: 'X', tx: { symbol: 'ABC', isin, date: `2026-01-0${i + 1}`, source: 'xtb' as const } }))
     expect(observations(rows)).toEqual([{ symbol: 'ABC', field: 'isin', value: ISIN, broker: 'X', from: 'operacja', day: '2026-01-05' }])
   })
   it('waluta z raportu tylko wtedy, gdy to waluta notowania: raport w walucie rachunku bez ISIN i rynku jej nie podaje', () => {
@@ -50,8 +54,8 @@ describe('fakty z pliku', () => {
     expect(observations([], snap({ isin: ISIN, exchange: 'GPW' })).map(o => o.field).sort()).toEqual(['currency', 'exchange', 'isin'])
   })
   it('sprzeczne wartości zostają obok siebie; spis nie zależy od kolejności; fakt bez potwierdzeń znika', () => {
-    const a = observations([{ broker: 'X', tx: { symbol: 'ABC', isin: ISIN, date: '2026-01-02' } }])
-    const b = observations([{ broker: 'X', tx: { symbol: 'ABC', isin: OTHER, date: '2026-01-02' } }])
+    const a = observations([{ broker: 'X', tx: { symbol: 'ABC', isin: ISIN, date: '2026-01-02', source: 'xtb' } }])
+    const b = observations([{ broker: 'X', tx: { symbol: 'ABC', isin: OTHER, date: '2026-01-02', source: 'xtb' } }])
     const ab = confirm(confirm({}, a, 'i1'), b, 'i2'), ba = confirm(confirm({}, b, 'i2'), a, 'i1')
     expect(ab).toEqual(ba)
     expect(ab.ABC!.map(f => f.value)).toEqual([ISIN, OTHER])
@@ -61,7 +65,7 @@ describe('fakty z pliku', () => {
     expect(validInstruments({ ABC: [{ ...ab.ABC![0], value: 'zły' }] })).toBe(false)
   })
   it('odczyt łączy spis z zapisanymi operacjami i raportami', () => {
-    const facts = instrumentFacts({}, [{ account: 'X|1', symbol: 'ABC', isin: ISIN, date: '2026-01-02T10:00:00Z' } as Tx], [snap({ exchange: 'GPW' })])
+    const facts = instrumentFacts({}, [{ account: 'X|1', symbol: 'ABC', isin: ISIN, date: '2026-01-02T10:00:00Z', source: 'csv' } as Tx], [snap({ exchange: 'GPW' })])
     expect(facts.ABC!.map(f => [f.field, f.from, f.imports])).toEqual([['currency', 'raport', []], ['exchange', 'raport', []], ['isin', 'operacja', []]])
   })
 })
@@ -160,5 +164,30 @@ describe('spis w kopii zapasowej', () => {
     await clear()
     await importAll(copy)
     expect((await registry()).ABC![0].imports.length).toBe(1)
+  })
+})
+
+describe('uwagi z recenzji', () => {
+  it('dzień faktu z operacji liczony w czasie polskim: mBank i CSV po północy to już nowy rok, XTB bez przesunięcia', () => {
+    const tx = (source: Tx['source']) => ({ account: 'X|1', symbol: 'ABC', isin: ISIN, date: '2025-12-31T23:30:00.000Z', source }) as Tx
+    for (const [source, day] of [['csv', '2026-01-01'], ['mbank', '2026-01-01'], ['xtb', '2025-12-31']] as const) {
+      expect(observations([{ broker: 'X', tx: tx(source) }])[0]!.day).toBe(day)
+      expect(instrumentFacts({}, [tx(source)], []).ABC![0]!.day).toBe(day)
+    }
+  })
+
+  it('zapis importu CSV tuż po północy daje ten sam dzień', async () => {
+    await load(csv(`2026-01-01 00:30;X;1;BUY;ABC;1;10;PLN;;;${ISIN}\n`, 'a.csv'))
+    expect((await registry()).ABC![0].day).toBe('2026-01-01')
+    expect((await readInstruments()).ABC!.map(f => f.day)).toEqual(['2026-01-01'])
+  })
+
+  it.each([[false, undefined], [true, ISIN]])('ISIN przeniesiony z raportu A do B znika po cofnięciu A (B podaje sam: %s)', async (own, left) => {
+    const a = snap({ isin: ISIN }, '2026-03-01T12:00:00.000Z'), b = snap(own ? { isin: ISIN } : {}, '2026-03-02T12:00:00.000Z')
+    await apply(a, 'a.txt'); await apply(b, 'b.txt')
+    expect((await db.snapshots.get('Dom|1'))!.positions[0]!.isin).toBe(ISIN)
+    await undo('a.txt')
+    expect(Object.values(await registry()).flat().find(f => f.field === 'isin')?.value).toBe(left)
+    expect((await readInstruments()).ABC?.find(f => f.field === 'isin')?.value).toBe(left)
   })
 })

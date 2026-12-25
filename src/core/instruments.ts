@@ -4,6 +4,7 @@
  * wartości stoją obok siebie. Nazwy plików i numery rachunków do niego nie trafiają.
  */
 import type { Snapshot, Tx } from './types'
+import { bookTx } from './bookDay'
 
 export const INSTRUMENTS_KEY = 'instruments'
 
@@ -45,14 +46,17 @@ function observe(out: Map<string, Observation>, symbol: string | undefined, fiel
  * z raportu liczy się, gdy pozycja ma ISIN albo rynek, albo jej waluta różni się od waluty wartości: raport, który nie
  * robi żadnej z tych rzeczy, może podawać po prostu walutę rachunku (XTB).
  */
-export function observations(rows: { broker: string; tx: Pick<Tx, 'symbol' | 'isin' | 'date'> }[], snapshot?: Snapshot): Observation[] {
+export function observations(rows: { broker: string; tx: Pick<Tx, 'symbol' | 'isin' | 'date' | 'source'> }[], snapshot?: Snapshot): Observation[] {
   const out = new Map<string, Observation>()
-  for (const { broker, tx } of rows) observe(out, tx.symbol, 'isin', tx.isin, broker, 'operacja', tx.date.slice(0, 10))
+  // dzień operacji według tej samej reguły co w modelu (#52): mBank i CSV zapisują chwilę UTC, XTB godzinę z pliku wprost
+  for (const { broker, tx } of rows) observe(out, tx.symbol, 'isin', tx.isin, broker, 'operacja', bookTx([tx as Tx])[0]!.date.slice(0, 10))
   if (snapshot) for (const p of snapshot.positions) {
     const day = snapshot.asOf.slice(0, 10)
-    observe(out, p.symbol, 'isin', p.isin, snapshot.broker, 'raport', day)
+    // ISIN przeniesiony z innego raportu nie jest faktem z tego raportu
+    const isin = p.isinCarried ? undefined : p.isin
+    observe(out, p.symbol, 'isin', isin, snapshot.broker, 'raport', day)
     observe(out, p.symbol, 'exchange', p.exchange, snapshot.broker, 'raport', day)
-    if (p.isin || p.exchange || p.currency !== p.valueCurrency) observe(out, p.symbol, 'currency', p.currency, snapshot.broker, 'raport', day)
+    if (isin || p.exchange || p.currency !== p.valueCurrency) observe(out, p.symbol, 'currency', p.currency, snapshot.broker, 'raport', day)
   }
   return [...out.values()]
 }
