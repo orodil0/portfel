@@ -33,7 +33,7 @@ export function QuoteJumpsCard({ m, keep, prices, views, hints }: {
           <button onClick={async () => setMeta('jumpOk', [...(await getMeta<string[]>('jumpOk', [])), badKey(r.id, r.date)])}>Kurs jest poprawny</button></span></div>)}
       {orphans.map(t => <div key={t.id} className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-orphan-split={t.symbol}>
         <span className="small warn">Podział <b>{symLabel(t.symbol!)}</b> {ratioLabel(t.quantity)} z {dayPl(t.date.slice(0, 10))} nie ma już skoku w notowaniach, a nadal zmienia liczbę sztuk. Jeśli spółka nie dzieliła akcji, cofnij go.</span>
-        <button onClick={async () => { await db.tx.delete(t.id!); offerUndo(`Cofnięto podział ${symLabel(t.symbol!)}`, () => db.tx.put(t)) }}>Cofnij podział</button></div>)}
+        <button onClick={async () => { const row = await db.tx.get(t.id!); if (!row) return; await db.tx.delete(t.id!); offerUndo(`Cofnięto podział ${symLabel(t.symbol!)}`, () => db.tx.put(row)) }}>Cofnij podział</button></div>)}
     </div>)
 }
 

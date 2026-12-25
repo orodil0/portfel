@@ -7,8 +7,9 @@ import { readRegistry } from './brokers/instruments'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
-import { bookTx } from './core/bookDay'
-import { safeEdit, handMark } from './core/validate'
+import { applyTxEdits, ledger, openingFor, reports as reportView, splitsOf, type Reading, type TxEdit } from './core/ledger'
+import { splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
+import { handMark } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
@@ -20,7 +21,7 @@ import { reportHoldings } from './core/reports'
 import { snapshotPrices } from './core/manualReport'
 import { performance } from './core/performance'
 import { isinSplitPreview, type SplitPreview } from './core/isinSplit'
-import { gapsBefore, needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
+import { gapsBefore, needsAutoOpening, type OpeningChanges } from './core/opening'
 
 export function useLive<T>(fn: () => Promise<T>, deps: unknown[] = []): T | undefined {
   const [v, setV] = useState<T>()
@@ -49,6 +50,10 @@ export interface Model {
   /** #106: ceny, które wyglądają na kwotę aktywa z innego rachunku – do potwierdzenia przez użytkownika. */
   suspectPrices: SuspectPrice[]
   accountPrices: AccountPrices
+  /** #68: decyzje o rozdziale walorów zapisanych pod jednym symbolem. */
+  splits: SymbolSplits
+  /** #68: dane rozdzielonych symboli, które czekają na przypisanie (bez ISIN, bez reguły) – wynik tych pozycji jest niepewny. */
+  splitPending: Unassigned[]
   /** #93: potwierdzone wpłaty i wypłaty na rachunkach znanych tylko z raportów. */
   capital: CapitalFlows
   /** #93 etap 2: potwierdzona kompletność wpłat per rachunek. */
@@ -92,13 +97,10 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
 }
 
 
-/** Korekta wpisu z importu, który przy ponownym imporcie jest odtwarzany (XTB) – trzymana po extId poza tabelą transakcji. */
-export type TxEdit = Partial<Pick<Tx, 'date' | 'quantity' | 'price' | 'fee' | 'amount' | 'note'>>
-export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
-  tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
+export { applyTxEdits, type TxEdit }
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instrumentAnswers'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instrumentAnswers', 'symbolSplits'] as const
 /** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
 export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
   settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
@@ -118,14 +120,16 @@ export const modelInputs = () => readModelData()
  */
 export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise<Model> {
   const getMeta = async <T,>(key: string, def: T): Promise<T> => ((await src.meta.get(key))?.value as T) ?? def
-  const { tx: rawTx, accounts: accs, prices, losses, snapshots, settings } = data ?? await readModelData(src)
+  const { tx: rawTx, accounts: accs, prices, losses, snapshots: rawSnapshots, settings } = data ?? await readModelData(src)
   const setting = <T,>(key: typeof MODEL_SETTINGS[number], def: T): T => (settings[key] as T) ?? def
   const overrides = setting<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = setting<Record<string, number>>('reportCosts', {})
   const reportDates = setting<Record<string, string>>('reportDates', {})
   const divSource = setting<Record<string, DivSource>>('dividendSource', {})
   const feeCost = setting<Record<string, boolean>>('feeCost', {}) // A13
-  const tx = bookTx(applyTxEdits(rawTx, setting<Record<string, TxEdit>>('txEdits', {})))
+  // #68: operacje i raporty w zapisie obliczeń – walory rozdzielone decyzją użytkownika mają własny identyfikator
+  const reading = settings as Reading, splits = splitsOf(reading)
+  const tx = ledger(rawTx, reading), snapshots = reportView(rawSnapshots, reading)
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = setting<Record<string, number>>('fxFallback', {})
   const fx = new FX(cache, fallback)
@@ -146,10 +150,11 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
   const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
-  const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots))
+  const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots, splits))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
+  const splitPending = unassigned(rawTx, rawSnapshots, splits)
   // #57: brak kursu jednej waluty nie może zablokować pozostałych rachunków. Rachunek, którego nie da się przeliczyć,
   // wypada z wyliczeń w zł (bez kursu 0 ani 1) i trafia na listę kwot w walucie źródłowej; reszta liczy się normalnie.
   const skip = new Map<string, string>()
@@ -164,12 +169,14 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
       const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
         .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
+        // #68: nieprzypisane dane rozdzielonego symbolu – partie tej pozycji mogą należeć do dwóch walorów
+        .map(h => (splitPending.some(u => u.account === h.account && u.symbol === storedSymbol(h.symbol, splits)) ? { ...h, ambiguous: 'lots' as const } : h))
         .map(h => ({ ...h, ...classify(h.symbol, h.broker, h.priceCurrency ?? 'PLN', overrides) }))
       hypo.holdings()
       performance(engine, txIn, holdings, fx, () => true, today, reports, capital, capitalConfirmed) // próba: salda gotówki i raportów też wymagają kursów
       await saveFx()
       const unpriced = [...skip].map(([account, reason]) => ({ account, label: accounts.get(account)?.label ?? account, reason, items: unconverted(account, tx, snapshots) }))
-      return { engine, hypo, fifo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, capital, capitalConfirmed, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
+      return { engine, hypo, fifo, fx, accounts, holdings, snapshots: snapsIn, tx: txIn, reports, unpriced, conflicts, suspectPrices: amountPriceSuspects(prices, snapshots, holdings.filter(h => h.category !== 'Aktywo (kwota)')), accountPrices, splits, splitPending, capital, capitalConfirmed, fxErrors: [...new Set(fx.errors)].slice(0, 5) }
     } catch (e: any) {
       const ccy = MISSING_RATE.exec(String(e?.message ?? ''))?.[1]
       if (!ccy) throw e
@@ -249,19 +256,22 @@ export async function applyOpening(c: OpeningChanges) {
 
 /** Tworzy bilans otwarcia dla wskazanych rachunków (przycisk na banerze). */
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
-/** Operacje po ręcznych korektach, z podanych danych (bez odczytu bazy) – dla przeliczeń próbnych. */
-export const editTx = (tx: Tx[], data: Pick<ModelData, 'settings'>) => bookTx(applyTxEdits(tx, (data.settings.txEdits as Record<string, TxEdit>) ?? {}))
 /** #68: spis (i zapisane dane) czytamy tylko, gdy jest odpowiedź „dwa różne papiery”. */
-const separated = (reg: Instruments, answers: IsinAnswers, tx: Tx[], snapshots: Snapshot[]) =>
-  Object.values(answers).some(a => a.different) ? separatedIsins(instrumentFacts(reg, tx, snapshots), answers) : {}
+const separated = (reg: Instruments, answers: IsinAnswers, tx: Tx[], snapshots: Snapshot[], splits: SymbolSplits) =>
+  Object.values(answers).some(a => a.different) ? separatedIsins(instrumentFacts(splitFacts(reg, splits), tx, snapshots), answers) : {}
 export async function loadIsinQuestions(): Promise<IsinQuestion[]> {
-  const [tx, snapshots] = await Promise.all([editedTx(), db.snapshots.toArray()])
-  return isinQuestions(instrumentFacts(await readRegistry(), tx, snapshots), symbolConflicts(tx, snapshots), await getMeta<IsinAnswers>(ANSWERS_KEY, {}))
+  const { tx, snapshots, reading } = await readLedger()
+  return isinQuestions(instrumentFacts(splitFacts(await readRegistry(), splitsOf(reading)), tx, snapshots), symbolConflicts(tx, snapshots), await getMeta<IsinAnswers>(ANSWERS_KEY, {}))
 }
 export async function saveIsinAnswer(q: IsinQuestion, different: boolean) {
   await setMeta(ANSWERS_KEY, { ...(await getMeta<IsinAnswers>(ANSWERS_KEY, {})), [q.symbol]: { isins: q.isins, different } })
 }
-async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
+/** Operacje i raporty z bazy w zapisie obliczeń (korekty, rozdział walorów, dzień księgowania) oraz ustawienia, z którymi je odczytano. */
+export async function readLedger(): Promise<{ tx: Tx[]; snapshots: Snapshot[]; rawSnapshots: Snapshot[]; reading: Reading }> {
+  const [raw, rawSnapshots, txEdits, symbolSplits] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), getMeta<unknown>('txEdits', {}), getMeta<unknown>('symbolSplits', {})])
+  const reading: Reading = { txEdits, symbolSplits }
+  return { tx: ledger(raw, reading), snapshots: reportView(rawSnapshots, reading), rawSnapshots, reading }
+}
 
 /** Dane, których dotyczy zmiana symbolu aktywa kwotowego (#106 B): stany, operacje i ustawienia z kluczem symbolu. */
 async function assetData(): Promise<AssetData> {
@@ -325,8 +335,8 @@ export async function amountUndoStatus(): Promise<{ rename: AssetRename; conflic
 }
 /** #68 B etap 1: podgląd rozdziału symboli z dwoma ISIN. Tylko odczyt – te same operacje (po korektach) i konflikty co w modelu. */
 export async function loadIsinSplit(): Promise<{ previews: SplitPreview[]; labels: Record<string, string> }> {
-  const [tx, snapshots, prices, accs] = await Promise.all([editedTx(), db.snapshots.toArray(), db.prices.toArray(), db.accounts.toArray()])
-  const conflicts = symbolConflicts(tx, snapshots, separated(await readRegistry(), await getMeta<IsinAnswers>(ANSWERS_KEY, {}), tx, snapshots))
+  const [{ tx, snapshots, reading }, prices, accs] = await Promise.all([readLedger(), db.prices.toArray(), db.accounts.toArray()])
+  const conflicts = symbolConflicts(tx, snapshots, separated(await readRegistry(), await getMeta<IsinAnswers>(ANSWERS_KEY, {}), tx, snapshots, splitsOf(reading)))
   const previews = isinSplitPreview(tx, snapshots, conflicts, prices, await getMeta<AccountPrices>('accountPrices', {}))
   return { previews, labels: Object.fromEntries(accs.map(a => [a.key, a.label])) }
 }
@@ -364,17 +374,17 @@ export async function applySplitCash(id: number, choice: SplitCashChoice) {
 }
 
 export async function createOpening(accounts: string[]) {
-  const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
+  const { tx, rawSnapshots: snaps, reading } = await readLedger()
   let n = 0
-  for (const s of snaps) if (accounts.includes(s.account)) n += await applyOpening(openingChanges(s, tx, true))
+  for (const s of snaps) if (accounts.includes(s.account)) n += await applyOpening(openingFor(s, tx, true, reading))
   return n
 }
 
 /** Po każdej zmianie danych: uzgadnia istniejące bilanse z raportem na chwilę raportu (np. po imporcie historii bilans maleje)
  *  oraz tworzy bilans, gdy na rachunku znanym tylko z raportu pojawia się pierwsza operacja. Idempotentne. */
 export async function syncOpenings() {
-  const [tx, snaps] = await Promise.all([editedTx(), db.snapshots.toArray()])
+  const { tx, rawSnapshots: snaps, reading } = await readLedger()
   let n = 0
-  for (const s of snaps) n += await applyOpening(openingChanges(s, tx, needsAutoOpening(s, tx)))
+  for (const s of snaps) n += await applyOpening(openingFor(s, tx, needsAutoOpening(s, tx), reading))
   return n
 }
