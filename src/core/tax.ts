@@ -4,7 +4,7 @@
  * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
  * - IKE/IKZE/OKI poza PIT-38,
  * - strata: 5 kolejnych lat, do 50% straty w roku albo jednorazowo do 5 mln zł; strata z historii dopiero po potwierdzeniu (core/losses.ts),
- * - dywidendy zagraniczne: 19% minus podatek u źródła.
+ * - dywidendy zagraniczne: 19% minus podatek u źródła, osobno dla każdej wypłaty (art. 30a ust. 9).
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
@@ -93,6 +93,12 @@ export interface DividendRow { account: string; label: string; symbol: string; g
   domestic: boolean; due: number | null }
 export interface DividendIssue { account: string; label: string; symbol: string | null; amount: number; /** A07: dlaczego aplikacja nie proponuje źródła. */ note?: string
   kind: 'źródło do potwierdzenia' | 'podatek bez dywidendy' | 'podatek bez symbolu' | 'dywidenda bez symbolu' }
+
+/** Najdłuższy odstęp (dni) między dywidendą a podatkiem od niej zaksięgowanym już w następnym roku. */
+const WHT_LAG_DAYS = 60
+interface DivPayout { account: string; symbol: string | null; day: string; year: number; gross: number; wht: number; currencies: Set<string> }
+interface DivGroup { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number
+  /** Suma dopłat liczonych osobno dla każdej wypłaty (zagranica). */ due: number; /** Podatek bez przypisanej wypłaty (już wliczony w `wht`). */ orphan: number }
 
 export class TaxEngine {
   lots = new Map<string, Lot[]>()
@@ -228,16 +234,56 @@ export class TaxEngine {
     })
   }
 
-  private divGroups(year: number) {
-    const c = this.cash.filter(e => e.year === year && TAXED.has(e.wrapper))
-    const groups = new Map<string, { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }>()
-    for (const e of c) {
-      if (e.type !== 'DIVIDEND' && e.type !== 'WHT') continue
-      const k = `${e.account}§${e.symbol ?? ''}`
-      const g = groups.get(k) ?? { account: e.account, symbol: e.symbol ?? null, gross: 0, wht: 0, currencies: new Set<string>(), payouts: 0 }
-      if (e.type === 'DIVIDEND') { g.gross += e.pln; g.currencies.add(e.currency); g.payouts++ } else g.wht += -e.pln
-      groups.set(k, g)
+  /**
+   * P1-1/P1-2: wypłaty dywidend na rachunkach opodatkowanych. Jedna wypłata = dywidendy tego samego waloru na rachunku z jednego dnia
+   * razem z podatkiem pobranym od nich u źródła. Podatek zagraniczny zalicza się osobno dla każdej wypłaty (art. 30a ust. 9 ustawy o PIT:
+   * odliczenie nie może przekroczyć 19% tego przychodu), więc nadwyżka z jednej wypłaty nie obniża dopłaty od innej.
+   *
+   * Przypisanie podatku (WHT) do wypłaty, w tej kolejności:
+   * 1. ostatnia wypłata nie późniejsza niż dzień podatku – jeśli jest z tego samego roku albo najwyżej 60 dni wcześniej
+   *    (podatek od grudniowej dywidendy zaksięgowany w styczniu należy do roku dywidendy),
+   * 2. najbliższa późniejsza wypłata z tego samego roku (podatek zaksięgowany przed dywidendą),
+   * 3. inaczej podatek zostaje bez wypłaty – sprawa „podatek bez dywidendy” w roku zaksięgowania.
+   */
+  private payoutsCache?: { payouts: DivPayout[]; orphans: { year: number; account: string; symbol: string | null; pln: number }[] }
+  private payouts() {
+    if (this.payoutsCache) return this.payoutsCache
+    const by = new Map<string, DivPayout[]>(), whts: CashEv[] = []
+    for (const e of this.cash) {
+      if (!TAXED.has(e.wrapper)) continue
+      if (e.type === 'WHT') { whts.push(e); continue }
+      if (e.type !== 'DIVIDEND') continue
+      const k = `${e.account}§${e.symbol ?? ''}`, day = e.date.slice(0, 10), list = by.get(k) ?? by.set(k, []).get(k)!
+      let p = list.find(x => x.day === day)
+      if (!p) list.push(p = { account: e.account, symbol: e.symbol ?? null, day, year: e.year, gross: 0, wht: 0, currencies: new Set<string>() })
+      p.gross += e.pln; p.currencies.add(e.currency)
     }
+    const orphans: { year: number; account: string; symbol: string | null; pln: number }[] = []
+    const days = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400000)
+    for (const list of by.values()) list.sort((a, b) => a.day.localeCompare(b.day))
+    for (const w of whts) {
+      const list = by.get(`${w.account}§${w.symbol ?? ''}`) ?? [], day = w.date.slice(0, 10)
+      const before = [...list].reverse().find(p => p.day <= day)
+      const hit = before && (before.year === w.year || days(day, before.day) <= WHT_LAG_DAYS) ? before : list.find(p => p.day > day && p.year === w.year)
+      if (hit) hit.wht += -w.pln; else orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -w.pln })
+    }
+    return (this.payoutsCache = { payouts: [...by.values()].flat(), orphans })
+  }
+
+  private divGroups(year: number) {
+    const { payouts, orphans } = this.payouts()
+    const groups = new Map<string, DivGroup>()
+    const group = (account: string, symbol: string | null) => {
+      const k = `${account}§${symbol ?? ''}`
+      return groups.get(k) ?? groups.set(k, { account, symbol, gross: 0, wht: 0, currencies: new Set<string>(), payouts: 0, due: 0, orphan: 0 }).get(k)!
+    }
+    for (const p of payouts) {
+      if (p.year !== year) continue
+      const g = group(p.account, p.symbol)
+      g.gross += p.gross; g.wht += p.wht; g.payouts++; for (const c of p.currencies) g.currencies.add(c)
+      g.due += Math.max(0, RATE * p.gross - p.wht)
+    }
+    for (const o of orphans) if (o.year === year) { const g = group(o.account, o.symbol); g.wht += o.pln; g.orphan += o.pln }
     return [...groups.values()]
   }
 
@@ -266,11 +312,11 @@ export class TaxEngine {
       const chosen = g.symbol ? this.divSource[g.symbol] : undefined
       const [source, basis] = chosen ? [chosen, 'użytkownik'] as const : this.divProposal(g)
       return { account: g.account, label: this.label(g.account), symbol, gross: g.gross, wht: g.wht, source, basis, domestic: source === 'PL',
-        due: source === null ? null : source === 'PL' ? 0 : Math.max(0, RATE * g.gross - g.wht) }
+        due: source === null ? null : source === 'PL' ? 0 : g.due }
     })
   }
 
-  private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
+  private divProposal(g: DivGroup): readonly [DivSource | null, string] {
     const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
     if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
     const suffix = g.symbol?.match(FOREIGN_SUFFIX)?.[0]
@@ -291,6 +337,7 @@ export class TaxEngine {
     for (const g of this.divGroups(year)) {
       const base = { account: g.account, label: this.label(g.account), symbol: g.symbol }
       if (g.gross <= 0 && g.wht !== 0) out.push({ ...base, amount: -g.wht, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' })
+      else if (Math.abs(g.orphan) > 0.005) out.push({ ...base, amount: -g.orphan, kind: g.symbol ? 'podatek bez dywidendy' : 'podatek bez symbolu' }) // podatek daleko od jakiejkolwiek wypłaty – nie obniża dopłaty
       else if (g.gross > 0 && !g.symbol) out.push({ ...base, amount: g.gross, kind: 'dywidenda bez symbolu' })
     }
     for (const d of this.dividends(year)) if (d.source === null && d.symbol !== '?') out.push({ account: d.account, label: d.label, symbol: d.symbol, amount: d.gross, kind: 'źródło do potwierdzenia', ...(d.basis !== 'brak danych' ? { note: d.basis } : {}) })
@@ -301,7 +348,8 @@ export class TaxEngine {
   taxYears(current: number): number[] {
     const ys = new Set<number>([current])
     for (const s of this.sales) if (TAXED.has(s.wrapper)) ys.add(s.year)
-    for (const e of this.cash) if (TAXED.has(e.wrapper) && (e.type === 'DIVIDEND' || e.type === 'WHT' || e.type === 'FEE')) ys.add(e.year)
+    for (const e of this.cash) if (TAXED.has(e.wrapper) && (e.type === 'DIVIDEND' || e.type === 'FEE')) ys.add(e.year)
+    for (const o of this.payouts().orphans) ys.add(o.year) // podatek przypisany do wypłaty należy do jej roku
     return [...ys].sort((a, b) => b - a)
   }
 

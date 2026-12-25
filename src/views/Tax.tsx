@@ -108,7 +108,7 @@ export function TaxView({ m }: { m: Model }) {
               <option value="PL">Polska</option><option value="zagranica">zagranica</option></select>}</td>
             <td data-label="Dopłata">{d.due === null ? '?' : n2(d.due)}</td></ExpandRow>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
-          Dopłata = 19% kwoty brutto minus podatek pobrany dla tego samego waloru i rachunku. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
+          Dopłata = 19% kwoty brutto minus podatek pobrany, liczone osobno dla każdej wypłaty (dzień, walor, rachunek) – nadwyżka podatku z jednej wypłaty nie obniża dopłaty od innej, więc suma w wierszu może być wyższa niż 19% brutto minus „Pobrany”. Podatek zaksięgowany w styczniu od grudniowej dywidendy należy do roku dywidendy. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
       <button onClick={() => downloadWithFees(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
         // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
         sales.map(s => [isoDate(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2csv(s.revenue), s.missing ? '' : n2csv(s.cost), s.missing ? '' : n2csv(s.income), s.missing ?? '',
