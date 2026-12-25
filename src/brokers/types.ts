@@ -1,5 +1,9 @@
 import type { Tx } from '../core/types'
 import type { AccountAliases } from './account'
+import type { Sheet } from '../core/parsers/xtb'
+import type { Aliases } from '../core/parsers/columns'
+import type { XtbLayout } from './xtb/ledger'
+import type { ReplaceConsent } from './xtb/decisions'
 
 export type BrokerId = 'xtb' | 'pko' | 'mbank' | 'csv'
 
@@ -15,11 +19,17 @@ export interface BrokerInfo {
 }
 
 /** Treść pliku odczytana raz, wspólna dla wszystkich domów. */
-export interface FileContent { kind: 'text' | 'pdf'; text: string }
+export type FileContent =
+  | { kind: 'text' | 'pdf'; text: string }
+  | { kind: 'sheets'; sheets: Sheet[]; fileName: string; aliases: Aliases }
 
 export interface ImportContext {
   file: File
   batch?: ImportBatch
+  /** XTB: zgoda z karty wstrzymanego importu, układ kolumn wskazany przez użytkownika i czy go zapamiętać. */
+  force?: ReplaceConsent
+  layout?: Partial<XtbLayout>
+  remember?: boolean
   /** Decyzje z karty wyboru rachunku: rachunek z pliku → rachunek docelowy. */
   accounts?: AccountAliases
   /** Rachunki, dla których w tym samym zapisie utworzyć bilans otwarcia. */

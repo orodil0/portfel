@@ -4,26 +4,24 @@ import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'
 import { db, getMeta, setMeta } from './db'
 import type { Sheet } from './core/parsers/xtb'
-import { learnAliases, type Aliases } from './core/parsers/columns'
-import { parseXtbLedger, reconcileXtb, resolveXtb, xtbReplaceRisk, xtbWrapper, XTB_CASH, XTB_OPEN, type XtbLayout, type XtbNeed, type XtbReplaceRisk } from './core/parsers/xtbLedger'
+import { type Aliases } from './core/parsers/columns'
+import type { XtbLayout } from './brokers/xtb/ledger'
+import { ImportNeedsDecision, ImportNeedsMapping, type ReplaceConsent, type ImportRead } from './brokers/xtb/decisions'
 import { linesFromItems } from './core/parsers/pdf'
 import { parseCsv, type CsvRow } from './core/parsers/csv'
-import { rowProposal, spinOffProposal } from './core/issues'
 import { recognize, ImportBatch } from './brokers'
-import { atomic, hash, ensureAccount, assertNotArchived, recordIssues, issuesNote, putPrice, saveSnapshot, openingInTx } from './brokers/store'
+import { atomic, hash, ensureAccount, assertNotArchived, recordIssues, issuesNote, openingInTx } from './brokers/store'
 import { ImportNeedsAccount, type AccountAliases, type NewFileAccount, type ManualTarget } from './brokers/account'
 import { decodeText } from './core/decode'
-import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from './core/types'
-import { openingChanges } from './core/opening'
+import type { ImportProblem, Tx } from './core/types'
 import { undoneOf, type UndoneMap } from './core/undone'
-import { bookTx } from './core/bookDay'
-import { safeEdit } from './core/validate'
-import { resolvedByReimport, resolvedWholeFile, reimportClose, closedByReimport, coverOf, openedAt, contentPrint, fallbackPrint, type Cover, type FailedFile } from './core/issueClose'
+import { resolvedWholeFile, reimportClose, openedAt, contentPrint, fallbackPrint, type FailedFile } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
 export { ImportBatch }
-export { ensureAccount, recordIssues, ImportNeedsAccount }
+export { ensureAccount, recordIssues, ImportNeedsAccount, ImportNeedsDecision, ImportNeedsMapping }
+export type { ReplaceConsent, ImportRead }
 export type { AccountAliases, NewFileAccount, ManualTarget }
 export type { MismatchScope } from './brokers/store'
 
@@ -52,9 +50,7 @@ export async function describeFile(file: File): Promise<{ label: string; ok: boo
   try {
     if (name.endsWith('.xlsx')) {
       const sheets = (await readXlsx(file)) as unknown as Sheet[]
-      const r = resolveXtb(sheets, file.name, await getMeta<Aliases>('columnAliases', {}))
-      if ('layout' in r) return { label: `XTB – historia rachunku ${xtbWrapper(sheets, r.layout.cash, file.name) ?? r.layout.currency} (${r.layout.number})`, ok: true }
-      return { label: r.need.recognized ? 'XTB – inny układ kolumn: przy imporcie poproszę o potwierdzenie kolumn' : 'Excel – nie rozpoznałem formatu: przy imporcie zapytam, co to za plik', ok: true }
+      return { label: recognize({ kind: 'sheets', sheets, fileName: file.name, aliases: await getMeta<Aliases>('columnAliases', {}) })!.label, ok: true }
     }
     if (name.endsWith('.csv') || name.endsWith('.txt')) {
       const text = await decodeText(file)
@@ -68,27 +64,6 @@ export async function describeFile(file: File): Promise<{ label: string; ok: boo
     }
   } catch (e: any) { return { label: `nie da się odczytać pliku (${String(e?.message ?? e)})`, ok: false } }
   return { label: 'nieobsługiwany format', ok: false }
-}
-
-/** Import wstrzymany przed jakąkolwiek zmianą danych – użytkownik decyduje (audyt #8). */
-export class ImportNeedsDecision extends Error {
-  /**
-   * @param consent dokładny zakres, na który użytkownik się godzi (#50): rachunek, identyfikatory usuwanych wpisów, liczba wierszy źródłowych.
-   * @param layout pełny układ pliku użyty przy ostrzeżeniu (zamrożony) – ponowienie importu używa tego samego układu, nie zgaduje od nowa i nie czyta ponownie zapamiętanego mapowania.
-   */
-  constructor(public file: File, public account: string, public label: string, public risk: XtbReplaceRisk,
-    public consent: ReplaceConsent = { account, ids: [], raw: 0, sig: '', plan: '' }, public layout?: Partial<XtbLayout>, public remember?: boolean,
-    /** Jak plik został odczytany w chwili ostrzeżenia – pokazywane na karcie, objęte zgodą. */
-    public read?: ImportRead) {
-    super(`import wstrzymany – mógłby usunąć dotychczasową historię rachunku ${label}: ${risk.reasons.join('; ')}`)
-  }
-}
-
-/** Układ pliku nieznany albo niepewny: nic nie zapisano, użytkownik wskazuje format i kolumny. */
-export class ImportNeedsMapping extends Error {
-  constructor(public file: File, public sheets: Sheet[], public need: XtbNeed) {
-    super(need.recognized ? `nie wszystkie kolumny rozpoznane (${need.reasons.join('; ')})` : 'nie rozpoznano formatu pliku')
-  }
 }
 
 /** #72: w trakcie importu inny import przypisał ten sam rachunek z pliku gdzie indziej. Nic z tego pliku nie zostało zapisane. */
@@ -106,18 +81,6 @@ export class ImportAliasConflict extends Error {
 export interface ImportChoices { aliasKept: string[]; skipped: string[] }
 const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
 
-/** Zgoda na zastąpienie starej historii dotyczy dokładnie tego rachunku i tych wpisów; każda zmiana ją unieważnia. */
-/** `sig` – skrót TREŚCI usuwanych wpisów i wierszy źródłowych: zmiana kwoty lub daty pod tym samym identyfikatorem też unieważnia zgodę (#50). */
-/** `plan` – skrót tego, co zostanie ZAPISANE w zamian: pełny rozwiązany układ pliku (arkusze, kolumny, numer, waluta) i treść nowej księgi.
- *  Zmiana waluty, mapowania kolumn albo treści pliku między ostrzeżeniem a potwierdzeniem unieważnia zgodę (#50, wariant A). */
-export interface ReplaceConsent { account: string; ids: number[]; raw: number; sig: string; plan: string }
-const sameScope = (a: ReplaceConsent, b: ReplaceConsent) => a.account === b.account && a.raw === b.raw && a.sig === b.sig && a.ids.length === b.ids.length && a.ids.every((x, i) => x === b.ids[i])
-const sameConsent = (a: ReplaceConsent, b: ReplaceConsent) => sameScope(a, b) && !!a.plan && a.plan === b.plan
-/** To, co widzi użytkownik na karcie ostrzeżenia: jak plik został odczytany. */
-export interface ImportRead { number: string; currency: string; count: number; sheet: string }
-/** Zapis wiersza niezależny od kolejności pól. */
-const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
-  ? `{${Object.keys(v).sort().map(k => `${k}:${stable((v as any)[k])}`).join(',')}}` : Array.isArray(v) ? `[${v.map(stable).join(',')}]` : JSON.stringify(v) ?? 'undefined'
 /** `force`: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent). Samo `true` nie wystarcza do usunięcia danych. */
 export type ImportOptions = { force?: ReplaceConsent; layout?: Partial<XtbLayout>; remember?: boolean
   /** #71: decyzja z karty wyboru rachunku: rachunek z pliku → rachunek docelowy (ten sam klucz = nowy, osobny rachunek). */
@@ -184,98 +147,7 @@ export async function importFile(file: File, opt: ImportOptions = {}): Promise<s
   const name = file.name.toLowerCase()
   if (name.endsWith('.xlsx')) {
     const sheets = (await readXlsx(file)) as unknown as Sheet[]
-    const aliases = await getMeta<Aliases>('columnAliases', {})
-    const res = resolveXtb(sheets, file.name, aliases, opt.layout)
-    if ('need' in res) throw new ImportNeedsMapping(file, sheets, res.need)
-    const l = parseXtbLedger(sheets, file.name, res.layout)
-    const prefix = `xtb:${l.number}:`
-    const accountKey = `XTB|${l.number}`
-    const label = `XTB ${l.wrapper ?? l.currency} (${l.number})`
-    const r = reconcileXtb(l)
-    const account = accountKey
-    let added = 0, removed = 0, rawCount = 0, forced = false, regrouped = 0
-    // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
-    // Rachunek powstaje w tej samej transakcji – przerwany import nie zostawia pustego rachunku.
-    let n = 0, superseded: string | null = null
-    await atomic(async () => {
-      const old = (await db.tx.where('account').equals(accountKey).toArray()).filter(t => t.source === 'xtb' && !t.extId?.startsWith(prefix)).sort((x, y) => x.id! - y.id!)
-      const rawRows = await db.raw.where('account').equals(accountKey).toArray()
-      rawCount = rawRows.length
-      const risk = xtbReplaceRisk(old, rawCount, l, r)
-      // #50: plan = układ użyty do odczytu + wszystko, co z pliku trafi do bazy (data raportu tylko, gdy pochodzi z pliku, a nie z zegara)
-      const { asOf: _asOf, ...content } = l
-      const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
-      const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawCount,
-        sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
-      // #50: przekazana zgoda jest sprawdzana ZAWSZE – także wtedy, gdy powody ostrzeżenia zniknęły, bo dane zmieniły się
-      // (np. w drugiej karcie) od chwili wyświetlenia karty. Świeży import bez zgody i bez powodów przechodzi jak dotąd.
-      const stale = !!opt.force && !sameConsent(opt.force, consent)
-      if (risk.reasons.length || stale) {
-        if (!opt.force || stale) {
-          if (opt.force) risk.reasons.unshift(opt.force.account !== accountKey
-            ? `zgoda dotyczyła rachunku ${opt.force.account.replace('XTB|', '')}, a plik wskazuje ${l.number}`
-            : !sameScope(opt.force, consent) ? 'dane rachunku zmieniły się od chwili wyświetlenia ostrzeżenia'
-            : 'plik albo sposób jego odczytu (waluta, kolumny) zmienił się od chwili wyświetlenia ostrzeżenia – zgoda dotyczyła innej treści')
-          // wariant B: karta dostaje pełny rozwiązany układ – ponowienie nie czyta mapowania kolumn drugi raz;
-          // układ rozpoznany automatycznie nie jest przy tym zapamiętywany jako ręczne mapowanie
-          throw new ImportNeedsDecision(file, accountKey, label, risk, consent, res.layout, opt.layout ? opt.remember : false,
-            { number: l.number, currency: l.currency, count: l.tx.length, sheet: res.layout.cash.sheet })
-        }
-        forced = risk.reasons.length > 0
-      }
-      regrouped = risk.ambiguous
-      await ensureAccount('XTB', l.number, l.wrapper ?? 'Zwykły')
-      const accRow = await db.accounts.get(account)
-      if (accRow && accRow.label.startsWith('XTB …')) await db.accounts.update(account, { label: `XTB ${l.wrapper ?? l.currency}` })
-      // Dane z wersji 0.1 (odtwarzane z pozycji zamkniętych) zastępujemy księgą z operacji gotówkowych.
-      await db.tx.bulkDelete(old.map(t => t.id!))
-      removed = old.length
-      await db.raw.where('account').equals(account).delete()
-      const have = new Set((await db.tx.where('account').equals(account).toArray()).map(t => t.extId))
-      const fresh = l.tx.filter(t => !have.has(t.extId))
-      await assertNotArchived(account, fresh.length)
-      await db.tx.bulkAdd(fresh)
-      added = fresh.length
-    // Układ kolumn, raport, ceny i rejestr różnic zapisują się w tej samej transakcji co operacje (#8): wyjątek w którymkolwiek
-    // kroku wycofuje wszystko, także usunięcie starej historii. Wstrzymany import nadal nie zmienia rozpoznawania plików (#50).
-    if (opt.layout && opt.remember !== false) {
-      let a = learnAliases(aliases, 'xtb', XTB_CASH, sheets, res.layout.cash)
-      if (res.layout.open) a = learnAliases(a, 'xtb', XTB_OPEN, sheets, res.layout.open)
-      await setMeta('columnAliases', a)
-    }
-    // #9 B: ostatni stan z raportu XTB (papiery + gotówka, data, źródło) – do kontroli obok bieżącej wyceny; ceny tylko gdy nowsze
-    // #53: bez arkusza pozycji nie zapisujemy „pustego” stanu – ostatnim znanym raportem zostaje poprzedni, kompletny
-    if (l.asOfKnown && l.positionsChecked) await saveSnapshot({ account, broker: 'XTB', number: l.number, asOf: l.asOf,
-      positions: Object.entries(l.values).filter(([, v]) => v.volume > 0).map(([symbol, v]) => v.missing
-        // raport bez wartości pozycji: zostaje liczba sztuk, wycena nieznana – bez ceny 0 i bez nadpisania dobrej ceny (#9)
-        ? { symbol, name: v.name || symbol, quantity: v.volume, price: null, currency: l.currency, value: 0, valueCurrency: l.currency, cost: null, noPrice: true }
-        : { symbol, name: v.name || symbol, quantity: v.volume,
-        price: v.volume ? v.value / v.volume : null, currency: l.currency, value: v.value, valueCurrency: l.currency, cost: null }),
-      ...(l.reportedCash === null ? {} : { cash: l.reportedCash, cashCurrency: l.currency }) })
-    else for (const [symbol, v] of Object.entries(l.values)) if (v.volume > 0 && v.value > 0 && !v.missing) await putPrice(symbol, v.value / v.volume, l.currency, l.asOf, 'XTB')
-    const known = new Set(l.tx.map(t => t.symbol))
-    const mism: ImportProblem[] = r.diffs.map(d => !d.ledger && d.reported > 0 && !known.has(d.symbol)
-      ? { where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii 0, w raporcie ${d.reported}`, level: 'mismatch' as const,
-          reason: 'papier jest w raporcie, ale historia nie ma żadnej operacji na nim – prawdopodobnie wydzielenie lub przydział', proposal: spinOffProposal(d.symbol, d.reported, l.asOf, l.currency) }
-      : { where: 'arkusz Open Positions', symbol: d.symbol, raw: `${d.symbol}: z historii ${d.ledger}, w raporcie ${d.reported}`,
-          reason: 'liczba papierów z historii operacji różni się od otwartych pozycji – eksport nie obejmuje całej historii albo brakuje operacji', level: 'mismatch' as const })
-    if (r.cashDiff && Math.abs(r.cashDiff) >= 0.01) mism.push({ where: 'arkusz Cash Operations, wiersz Total', amount: r.cashDiff, currency: l.currency,
-      raw: `gotówka z historii ${r.cash} vs Total ${r.reportedCash}`, reason: 'saldo gotówki nie zgadza się z raportem XTB', level: 'mismatch' })
-    // #53: rozbieżności otwiera i zamyka tylko raport, który po imporcie jest OSTATNIM znanym stanem rachunku.
-    // Starszy plik uzupełnia operacje i ceny, ale nie rozstrzyga o obecnej różnicy (ani jej nie nadpisuje).
-    const kept = await db.snapshots.get(account)
-    superseded = kept && kept.asOf > l.asOf ? kept.asOf : null
-    n = await recordIssues(file.name, 'XTB', account, superseded ? l.unknown : [...l.unknown, ...mism], superseded ? undefined : { account, positions: l.positionsChecked, cash: r.cashDiff !== null }, coverOf([...l.tx.map(t => t.date), ...l.unknown.map(p => p.date)]))
-    })
-    const ok = r.diffs.length === 0 && (r.cashDiff === null || Math.abs(r.cashDiff) < 0.01)
-    const state = !l.tx.length && !Object.keys(l.reported).length ? 'brak danych do porównania z raportem XTB'
-      : !l.positionsChecked ? `brak arkusza otwartych pozycji – liczby papierów nie sprawdzono${r.cashDiff === null ? '' : Math.abs(r.cashDiff) < 0.01 ? ', saldo gotówki zgodne' : ', saldo gotówki niezgodne'}`
-      : superseded ? 'z obecnym stanem nie porównano'
-      : !ok ? 'niezgodność z raportem XTB'
-      : r.cashDiff === null ? 'papiery zgodne z raportem XTB, saldo gotówki niesprawdzone (brak wiersza Total)' : 'stan zgodny z raportem XTB'
-    const older = superseded ? `; raport w pliku jest starszy niż zapisany stan z ${(superseded as string).slice(0, 10)} – otwarte różnice bez zmian` : ''
-    const replaced = removed || rawCount ? `; zastąpiono ${removed} operacji z poprzedniej wersji${forced ? ' (na Twoje polecenie mimo ostrzeżenia)' : ''}${regrouped ? `, w tym ${regrouped} dopasowanych po sumie dnia (inaczej pogrupowane częściowe transakcje)` : ''}` : ''
-    return `XTB ${l.wrapper ? `${l.wrapper} ` : ''}${l.currency}: ${added} nowych operacji (z ${l.tx.length}), ${state}${older}${replaced}${issuesNote(n)}`
+    return recognize({ kind: 'sheets', sheets, fileName: file.name, aliases: await getMeta<Aliases>('columnAliases', {}) })!.run({ file, ...opt })
   }
   if (name.endsWith('.pdf')) {
     const t = await pdfText(file)

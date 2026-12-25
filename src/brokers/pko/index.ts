@@ -11,7 +11,9 @@ import { pkoInfo } from './info'
 
 export const pko: BrokerModule = {
   info: pkoInfo,
-  recognize({ kind, text }) {
+  recognize(content) {
+    if (content.kind === 'sheets') return null
+    const { kind, text } = content
     if (kind === 'text') return detectPkoOrders(text) ? { label: 'PKO – historia zleceń (przy imporcie zapytam o rachunek)', run: c => importOrders(text, c.file, c.accounts, c.opening) } : null
     if (detectPkoWycena(text)) return { label: 'PKO – wycena na dzień', run: c => importValuationDay(text, c.file.name) }
     if (detectPkoRaport(text)) return { label: 'PKO – raport wyceny portfela', run: c => importValuationReport(text, c.file.name) }

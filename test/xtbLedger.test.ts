@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseXtbLedger, reconcileXtb } from '../src/core/parsers/xtbLedger'
+import { parseXtbLedger, reconcileXtb } from '../src/brokers/xtb/ledger'
 import type { Sheet } from '../src/core/parsers/xtb'
 
 // Fikcyjny eksport w układzie XTB z grudnia 2026 (Cash Operations / Open Positions / Closed Positions).
