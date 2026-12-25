@@ -1,4 +1,4 @@
-import { qtyAfter, txOrder } from '../../core/lots'
+import { qtyAfter, sortTx } from '../../core/lots'
 import type { ImportProblem, Tx } from '../../core/types'
 import { warsawIso } from '../../core/warsaw'
 export { warsawIso }
@@ -83,7 +83,16 @@ export function parseMbankCsv(text: string): MbankFile {
       if (/Dywid/.test(desc)) {
         const isin = /\b([A-Z]{2}[A-Z0-9]{9}\d)\b/.exec(desc)?.[1]
         const name = /\(([^)]+)\)/.exec(desc)?.[1]
-        tx.push({ ...base, type: 'DIVIDEND', symbol: name ? mbankSymbol(name) : isin, name, isin, note: desc.replace(/\s+/g, ' ').slice(0, 120) })
+        const symbol = name ? mbankSymbol(name) : isin
+        tx.push({ ...base, type: 'DIVIDEND', symbol, name, isin, note: desc.replace(/\s+/g, ' ').slice(0, 120) })
+        // P4-1: podatek pobrany u źródła. Wiersz dywidendy zostaje bez zmian (kwota wpływu, ten sam klucz), a obok powstaje para
+        // o zerowej sumie: uzupełnienie dywidendy do brutto i podatek u źródła – tylko gdy wpływ zgadza się co do grosza z brutto × (1 − stawka).
+        const w = withheld(desc, amount)
+        if (w?.tax) {
+          const day = ymd(d), pct = `${String(w.rate).replace('.', ',')}%`
+          tx.push({ ...base, amount: w.tax, extId: `${base.extId}:brutto`, type: 'DIVIDEND', symbol, name, isin, note: `uzupełnienie do kwoty brutto ${w.gross.toFixed(2).replace('.', ',')} zł (podatek u źródła ${pct}, dywidenda z ${day})` })
+          tx.push({ ...base, amount: -w.tax, extId: `${base.extId}:wht`, type: 'WHT', symbol, name, isin, note: `podatek u źródła ${pct} pobrany przed wypłatą (dywidenda z ${day})` })
+        } else if (w && w.rate > 0) unknown.push(prob(line, l, `dywidenda ze stawką podatku ${String(w.rate).replace('.', ',')}%: kwota wpływu nie zgadza się z kwotą brutto pomniejszoną o podatek (oczekiwano ${w.net.toFixed(2).replace('.', ',')} zł) – podatek u źródła nie został zapisany, sprawdź i dopisz go ręcznie`, { date: ymd(d), amount, currency: 'PLN', level: 'warning' }))
         continue
       }
       unknown.push(prob(line, l, `nieznany rodzaj operacji: „${desc.slice(0, 60)}” – kwota nie została ujęta`, { date: ymd(d), amount, currency: 'PLN' }))
@@ -92,11 +101,27 @@ export function parseMbankCsv(text: string): MbankFile {
   return { kind, number, from, to, tx, cashDelta: Math.round(cashDelta * 100) / 100, ikze, skipped, unknown }
 }
 
+/**
+ * P4-1: stawka podatku u źródła z opisu dywidendy („stawka podatku: 15%”, od 2026 r. „stawka pod.: 15%”).
+ * Brutto = liczba papierów × stawka brutto w walucie × kurs przewalutowania. Zwraca podatek (`tax` > 0) tylko wtedy, gdy kwota wpływu
+ * zgadza się co do grosza z brutto pomniejszonym o podatek; `null`, gdy opis nie ma kompletu danych.
+ * Uwaga: zapisu ze stawką powyżej 0 nie potwierdzono na prawdziwym wierszu – stąd kontrola arytmetyczna zamiast założenia.
+ */
+export function withheld(desc: string, amount: number): { rate: number; gross: number; net: number; tax: number } | null {
+  const num = (re: RegExp) => { const m = re.exec(desc); return m ? Number(m[1].replace(',', '.')) : NaN }
+  const qty = num(/Dywidenda z ([\d.,]+) PW/), per = num(/stawka brutto w wal\.: ([\d.,]+)/), rate = num(/stawka pod(?:atku|\.): ([\d.,]+)\s*%/), fx = num(/kurs przewalutowania: ([\d.,]+)/)
+  if (![qty, per, rate, fx].every(Number.isFinite) || rate < 0 || rate >= 100) return null
+  const r2 = (x: number) => Math.round(x * 100 + 1e-7) / 100
+  const gross = r2(qty * per * fx), net = r2(gross * (1 - rate / 100))
+  const ok = rate > 0 && Math.abs(net - amount) <= 0.011
+  return { rate, gross, net, tax: ok ? r2(gross - amount) : 0 }
+}
+
 /** Dywidendy ze starego formatu mają tylko ISIN – uzupełnij nazwę papieru z innych dywidend o tym samym ISIN. */
 export function fillDividendNames(tx: Tx[]) {
   const byIsin = new Map<string, string>()
   for (const t of tx) if (t.type === 'DIVIDEND' && t.isin && t.symbol && t.symbol !== t.isin) byIsin.set(t.isin, t.symbol)
-  for (const t of tx) if (t.type === 'DIVIDEND' && t.isin && t.symbol === t.isin && byIsin.has(t.isin)) t.symbol = byIsin.get(t.isin)
+  for (const t of tx) if ((t.type === 'DIVIDEND' || t.type === 'WHT') && t.isin && t.symbol === t.isin && byIsin.has(t.isin)) t.symbol = byIsin.get(t.isin)
   return tx
 }
 
@@ -104,7 +129,7 @@ export function fillDividendNames(tx: Tx[]) {
 export function mbankPosition(tx: Tx[]) {
   const qty: Record<string, number> = {}
   let cash = 0
-  for (const t of [...tx].sort(txOrder)) {
+  for (const t of sortTx([...tx])) {
     if (t.type === 'SPLIT') { qty[t.symbol!] = qtyAfter(qty[t.symbol!] ?? 0, t); continue }
     if (t.type === 'BUY') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) + t.quantity; cash -= t.quantity * t.price + t.fee }
     else if (t.type === 'SELL') { qty[t.symbol!] = (qty[t.symbol!] ?? 0) - t.quantity; cash += t.quantity * t.price - t.fee }

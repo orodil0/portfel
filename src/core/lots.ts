@@ -4,6 +4,7 @@
  * Kurs waluty do kosztu wybiera wywołujący – księga dostaje gotowy koszt jednostkowy.
  */
 import type { Tx } from './types'
+import { warsawIso } from './warsaw'
 
 export interface Lot { date: string; qty: number; unitPln: number; unitCcy: number; currency: string
   /** Identyfikator partii u brokera (XTB: „Position ID”) – pozwala sprzedaży wskazać konkretną partię zamiast najstarszej. */
@@ -21,8 +22,46 @@ export const LOT_EPS = 1e-9
 export const lotKey = (account: string, symbol: string | undefined) => `${account}§${symbol}`
 
 const ord = (t: string) => (t === 'SPLIT' ? -1 : t === 'BUY' ? 0 : t === 'SELL' ? 1 : 2)
-/** Kolejność rozliczania: data, przy tej samej chwili kupno przed sprzedażą, potem kolejność zapisu. */
+/** Kolejność rozliczania: data, przy tej samej chwili kupno przed sprzedażą, potem kolejność zapisu. Do sortowania list operacji używaj `sortTx` – dodaje regułę dla operacji bez godziny. */
 export const txOrder = (a: Tx, b: Tx) => a.date.localeCompare(b.date) || ord(a.type) - ord(b.type) || (a.id ?? 0) - (b.id ?? 0)
+
+const noonUtc = new Map<string, string>()
+/**
+ * Operacja bez godziny w źródle: sama data albo południe wpisane przez import (plik bez czasu = 12:00 czasu polskiego;
+ * w modelu jako czas ścienny „T12:00:00”, w bazie jako chwila UTC). Rzeczywista transakcja zawarta co do sekundy w południe
+ * jest nie do odróżnienia – wtedy też obowiązuje reguła poniżej.
+ */
+export function timeless(date: string): boolean {
+  if (date.length <= 10) return true
+  if (date.slice(11, 19) === '12:00:00') return true
+  const day = date.slice(0, 10)
+  let noon = noonUtc.get(day)
+  if (noon === undefined) { try { noon = warsawIso(day) } catch { noon = '' } noonUtc.set(day, noon) }
+  return noon !== '' && Date.parse(date) === Date.parse(noon)
+}
+const trade = (t: Tx) => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT'
+/** Kolejność w obrębie dnia dla jednego waloru na rachunku: operacja bez godziny nie wyprzedza zakupu z godziną (kupno bez godziny na początek dnia, sprzedaż bez godziny na koniec). */
+const dayRank = (t: Tx) => (timeless(t.date) ? (t.type === 'SELL' ? 2 : 0) : 1)
+/**
+ * Sortuje operacje w kolejności rozliczania (`txOrder`), a potem poprawia jeden przypadek (P1-3): zakup i sprzedaż tego samego
+ * waloru na rachunku w tym samym dniu, gdy któraś operacja nie ma godziny. Południe przyjęte za brak godziny stawiało taką
+ * sprzedaż przed zakupem z popołudnia („sprzedaż bez kupna”, koszt 0). W takiej grupie zakupy bez godziny idą przed operacje
+ * z godziną, a sprzedaże bez godziny po nich; operacje z godziną zachowują wzajemną kolejność. Grupa zajmuje te same miejsca
+ * na liście co przed poprawką, więc kolejność pozostałych operacji się nie zmienia. Sortuje w miejscu i zwraca tę samą tablicę.
+ */
+export function sortTx<T extends Tx>(list: T[]): T[] {
+  list.sort(txOrder)
+  const groups = new Map<string, number[]>()
+  list.forEach((t, i) => { if (trade(t) && t.symbol) { const k = `${t.account}§${t.symbol}§${t.date.slice(0, 10)}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(i) } })
+  for (const at of groups.values()) {
+    if (at.length < 2) continue
+    const items = at.map(i => list[i])
+    if (!items.some(t => timeless(t.date)) || !items.some(t => t.type === 'SELL') || !items.some(t => t.type !== 'SELL')) continue
+    const fixed = items.map((t, n) => ({ t, n })).sort((a, b) => dayRank(a.t) - dayRank(b.t) || a.n - b.n)
+    at.forEach((i, n) => { list[i] = fixed[n].t })
+  }
+  return list
+}
 
 export type LotBook = Map<string, Lot[]>
 export function addLot(book: LotBook, key: string, lot: Lot) { (book.get(key) ?? book.set(key, []).get(key)!).push(lot) }

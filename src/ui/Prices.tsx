@@ -82,7 +82,7 @@ export async function saveAccountPrice(account: string, symbol: string, p: { pri
 
 /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana; cenę podaje się osobno dla rachunku. */
 export function AmbiguousPrices({ holdings, conflicts, pinned }: { holdings: Holding[]; conflicts: Map<string, SymbolConflict>; pinned: AccountPrices }) {
-  const rows = holdings.filter(h => h.ambiguous)
+  const rows = holdings.filter(h => h.ambiguous && conflicts.has(h.symbol)) // pozycja czekająca na przypisanie po rozdziale nie ma konfliktu ceny
   const [val, setVal] = useState<Record<string, string>>({})
   const [cur, setCur] = useState<Record<string, string>>({})
   const [err, setErr] = useState<string | null>(null)
