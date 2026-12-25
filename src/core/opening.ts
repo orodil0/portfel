@@ -48,6 +48,9 @@ export function gapsBefore(tx: Tx[], account: string, asOf: string) {
 const late = (t: Tx, asOf: string) => t.date > asOf && !t.handEdited && !t.edited
 const before = (iso: string) => new Date(Date.parse(iso) - 1000).toISOString()
 
+/** Dopisek do wpisu z ceną spoza raportu, któremu podział akcji zmienił liczbę sztuk. */
+export const SPLIT_CHECK = 'DO POTWIERDZENIA: podział akcji zmienił liczbę sztuk bilansu – sprawdź cenę za sztukę sprzed podziału'
+
 export interface OpeningChanges { add: Tx[]; update: { id: number; changes: Partial<Tx> }[]; remove: number[] }
 
 /**
@@ -88,8 +91,20 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
       else if (late(keep, s.asOf)) ch.date = s.asOf
-      const units = need / splitFactor(symbol, ch.date ?? keep.date)
+      const factor = splitFactor(symbol, ch.date ?? keep.date), units = need / factor
       if (Math.abs(keep.quantity - units) > EPS) ch.quantity = units
+      // Cena wpisu wzięta z raportu jest ceną sztuki w jednostkach raportu; wpis sprzed podziału akcji ma mieć cenę sztuki sprzed
+      // podziału (koszt całości bez zmian). Przeliczamy tylko cenę rozpoznaną jako pochodząca z raportu: równą cenie z raportu
+      // albo – we wpisie nietkniętym ręcznie – różniącą się od niej o krotność podziału (podział dodany, zmieniony lub usunięty
+      // po wcześniejszym przeliczeniu). Inna cena zostaje; gdy podział zmienia liczbę sztuk takiego wpisu, dostaje on dopisek.
+      const unit = a.q > EPS ? (a.cost ?? a.v) / a.q : null
+      const near = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y))
+      const ratio = unit !== null && unit > 0 ? keep.price / unit : 0
+      const whole = (x: number) => x >= 2 - 1e-6 && x <= 1000 && near(x, Math.round(x))
+      const fromReport = unit !== null && (near(keep.price, unit) || near(keep.price, unit * factor)
+        || (!keep.handEdited && !keep.edited && (whole(ratio) || (ratio > 0 && whole(1 / ratio)))))
+      if (fromReport) { if (!near(keep.price, unit! * factor)) ch.price = unit! * factor }
+      else if (factor !== 1 && ch.quantity !== undefined && !keep.note?.includes(SPLIT_CHECK)) ch.note = `${keep.note ? `${keep.note}; ` : ''}${SPLIT_CHECK}`
       // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
       if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają

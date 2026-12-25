@@ -8,7 +8,7 @@ const { db } = await import('../src/db')
 const { buildModel, readModelData, syncOpenings, createOpening } = await import('../src/model')
 const { previewSymbolSplit, saveSymbolSplit } = await import('../src/symbolSplits')
 const { partId } = await import('../src/core/symbolSplit')
-const { openingChanges } = await import('../src/core/opening')
+const { openingChanges, SPLIT_CHECK } = await import('../src/core/opening')
 import type { SymbolSplit } from '../src/core/symbolSplit'
 import type { Tx } from '../src/core/types'
 
@@ -74,4 +74,34 @@ it('wspólny wpis zniekształcony przed rozdziałem (podział akcji objął oba 
   expect(await held()).toEqual([['ABC', 20, 4000]])
   expect((await tax(2025))[1]).toBe(0)
   expect(pre.openingsToCheck).toBe(1)
+})
+
+// prawda w testach kosztu: 10 szt. po 100 zł, sprzedaż 5 po 120, podział 1:2, raport 10 szt. po 50 zł → dochód 100, koszt pozostałych 500
+const R = () => snap('2025-06-10', [10, 50], null)
+const truth = async () => expect([await held(), await tax(2025)]).toEqual([[['ABC', 10, 500]], [100, 0]])
+
+it('koszt: bilans utworzony z raportu przed wczytaniem historii ze sprzedażą i podziałem dostaje cenę sztuki sprzed podziału', async () => {
+  await db.snapshots.put(R()); await createOpening(['P|9'])
+  await db.tx.bulkAdd([op('2025-01-10', 'SELL', 5, 120), op('2025-03-10', 'SPLIT', 2, 0)]); await syncOpenings()
+  expect((await openings()).map(o => o.slice(1))).toEqual([[10, 100]]); await truth()
+  const was = JSON.stringify(await db.tx.toArray()); await syncOpenings(); expect(JSON.stringify(await db.tx.toArray())).toBe(was)
+})
+
+it('koszt: podział potwierdzony po utworzeniu bilansu przelicza cenę, a jego usunięcie ją przywraca', async () => {
+  await db.tx.add(op('2025-01-10', 'SELL', 5, 120)); await db.snapshots.put(R()); await createOpening(['P|9']); await syncOpenings()
+  expect((await openings()).map(o => o.slice(1))).toEqual([[15, 50]])
+  const id = await db.tx.add(op('2025-03-10', 'SPLIT', 2, 0)); await syncOpenings()
+  expect((await openings()).map(o => o.slice(1))).toEqual([[10, 100]]); await truth()
+  await db.tx.delete(id); await syncOpenings()
+  expect((await openings()).map(o => o.slice(1))).toEqual([[15, 50]])
+})
+
+it('koszt: cena wpisana ręcznie zostaje, a wpis ze zmienioną przez podział liczbą sztuk dostaje dopisek do sprawdzenia (raz)', async () => {
+  await db.tx.add(op('2025-01-10', 'SELL', 5, 120)); await db.snapshots.put(R()); await createOpening(['P|9']); await syncOpenings()
+  const row = (await db.tx.toArray()).find(t => t.source === 'opening' && t.type === 'BUY')!
+  await db.tx.update(row.id!, { price: 77, handEdited: true })
+  await db.tx.add(op('2025-03-10', 'SPLIT', 2, 0)); await syncOpenings(); await syncOpenings()
+  const now = (await db.tx.get(row.id!))!
+  expect([now.quantity, now.price]).toEqual([10, 77])
+  expect(now.note!.split(SPLIT_CHECK).length).toBe(2)
 })
