@@ -11,7 +11,7 @@ const { db, getMeta, setMeta, exportAll, importAll, dataPrint } = await import('
 const { importFile, ImportNeedsAccount } = await import('../src/importer')
 const { importJournal, previewImportUndo, undoImport, ImportUndoChanged } = await import('../src/importJournal')
 const { checkBackup, knownMetaKey } = await import('../src/core/backup')
-const { trim, UNDO_KEPT } = await import('../src/brokers/journal')
+const { trim, UNDO_KEPT, rowHash, validJournal } = await import('../src/brokers/journal')
 
 const H = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n'
 const csv = (text: string, name: string) => new File([H + text], name)
@@ -230,3 +230,85 @@ describe('dziennik w kopii zapasowej', () => {
     expect(() => checkBackup({ ...d, importJournal: { seq: 1, entries: [{ ...d.importJournal.entries[0], changes: [{ table: 'meta', key: 'pitRate', before: 1, after: 'x' }] }] } })).toThrow(/dziennik importów/)
   })
 })
+
+describe('uwagi z przeglądu PR: zgoda dotyczy dokładnie tego, co pokazał podgląd', () => {
+  const snap = (account: string, day: string) => ({ account, broker: 'TEST', asOf: `2026-03-${day}T00:00:00.000Z`, positions: [], cash: [] })
+  const acc = (n: string) => ({ key: `TEST|${n}`, broker: 'TEST', number: n, label: `Test ${n}`, wrapper: 'Zwykły', currency: 'PLN' })
+  const item = (id: string, changes: unknown[]) => ({ id, at: '2026-03-10T00:00:00.000Z', file: `${id}.pdf`, print: id, broker: 'TEST', accounts: ['TEST|1'], added: 0, same: 0, changes })
+  const op = (day: number, type: string, quantity: number, extra: object = {}) => ({ date: `2026-03-${String(day).padStart(2, '0')}T10:00:00.000Z`, type, symbol: 'ALFA', quantity, price: type === 'SPLIT' ? 0 : 10,
+    amount: type === 'BUY' ? -10 * quantity : type === 'SELL' ? 10 * quantity : 0, currency: 'PLN', fee: 0, broker: 'X', account: 'X|1', source: 'manual', ...extra })
+  const BUY10 = '2026-03-02;X;1;BUY;ALFA;10;10;PLN;0;-100\n'
+
+  it('raport: druga karta cofnęła wcześniejszy import – stara zgoda nie przywraca innego raportu niż pokazany', async () => {
+    const v1 = snap('TEST|1', '01'), v2 = snap('TEST|1', '02'), v3 = snap('TEST|1', '03')
+    await db.accounts.put(acc('1') as any); await db.snapshots.put(v3 as any)
+    await setMeta('importJournal', { seq: 2, entries: [
+      item('a', [{ table: 'snapshots', key: 'TEST|1', before: v1, after: rowHash('snapshots', v2) }]),
+      item('b', [{ table: 'snapshots', key: 'TEST|1', before: v2, after: rowHash('snapshots', v3) }])] })
+    const p = (await previewImportUndo('b'))!
+    expect(p.restore.join(' ')).toMatch(/raport rachunku z 2026-03-02/)
+    await undo('a') // druga karta: raport A jest już zastąpiony, więc jego stan sprzed przejmuje B
+    const before = await state()
+    const err = await undoImport('b', p.print).catch(x => x)
+    expect(err).toBeInstanceOf(ImportUndoChanged)
+    expect(await state()).toEqual(before)
+    const fresh = (await previewImportUndo('b'))!
+    expect(fresh.restore.join(' ')).toMatch(/raport rachunku z 2026-03-01/)
+    await undoImport('b', fresh.print)
+    expect((await db.snapshots.get('TEST|1'))!.asOf).toBe(v1.asOf)
+  })
+
+  it('sprzedaż dopisana po podglądzie (niepotwierdzająca żadnego wiersza importu) unieważnia zgodę; nowy podgląd ostrzega', async () => {
+    await db.accounts.put({ key: 'X|1', broker: 'X', number: '1', label: 'X 1', wrapper: 'Zwykły', currency: 'PLN' } as any)
+    await load(csv(BUY10, 'kupno.csv'))
+    const id = (await entry('kupno.csv')).id, p = (await previewImportUndo(id))!
+    expect(p.negative).toEqual([])
+    await db.tx.add(op(5, 'SELL', 4) as any) // druga karta: ręczna sprzedaż
+    const before = await state()
+    const err = await undoImport(id, p.print).catch(x => x)
+    expect(err).toBeInstanceOf(ImportUndoChanged)
+    expect(await state()).toEqual(before)
+    const fresh = (await previewImportUndo(id))!
+    expect(fresh.negative).toEqual([{ account: 'X 1', symbol: 'ALFA', quantity: -4 }])
+    expect(fresh.print).not.toBe(p.print)
+  })
+
+  it('ostrzeżenie liczy podziały i scalenia: scalenie 2:1 daje −3, podział ×2 daje +2 (bez ostrzeżenia)', async () => {
+    await db.accounts.put({ key: 'X|1', broker: 'X', number: '1', label: 'X 1', wrapper: 'Zwykły', currency: 'PLN' } as any)
+    await db.tx.bulkAdd([op(1, 'BUY', 10), op(3, 'SPLIT', 0.5), op(4, 'SELL', 8)] as any)
+    await load(csv(BUY10, 'kupno.csv'))
+    expect((await previewImportUndo((await entry('kupno.csv')).id))!.negative).toEqual([{ account: 'X 1', symbol: 'ALFA', quantity: -3 }])
+    await db.tx.clear(); await db.meta.clear()
+    await db.tx.bulkAdd([op(1, 'BUY', 5), op(3, 'SPLIT', 2), op(4, 'SELL', 8)] as any)
+    await load(csv(BUY10, 'kupno.csv'))
+    expect((await previewImportUndo((await entry('kupno.csv')).id))!.negative).toEqual([])
+  })
+
+  it('cofnięcie importu zawierającego tylko podział też sprawdza ilość', async () => {
+    await db.accounts.put({ key: 'X|1', broker: 'X', number: '1', label: 'X 1', wrapper: 'Zwykły', currency: 'PLN' } as any)
+    await db.tx.bulkAdd([op(1, 'BUY', 10), op(3, 'SPLIT', 2, { imports: ['s'], source: 'csv', extId: 'csv2:podzial' }), op(4, 'SELL', 15)] as any)
+    await setMeta('importJournal', { seq: 1, entries: [{ ...item('s', []), accounts: ['X|1'], added: 1 }] })
+    const p = (await previewImportUndo('s'))!
+    expect(p.remove).toBe(1)
+    expect(p.negative).toEqual([{ account: 'X 1', symbol: 'ALFA', quantity: -5 }])
+  })
+
+  it('niespójny wpis dziennika (wiersz innego rachunku pod kluczem tego) jest odrzucany w kopii i nie jest wykonywany', async () => {
+    const v1 = snap('TEST|1', '01'), v2 = snap('TEST|1', '02'), other = snap('TEST|2', '05')
+    const bad = item('a', [{ table: 'snapshots', key: 'TEST|1', before: { ...v1, account: 'TEST|2' }, after: rowHash('snapshots', v2) }])
+    expect(validJournal({ seq: 1, entries: [item('a', [{ table: 'snapshots', key: 'TEST|1', before: v1, after: 'x' }])] })).toBe(true)
+    expect(validJournal({ seq: 1, entries: [bad] })).toBe(false)
+    expect(validJournal({ seq: 1, entries: [item('a', [{ table: 'valuations', key: ['TEST|1', '2026-03-01'], before: { account: 'TEST|2', date: '2026-03-01', value: 1 }, after: 'x' }])] })).toBe(false)
+    expect(validJournal({ seq: 1, entries: [item('a', [{ table: 'tx', key: 7, before: { id: 8 }, after: 'x' }])] })).toBe(false)
+    const d = JSON.parse(JSON.stringify(await exportAll()))
+    expect(() => checkBackup({ ...d, importJournal: { seq: 1, entries: [bad] } })).toThrow(/dziennik importów ma zły format/)
+    // wpis, który mimo to znalazł się w bazie: cofnięcie go pomija, oba raporty zostają
+    await db.accounts.bulkPut([acc('1'), acc('2')] as any); await db.snapshots.bulkPut([v2, other] as any)
+    await setMeta('importJournal', { seq: 1, entries: [bad] })
+    const p = (await previewImportUndo('a'))!
+    expect(p.stays.join(' ')).toMatch(/niespójne wpisy dziennika pominięte: 1/)
+    await undoImport('a', p.print)
+    expect((await db.snapshots.toArray()).map(s => [s.account, s.asOf]).sort()).toEqual([['TEST|1', v2.asOf], ['TEST|2', other.asOf]])
+  })
+})
+

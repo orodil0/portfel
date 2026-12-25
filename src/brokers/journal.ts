@@ -13,9 +13,9 @@ import Dexie, { type Table } from 'dexie'
 import { db, getMeta, setMeta } from '../db'
 import type { Tx } from '../core/types'
 import { hash } from './hash'
-import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, type JournalTable, type JournalChange, type JournalEntry, type Journal } from '../core/importJournal'
+import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, beforeFits, type JournalTable, type JournalChange, type JournalEntry, type Journal } from '../core/importJournal'
 
-export { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, validJournal, journalFor }
+export { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, validJournal, journalFor, beforeFits }
 export type { JournalTable, JournalChange, JournalEntry, Journal }
 
 /** Zapis niezależny od kolejności pól. */

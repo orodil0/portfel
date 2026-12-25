@@ -12,12 +12,13 @@
  */
 import type { Table } from 'dexie'
 import { db, getMeta, setMeta } from './db'
-import { buildModel, readModelData, type ModelData } from './model'
+import { buildModel, editTx, readModelData, type ModelData } from './model'
+import { qtyAfter, txOrder } from './core/lots'
 import { performance } from './core/performance'
 import { accountState } from './core/accountState'
 import type { Account, Price, Snapshot, Tx } from './core/types'
 import { hash } from './brokers/hash'
-import { JOURNAL_KEY, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
+import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
 export type { JournalEntry }
 
@@ -52,6 +53,8 @@ interface Plan {
   pass: { to: string; change: JournalChange }[]
   restore: string[]
   stays: string[]
+  /** Papiery, których ilość po cofnięciu byłaby ujemna (liczone z operacji po korektach, z podziałami i scaleniami). */
+  negative: { key: string; symbol: string; quantity: number }[]
   print: string
 }
 
@@ -69,7 +72,10 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   const revert: JournalChange[] = [], created: JournalChange[] = []
   const count: Partial<Record<JournalTable, number>> = {}, kept: Partial<Record<JournalTable, number>> = {}
   const restore: string[] = [], stays: string[] = []
+  let broken = 0
   for (const c of e.changes ?? []) {
+    // wpis, którego wiersz „sprzed” nie należy do swojego klucza, nie jest wykonywany (zapisałby dane pod innym kluczem)
+    if (!beforeFits(c.table, c.key, c.before)) { broken++; continue }
     const cur = await current(c)
     const same = cur === undefined ? c.after === '' : rowHash(c.table, cur) === c.after
     if (!same) { const to = heir(c); if (to) pass.push({ to: to.id, change: c })
@@ -96,6 +102,7 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
     }
     revert.push(c); restore.push(`rachunek „${label}” utworzony tym importem zostanie usunięty`)
   }
+  if (broken) stays.push(`niespójne wpisy dziennika pominięte: ${broken}`)
   if (count.prices) restore.push(`ceny z raportu: ${count.prices}`)
   if (count.valuations) restore.push(`wyceny dzienne: ${plural(count.valuations, 'dzień', 'dni', 'dni')}`)
   if (count.issues) restore.push(`sprawy w „Do poprawy” bez Twojej decyzji: ${count.issues}`)
@@ -107,8 +114,27 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   if (kept.accounts) stays.push('rachunek: zmieniony po tym imporcie')
   if (kept.tx) stays.push(`wpisy zmienione później: ${kept.tx}`)
   if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
-  const print = hash(stable({ id: e.id, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after]), pass: pass.map(x => [x.to, x.change.table, x.change.key]), stays }))
-  return { remove, unlink, revert, pass, restore, stays, print }
+  // skutek dla ilości: wszystkie papiery, których dotyczy usuwana albo przywracana operacja (także sam podział), liczone na operacjach,
+  // które zostaną – po korektach, w kolejności księgowania. Wynik wchodzi do odcisku: operacja dopisana po podglądzie unieważnia zgodę.
+  const txBack = new Map(revert.filter(c => c.table === 'tx' && c.before).map(c => [c.key as number, c.before as Tx]))
+  const pairs = new Set([...remove, ...txBack.values()].filter(t => t.symbol).map(t => `${t.account}\n${t.symbol}`))
+  for (const c of revert) if (c.table === 'tx') { const cur = await db.tx.get(c.key as number); if (cur?.symbol) pairs.add(`${cur.account}\n${cur.symbol}`) }
+  const negative: Plan['negative'] = []
+  if (pairs.size) {
+    const edits = await getMeta<Record<string, unknown>>('txEdits', {})
+    const accounts = [...new Set([...pairs].map(k => k.split('\n')[0]!))]
+    const left = (await db.tx.where('account').anyOf(accounts).toArray()).filter(t => !gone.has(t.id!)).map(t => txBack.get(t.id!) ?? t)
+    const booked = editTx(left, { settings: { txEdits: edits } }).sort(txOrder)
+    for (const k of [...pairs].sort()) {
+      const [key, symbol] = k.split('\n') as [string, string]
+      const q = booked.filter(t => t.account === key && t.symbol === symbol).reduce((s, t) => qtyAfter(s, t), 0)
+      if (q < -1e-9) negative.push({ key, symbol, quantity: Math.round(q * 1e8) / 1e8 })
+    }
+  }
+  const was = (c: JournalChange) => (c.before === null ? '' : rowHash(c.table, c.before))
+  const print = hash(stable({ id: e.id, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
+    pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative }))
+  return { remove, unlink, revert, pass, restore, stays, negative, print }
 }
 
 export interface UndoPreview {
@@ -154,13 +180,8 @@ export async function previewImportUndo(id: string): Promise<UndoPreview | null>
     snapshots: [...data.snapshots.filter(s => !snaps.has(s.account)), ...[...snaps.values()].filter((s): s is Snapshot => !!s)],
     prices: [...data.prices.filter(x => !prices.has(x.symbol)), ...[...prices.values()].filter((x): x is Price => !!x)] }
   const mb = await buildModel(db, data), ma = await buildModel(db, after)
-  // ilość po cofnięciu: zakupy minus sprzedaże pozostałych operacji – ostrzeżenie, gdy zostają sprzedaże bez pokrycia
-  const negative: UndoPreview['negative'] = []
   const names = new Map(data.accounts.map(a => [a.key, a.label]))
-  for (const [account, symbol] of [...new Set(p.remove.filter(t => t.type === 'BUY' && t.symbol).map(t => `${t.account}\n${t.symbol}`))].map(k => k.split('\n'))) {
-    const q = after.tx.filter(t => t.account === account && t.symbol === symbol).reduce((s, t) => s + (t.type === 'BUY' ? t.quantity : t.type === 'SELL' ? -t.quantity : 0), 0)
-    if (q < -1e-9) negative.push({ account: names.get(account) ?? account, symbol, quantity: q })
-  }
+  const negative: UndoPreview['negative'] = p.negative.map(n => ({ account: names.get(n.key) ?? n.key, symbol: n.symbol, quantity: n.quantity }))
   const row = (await importJournal()).find(x => x.id === id)!
   return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.length, restore: p.restore, stays: p.stays, negative,
     value: { before: valueOf(mb, today), after: valueOf(ma, today) },
