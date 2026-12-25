@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { confirmBackup, exportWithMark, getMeta, holdBackup, persistStorage, setMeta, sharedBackupStatus, verifyBackupFile } from '../db'
 import { OUTCOME_PL, fileDigest, saveFile, type PendingBackup, type SaveEnv, type SaveResult } from '../core/backupSave'
 import { BackupPasswordError, MIN_PASSWORD, decryptBackup, encryptBackup, envelopeProblem, type EncryptedBackup } from '../core/backupCrypto'
@@ -135,8 +135,9 @@ function PasswordDialog() {
   useEffect(() => { const f = () => { setPw(''); setPw2(''); setErr(null); setBusy(false); setShow(false); bump(n => n + 1) }; askListeners.add(f); return () => { askListeners.delete(f) } }, [])
   const a = asking
   // Esc zamyka okno. „Wstecz” też: okno dokłada własny wpis historii, więc cofnięcie zamyka je zamiast zmieniać zakładkę pod spodem
-  // (po zmianie zakładki podgląd przywracania nie miałby gdzie się pojawić).
-  useEffect(() => {
+  // (po zmianie zakładki podgląd przywracania nie miałby gdzie się pojawić). Wpis powstaje przed pokazaniem okna (useLayoutEffect):
+  // inaczej „Wstecz” tuż po jego pojawieniu się zmieniałoby zakładkę.
+  useLayoutEffect(() => {
     if (!a) return
     let own = true
     history.pushState({ ...(history.state ?? {}), passwordDialog: true }, '')
