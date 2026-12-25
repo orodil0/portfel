@@ -36,6 +36,8 @@ jobs:
       - name: Chromium do testów w przeglądarce
         timeout-minutes: 14
         run: |
+          # przerwana próba zostawia działający apt-get z blokadą dpkg – następna ma na niego poczekać, nie od razu padać
+          echo 'DPkg::Lock::Timeout "200";' | sudo tee /etc/apt/apt.conf.d/99lock-wait >/dev/null
           for attempt in 1 2 3; do
             if timeout 240 npx playwright install --with-deps chromium; then exit 0; fi
             echo "::warning::Instalacja Chromium nie powiodła się (próba $attempt z 3)"
