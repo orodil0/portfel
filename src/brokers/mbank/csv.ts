@@ -117,6 +117,27 @@ export function withheld(desc: string, amount: number): { rate: number; gross: n
   return { rate, gross, net, tax: ok ? r2(gross - amount) : 0 }
 }
 
+/** Ile dni przed dywidendą i po niej szukamy podatku dopisanego wcześniej ręcznie. */
+const MANUAL_TAX_DAYS = { before: 3, after: 60 }
+
+/**
+ * Podatek u źródła z opisu dywidendy dopisywany pierwszy raz, gdy na rachunku jest już inny podatek od tego samego papieru
+ * z okolic tej wypłaty (np. dopisany ręcznie, zanim import zaczął czytać stawkę): import nie wie, czy to ten sam podatek,
+ * więc zapisuje swoją parę i zgłasza sprawę do sprawdzenia. Podatki zapisane z opisów innych dywidend mBanku nie liczą się.
+ */
+export function manualTaxRemark(wht: Omit<Tx, 'account' | 'id'>, stored: Tx[]): ImportProblem | undefined {
+  const day = wht.date.slice(0, 10), at = Date.parse(day), same = (a?: string, b?: string) => !!a && !!b && a.toUpperCase() === b.toUpperCase()
+  const near = (t: Tx) => { const d = (Date.parse(t.date.slice(0, 10)) - at) / 86_400_000; return d >= -MANUAL_TAX_DAYS.before && d <= MANUAL_TAX_DAYS.after }
+  const other = stored.filter(t => t.type === 'WHT' && t.extId !== wht.extId && !(t.source === 'mbank' && t.extId?.endsWith(':wht'))
+    && (same(t.symbol, wht.symbol) || same(t.isin, wht.isin) || same(t.symbol, wht.isin)) && near(t))
+  if (!other.length) return undefined
+  const pl = (x: number) => Math.abs(x).toFixed(2).replace('.', ',')
+  const list = other.map(t => `${t.date.slice(0, 10)}: ${pl(t.amount)} ${t.currency}`).join('; ')
+  return { where: `dywidenda z ${day}`, date: wht.date, symbol: wht.symbol, amount: wht.amount, currency: wht.currency, level: 'warning',
+    raw: `${day} WHT ${wht.symbol ?? ''} ${wht.amount} ${wht.currency}`.replace(/\s+/g, ' '),
+    reason: `import dopisał podatek u źródła ${pl(wht.amount)} zł i uzupełnienie dywidendy do kwoty brutto, a na rachunku jest już podatek od tego papieru z okolic tej wypłaty (${list}). Jeśli to ten sam podatek, dopisany wcześniej ręcznie, usuń ręczny wpis razem z ręcznym uzupełnieniem dywidendy – inaczej podatek i dywidenda brutto liczą się podwójnie` }
+}
+
 /** Dywidendy ze starego formatu mają tylko ISIN – uzupełnij nazwę papieru z innych dywidend o tym samym ISIN. */
 export function fillDividendNames(tx: Tx[]) {
   const byIsin = new Map<string, string>()

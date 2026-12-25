@@ -224,7 +224,8 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       }
       const redirected = draft.routing === 'ask' && p.account !== p.r.account
       fresh.push({ ...p.r.tx, account: p.account, ...draft.stamp, extId: p.extId, imports: [jid], ...(redirected ? { origin: p.r.account, ...(batch ? { linked: batch } : {}) } : {}) } as Tx)
-      if (p.r.whenAdded) note(p.account, { ...p.r.whenAdded, extId: p.extId, raw: p.r.whenAdded.raw + (p.k > 1 ? ` (wystąpienie ${p.k})` : '') })
+      const remark = typeof p.r.whenAdded === 'function' ? p.r.whenAdded(onTargets.filter(t => t.account === p.account)) : p.r.whenAdded
+      if (remark) note(p.account, { ...remark, extId: p.extId, raw: remark.raw + (p.k > 1 ? ` (wystąpienie ${p.k})` : '') })
       perAccount.set(p.account, (perAccount.get(p.account) ?? 0) + 1)
     }
     // #73: rachunek w archiwum nie przyjmuje nowych operacji

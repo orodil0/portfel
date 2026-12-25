@@ -72,8 +72,11 @@ export interface DraftRow {
   tx: Omit<Tx, 'account' | 'id'>
   /** Numer wiersza w pliku – do komunikatów. */
   line?: number
-  /** Uwaga zapisywana w rejestrze tylko wtedy, gdy wiersz zostanie dopisany jako nowa operacja. */
-  whenAdded?: ImportProblem
+  /**
+   * Uwaga zapisywana w rejestrze tylko wtedy, gdy wiersz zostanie dopisany jako nowa operacja.
+   * Funkcja dostaje operacje zapisane na rachunku docelowym przed tym importem i może z uwagi zrezygnować.
+   */
+  whenAdded?: ImportProblem | ((stored: Tx[]) => ImportProblem | undefined)
 }
 
 /** Identyfikatory wiersza na rachunku docelowym. `legacy`, `deviceId`, `deviceLegacy` – starsze zapisy tego samego wiersza. */
