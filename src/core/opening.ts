@@ -48,6 +48,10 @@ export function gapsBefore(tx: Tx[], account: string, asOf: string) {
 const late = (t: Tx, asOf: string) => t.date > asOf && !t.handEdited && !t.edited
 const before = (iso: string) => new Date(Date.parse(iso) - 1000).toISOString()
 
+const SAME_DAY = 'podział akcji w dniu raportu'
+/** Dopiski do wpisu bilansu, gdy podział akcji ma tę samą datę co raport. */
+export const SAME_DAY_IN = `DO POTWIERDZENIA: ${SAME_DAY} – przyjęto, że raport już go uwzględnia; sprawdź liczbę sztuk`
+export const SAME_DAY_OUT = `DO POTWIERDZENIA: ${SAME_DAY}, po godzinie raportu – przyjęto, że raport go jeszcze nie uwzględnia; sprawdź liczbę sztuk`
 const GAP_NOTE = 'historia zaczyna się od sprzedaży'
 /** Dopisek do wpisu z ceną spoza raportu, któremu podział akcji zmienił liczbę sztuk. */
 export const SPLIT_CHECK = 'DO POTWIERDZENIA: podział akcji zmienił liczbę sztuk bilansu – sprawdź cenę za sztukę sprzed podziału'
@@ -58,12 +62,12 @@ export interface OpeningChanges { add: Tx[]; update: { id: number; changes: Part
  * Co trzeba zmienić w bilansie otwarcia rachunku, żeby historia + bilans dawały stan z raportu na chwilę raportu.
  * @param create false – tylko aktualizuj istniejący bilans (nie twórz nowego, gdy go nie ma).
  */
-export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningChanges {
+export function openingChanges(s: Snapshot, tx: Tx[], create: boolean, cut: string = s.asOf): OpeningChanges {
   const mine = tx.filter(t => t.account === s.account && isOpening(t))
   const out: OpeningChanges = { add: [], update: [], remove: [] }
   if (!create && mine.length === 0) return out
-  const { qty, cash } = ledgerAt(tx, s.account, s.asOf)
-  const gaps = gapsBefore(tx, s.account, s.asOf)
+  const { qty, cash } = ledgerAt(tx, s.account, cut)
+  const gaps = gapsBefore(tx, s.account, cut)
 
   // pożądany stan: papiery
   const want = new Map<string, { q: number; v: number; cost: number | null; c: string }>()
@@ -80,6 +84,16 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
    */
   const splitFactor = (symbol: string, from: string, to: string) => tx.reduce((f, t) =>
     (t.account === s.account && !isOpening(t) && t.type === 'SPLIT' && t.symbol === symbol && t.quantity > 0 && t.date > from && t.date <= to ? f * t.quantity : f), 1)
+  /** Podstawa ceny z tego raportu sięga do jego chwili w zegarze operacji. */
+  const upTo = (asOf: string) => (asOf === s.asOf ? cut : asOf)
+  /**
+   * Podział akcji w dniu raportu: z danych nie wynika, czy raport już go pokazuje. Przyjmujemy kolejność według godzin
+   * (podział nie późniejszy niż raport jest w raporcie) i oznaczamy wpis bilansu do sprawdzenia.
+   */
+  const sameDay = (symbol: string): string | null => {
+    const at = tx.filter(t => t.account === s.account && !isOpening(t) && t.type === 'SPLIT' && t.symbol === symbol && t.quantity > 0 && t.date.slice(0, 10) === cut.slice(0, 10))
+    return !at.length ? null : at.some(t => t.date > cut) ? SAME_DAY_OUT : SAME_DAY_IN
+  }
   for (const [symbol, a] of want) {
     const need = a.q - (qty.get(symbol) ?? 0)
     const gap = gaps.get(symbol)
@@ -92,7 +106,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
       else if (late(keep, s.asOf)) ch.date = s.asOf
-      const units = need / splitFactor(symbol, ch.date ?? keep.date, s.asOf)
+      const units = need / splitFactor(symbol, ch.date ?? keep.date, cut)
       if (Math.abs(keep.quantity - units) > EPS) ch.quantity = units
       // Cena wpisu z raportu jest ceną sztuki w jednostkach TAMTEGO raportu; wpis leżący przed podziałem akcji ma mieć cenę sztuki
       // sprzed podziału (koszt całości bez zmian). Podstawa ceny jest zapisana we wpisie (`priced`), więc nic nie zgadujemy:
@@ -107,10 +121,12 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       const own = keep.priced && near(keep.price, keep.priced.unit * (keep.priced.by ?? 1)) ? keep.priced : null
       const basis = keep.handEdited || keep.edited ? null : keep.priced ? own : legacy
       if (basis) {
-        const by = splitFactor(symbol, date, basis.asOf), price = basis.unit * by
+        const by = splitFactor(symbol, date, upTo(basis.asOf)), price = basis.unit * by
         if (!near(keep.price, price)) ch.price = price
         if ((basis.by ?? 1) !== by || (!keep.priced && ch.date !== undefined)) ch.priced = { unit: basis.unit, asOf: basis.asOf, ...(by !== 1 ? { by } : {}) }
-      } else if (splitFactor(symbol, date, s.asOf) !== 1 && ch.quantity !== undefined && !keep.note?.includes(SPLIT_CHECK)) ch.note = `${keep.note ? `${keep.note}; ` : ''}${SPLIT_CHECK}`
+      } else if (splitFactor(symbol, date, cut) !== 1 && ch.quantity !== undefined && !keep.note?.includes(SPLIT_CHECK)) ch.note = `${keep.note ? `${keep.note}; ` : ''}${SPLIT_CHECK}`
+      const day = sameDay(symbol), noted = ch.note ?? keep.note
+      if (day && !noted?.includes(SAME_DAY)) ch.note = `${noted ? `${noted}; ` : ''}${day}`
       // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
       if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
@@ -119,13 +135,13 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       const bond = a.cost === null && a.c === 'PLN' ? bondInfo(symbol) : null
       const bondDate = bond && new Date(`${bond.bought}T12:00:00Z`).toISOString()
       const date = gap ? before(gap) : bondDate && bondDate < s.asOf ? bondDate : s.asOf
-      const factor = splitFactor(symbol, date, s.asOf), unit = bond ? BOND_NOMINAL : (a.cost ?? a.v) / a.q
+      const factor = splitFactor(symbol, date, cut), unit = bond ? BOND_NOMINAL : (a.cost ?? a.v) / a.q
       // koszt z raportu jest w zł: przenosimy go do historii w zł, bez drugiego przeliczenia po kursie waluty wyceny (#55)
       out.add.push({ account: s.account, date, type: 'BUY', symbol, name: symbol, quantity: need / factor, price: unit * factor, priced: { unit, asOf: s.asOf, ...(factor !== 1 ? { by: factor } : {}) },
         currency: a.cost !== null ? 'PLN' : a.c, fee: 0, amount: 0, source: 'opening', extId: openingId(s.account, symbol),
-        note: gap ? `bilans otwarcia – ${GAP_NOTE} bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt`
+        note: (gap ? `bilans otwarcia – ${GAP_NOTE} bez zakupu: DO POTWIERDZENIA stan początkowy, data i koszt`
           : bond ? 'bilans otwarcia z raportu – obligacja: koszt 100 zł za sztukę, data zakupu z nazwy serii'
-          : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu' })
+          : a.cost === null ? 'bilans otwarcia z raportu – KOSZT = WYCENA, popraw cenę i datę zakupu' : 'bilans otwarcia z raportu') + (sameDay(symbol) ? `; ${sameDay(symbol)}` : '') })
     }
   }
 

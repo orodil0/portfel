@@ -4,7 +4,7 @@
  * importu czytają operacje i raporty wyłącznie tędy – miejsce, które by to pominęło, pokazałoby stary, połączony wynik.
  * Czysta logika, bez bazy.
  */
-import { bookTx } from './bookDay'
+import { bookTx, reportCut } from './bookDay'
 import { openingChanges, type OpeningChanges } from './opening'
 import { safeEdit } from './validate'
 import { paperSnapshots, paperTx, storedOpening, type SymbolSplits } from './symbolSplit'
@@ -29,4 +29,4 @@ export const reports = (snapshots: Snapshot[], r: Pick<Reading, 'symbolSplits'>)
  * są zapisywane pod symbolem z pliku (patrz `storedOpening`).
  */
 export const openingFor = (snap: Snapshot, booked: Tx[], create: boolean, r: Pick<Reading, 'symbolSplits'>): OpeningChanges =>
-  storedOpening(openingChanges(reports([snap], r)[0]!, booked, create), splitsOf(r))
+  storedOpening(openingChanges(reports([snap], r)[0]!, booked, create, reportCut(snap)), splitsOf(r))
