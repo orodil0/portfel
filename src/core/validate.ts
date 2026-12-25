@@ -92,7 +92,7 @@ export function editProblems(e: unknown): string[] {
   if (typeof e !== 'object' || e === null || Array.isArray(e)) return ['korekta nie jest obiektem']
   const out: string[] = []
   for (const [k, v] of Object.entries(e)) {
-    if (!editOk[k]) out.push(`niedozwolone pole ${k}`)
+    if (!Object.hasOwn(editOk, k)) out.push(`niedozwolone pole ${k}`)
     else if (!editOk[k](v)) out.push(`błędna wartość pola ${k}`)
   }
   return out
@@ -100,7 +100,7 @@ export function editProblems(e: unknown): string[] {
 /** Korekta ograniczona do poprawnych pól – model nigdy nie nakłada wartości, która zepsułaby wyliczenie. */
 export function safeEdit<T extends object>(e: T): Partial<T> {
   if (typeof e !== 'object' || e === null) return {}
-  return Object.fromEntries(Object.entries(e).filter(([k, v]) => editOk[k]?.(v))) as Partial<T>
+  return Object.fromEntries(Object.entries(e).filter(([k, v]) => Object.hasOwn(editOk, k) && editOk[k]!(v))) as Partial<T>
 }
 
 /** ISO (UTC) → wartość pola datetime-local w strefie urządzenia. */
