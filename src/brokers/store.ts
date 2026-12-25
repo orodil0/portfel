@@ -5,7 +5,7 @@ import { openingChanges } from '../core/opening'
 import { bookTx } from '../core/bookDay'
 import { safeEdit } from '../core/validate'
 import { rowProposal } from '../core/issues'
-import type { ShadowRow } from '../core/importJournal'
+import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
 import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
 
 /** Zapis do bazy wspólny dla modułów domów maklerskich. */
@@ -36,11 +36,19 @@ export async function assertNotArchived(account: string, fresh: number) {
 /** Zakres uzgodnienia, które faktycznie się odbyło: tylko w nim wolno zamknąć różnicę, której już nie ma (#10, #53). */
 export interface MismatchScope { account: string; positions: boolean; cash: boolean }
 const AUTO_FIXED = 'uzgodnione z raportem'
+/** Początek wpisu w historii sprawy zamkniętej przez „Cofnij import”; taka sprawa wykryta ponownie znów się otwiera. */
+export const UNDONE_FIXED = 'nieaktualne:'
 
 export async function recordIssues(file: string, broker: string, account: string | undefined, probs: ImportProblem[], mismatchScope?: MismatchScope, cover: Cover | null = null, kind?: string) {
   const at = new Date().toISOString()
   // #240: sprawa „cały plik” ma w kluczu odcisk zawartości – inny błędny plik o tej samej nazwie to osobna sprawa z własną decyzją
   const key = (p: ImportProblem) => p.level === 'mismatch' ? `m:${account}:${p.symbol ?? 'gotówka'}` : `r:${broker}:${account ?? file}:${hash(p.raw)}${p.print ? `:${p.print}` : ''}${p.opId ? `:${p.opId}` : ''}`
+  const report = mismatchScope ? (await db.snapshots.get(mismatchScope.account))?.asOf : undefined
+  // uwaga „to już jest zapisane” dotyczy innych plików – wcześniejszy import tego samego pliku się nie liczy
+  if (probs.some(p => p.about)) {
+    const files = new Map((await getMeta<{ entries: { id: string; file: string }[] }>(JOURNAL_KEY, { entries: [] })).entries.map(e => [e.id, e.file]))
+    probs = probs.map(p => (p.about ? { ...p, about: p.about.filter(id => files.get(id) !== file) } : p))
+  }
   await db.transaction('rw', db.issues, async () => {
     const keys = new Set<string>()
     for (const p of probs) {
@@ -62,10 +70,10 @@ export async function recordIssues(file: string, broker: string, account: string
       const changed = old && (old.raw !== p.raw || old.reason !== p.reason)
       // różnica zamknięta automatycznie, a wykryta ponownie, wraca do otwartych; decyzje użytkownika (poprawione/pominięte) zostają
       // #230: to samo dotyczy błędu wiersza albo całego pliku zamkniętego samoczynnie przez ponowny import
-      const autoClosed = !!old && ((old.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)) || closedByReimport(old))
+      const autoClosed = !!old && ((old.status === 'fixed' && p.level === 'mismatch' && !!old.history?.at(-1)?.why.startsWith(AUTO_FIXED)) || closedByReimport(old) || (old.status === 'fixed' && !!old.history?.at(-1)?.why.startsWith(UNDONE_FIXED) && p.about?.length !== 0))
       const status = old && !changed && !autoClosed ? old.status : 'open'
       const history = [...(old?.history ?? []), ...(!old || old.status !== status ? [{ at, status, why: old ? `ponownie wykryte w ${file}` : `wykryte w ${file}` }] : [])]
-      const row: ImportIssue = { ...p, proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(maybe ? { maybe } : {}), ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
+      const row: ImportIssue = { ...p, ...(p.level === 'mismatch' && report ? { report } : {}), proposal: rowProposal(p, file), key: k, file, broker, account, at, status, fixTxId: old?.fixTxId, ...(maybe ? { maybe } : {}), ...(old?.manual && status === 'fixed' ? { manual: true } : {}), history }
       if (old) await db.issues.put({ ...row, id: old.id }); else await db.issues.add(row)
     }
     // 05/#230: błąd wiersza, którego ponowny import pliku o tej nazwie na tym rachunku już nie zgłasza, zamyka się sam – o ile plik obejmuje datę wiersza
@@ -127,7 +135,7 @@ function fillCosts(into: Snapshot, from: Snapshot) {
     }
     if (p.cost !== null) continue
     const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
-    if (q) p.cost = q.cost
+    if (q) { p.cost = q.cost; p.costCarried = true }
   }
 }
 

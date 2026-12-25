@@ -19,10 +19,11 @@ import { undoneAfter, type UndoneMap } from './core/undone'
 import { UNDONE_KEY } from './importLink'
 import { performance } from './core/performance'
 import { accountState } from './core/accountState'
-import { TX_PL, type Account, type Price, type Snapshot, type Tx } from './core/types'
+import { TX_PL, type Account, type ImportIssue, type Price, type Snapshot, type SnapshotPos, type Tx } from './core/types'
 import { hash } from './brokers/hash'
 import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
+import { UNDONE_FIXED } from './brokers/store'
 import { ECHO_TABLES } from './core/importJournal'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
@@ -81,11 +82,17 @@ interface Plan {
   stays: string[]
   /** Papiery, których ilość po cofnięciu byłaby ujemna (liczone z operacji po korektach, z podziałami i scaleniami). */
   negative: { key: string; symbol: string; quantity: number }[]
+  /** Otwarte sprawy w „Do poprawy”, które tracą sens. */
+  stale: ImportIssue[]
+  /** Raporty z kosztem przejętym z tego importu – już bez niego. */
+  costs: Snapshot[]
   print: string
 }
 
 /** Pozostałe importy, które nadal da się cofnąć (zmianę przejmuje ten, który zapisał wiersz po cofanym imporcie). */
 const liveOf = (j: { entries: JournalEntry[] }, e: JournalEntry) => j.entries.filter(l => l !== e && !l.undone)
+/** Importy już cofnięte. */
+const undoneIn = (j: { entries: JournalEntry[] }) => new Set(j.entries.filter(l => l.undone).map(l => l.id))
 const newerOf = (j: { entries: JournalEntry[] }, e: JournalEntry) => new Set(j.entries.slice(j.entries.indexOf(e) + 1))
 /** CSV: identyfikator to skrót treści wiersza z rachunkiem – gdy nie pasuje do wpisu, wpis zmieniono po imporcie. */
 const changedCsv = (t: Tx) => {
@@ -94,7 +101,7 @@ const changedCsv = (t: Tx) => {
 }
 
 /** Plan cofnięcia na bieżącym stanie bazy. */
-async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalEntry>, keep?: number[]): Promise<Plan> {
+async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalEntry>, undone: Set<string>, keep?: number[]): Promise<Plan> {
   const pass: Plan['pass'] = [], take: Plan['take'] = []
   const later = live.filter(l => l.changes)
   const hashOf = (t: JournalTable, v: unknown) => (v === null || v === undefined ? '' : rowHash(t, v))
@@ -224,6 +231,37 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       if (q < -1e-9) negative.push({ key, symbol, quantity: Math.round(q * 1e8) / 1e8 })
     }
   }
+  // koszt nabycia przejęty z raportu z tego pliku znika, chyba że inny wczytany plik podaje ten sam
+  const costs: Snapshot[] = []
+  const same = (a: [string, number, number], p: SnapshotPos) => a[0] === p.symbol && Math.abs(a[1] - p.quantity) < 1e-9 && a[2] === p.cost
+  for (const account of e.accounts) {
+    const back = revert.find(c => c.table === 'snapshots' && c.key === account)
+    const cur = await db.snapshots.get(account)
+    const snap = back ? back.before as Snapshot | null : cur
+    if (!snap) continue
+    const stated = (p: SnapshotPos) => live.some(l => l.accounts.includes(account) && l.costs?.some(a => same(a, p)))
+    const gone: string[] = []
+    let touched = false
+    const positions = snap.positions.map(p => {
+      if (p.costCarried && e.costs?.some(a => same(a, p)) && !stated(p)) { gone.push(p.symbol); touched = true; const { costCarried: _c, ...rest } = p; return { ...rest, cost: null } }
+      // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt podaje też inny wczytany raport
+      const had = p.cost === null ? cur?.positions.find(q => q.symbol === p.symbol && q.costCarried && Math.abs(q.quantity - p.quantity) < 1e-9 && stated(q)) : undefined
+      if (had) { touched = true; return { ...p, cost: had.cost, costCarried: true } }
+      return p
+    })
+    if (touched) costs.push({ ...snap, positions })
+    if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
+  }
+  // „Do poprawy”: otwarte sprawy, które po cofnięciu nie mają już podstawy. Decyzji użytkownika nie ruszamy.
+  const dropped = new Set(revert.filter(c => c.table === 'issues').map(c => c.key as number))
+  const reportAfter = async (account: string) => { const back = revert.find(c => c.table === 'snapshots' && c.key === account); return back ? (back.before as Snapshot | null)?.asOf : (await db.snapshots.get(account))?.asOf }
+  const stale: ImportIssue[] = []
+  for (const i of (await db.issues.where('status').equals('open').toArray()).sort((a, b) => a.id! - b.id!)) {
+    if (dropped.has(i.id!)) continue
+    if (i.level === 'mismatch') { if (i.report && i.account && (e.accounts.includes(i.account) || mine.some(t => t.account === i.account)) && (await reportAfter(i.account)) !== i.report) stale.push(i) }
+    else if (i.by === e.id || (!!i.about?.length && i.about.includes(e.id) && i.about.every(x => x === e.id || undone.has(x)))) stale.push(i)
+  }
+  if (stale.length) restore.push(`sprawy w „Do poprawy” zamknięte jako nieaktualne: ${stale.length}`)
   // spis walorów: cofnięcie zdejmuje potwierdzenia tego importu (po identyfikatorze, niezależnie od `revert`)
   const facts = confirmedBy(await readRegistry(), e.id)
   if (facts.gone) restore.push(`ISIN, rynek i waluta zapamiętane z tego pliku: ${facts.gone}`)
@@ -236,8 +274,8 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   const was = (c: JournalChange) => (c.before === null ? '' : rowHash(c.table, c.before))
   const print = hash(stable({ id: e.id, facts, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
     pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative,
-    edited: edited.map(t => [t.id, rowHash('tx', t)]), fixes, spared: spared.map(t => [t.id, rowHash('tx', t)]), take: take.map(x => [x.from, x.change.table, x.change.key, x.change.after]), balances: balances.map(b => [b.account, b.kept.map(t => [t.id, rowHash('tx', t)]), b.changes, b.imports]) }))
-  return { remove, unlink, edited, check, spared, take, accounts, revert, pass, balances, restore, stays, negative, print }
+    edited: edited.map(t => [t.id, rowHash('tx', t)]), fixes, spared: spared.map(t => [t.id, rowHash('tx', t)]), stale: stale.map(x => [x.id, x.reason]), costs, take: take.map(x => [x.from, x.change.table, x.change.key, x.change.after]), balances: balances.map(b => [b.account, b.kept.map(t => [t.id, rowHash('tx', t)]), b.changes, b.imports]) }))
+  return { stale, costs, remove, unlink, edited, check, spared, take, accounts, revert, pass, balances, restore, stays, negative, print }
 }
 
 export interface UndoPreview {
@@ -270,7 +308,7 @@ const stateText = (m: Awaited<ReturnType<typeof buildModel>>, key: string) => {
 export async function previewImportUndo(id: string, keep?: number[]): Promise<UndoPreview | null> {
   const j = await readJournal(), e = j.entries.find(x => x.id === id)
   if (!e || !e.changes || e.undone) return null
-  const p = await planOf(e, liveOf(j, e), newerOf(j, e), keep)
+  const p = await planOf(e, liveOf(j, e), newerOf(j, e), undoneIn(j), keep)
   const edits = await getMeta<Record<string, unknown>>('txEdits', {})
   const data = await readModelData(), today = new Date().toISOString()
   const gone = new Set(p.remove.map(t => t.id!))
@@ -283,7 +321,7 @@ export async function previewImportUndo(id: string, keep?: number[]): Promise<Un
   const after: ModelData = { ...data,
     tx: [...data.tx.filter(t => !gone.has(t.id!) && !balGone.has(t.id!)).map(t => txBack.get(t.id!) ?? t).map(t => (balNew.has(t.id!) ? { ...t, ...balNew.get(t.id!) } : t)), ...bal.flatMap(c => c.add)],
     accounts: data.accounts.filter(a => !dropped.has(a.key)),
-    snapshots: [...data.snapshots.filter(s => !snaps.has(s.account)), ...[...snaps.values()].filter((s): s is Snapshot => !!s)],
+    snapshots: [...data.snapshots.filter(s => !snaps.has(s.account)), ...[...snaps.values()].filter((s): s is Snapshot => !!s)].map(s => p.costs.find(c => c.account === s.account) ?? s),
     prices: [...data.prices.filter(x => !prices.has(x.symbol)), ...[...prices.values()].filter((x): x is Price => !!x)] }
   const mb = await buildModel(db, data), ma = await buildModel(db, after)
   const names = new Map(data.accounts.map(a => [a.key, a.label]))
@@ -305,7 +343,7 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
   await db.transaction('rw', [db.tx, db.accounts, db.snapshots, db.prices, db.valuations, db.issues, db.meta], async () => {
     const j = await readJournal(), e = j.entries.find(x => x.id === id)
     if (!e || !e.changes || e.undone) throw new ImportUndoChanged(true)
-    const p = await planOf(e, liveOf(j, e), newerOf(j, e), keep)
+    const p = await planOf(e, liveOf(j, e), newerOf(j, e), undoneIn(j), keep)
     if (p.print !== print) throw new ImportUndoChanged()
     await db.tx.bulkDelete(p.remove.map(t => t.id!))
     const stay = [...p.unlink, ...p.edited, ...p.spared]
@@ -332,6 +370,14 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
       for (const t of left) undone = { ...undone, [t.origin!]: undoneAfter(undone[t.origin!], t.account) }
       await setMeta(UNDONE_KEY, undone)
     }
+    // wiersze poprawione przez cofnięcie: późniejsze importy, które je zapisały, mają je nadal uznawać za swoje
+    const rewritten: { table: JournalTable; key: unknown; was: string; now: string }[] = []
+    for (const s of p.costs) { const cur = await db.snapshots.get(s.account); if (!cur) continue
+      await db.snapshots.put(s); rewritten.push({ table: 'snapshots', key: s.account, was: rowHash('snapshots', cur), now: rowHash('snapshots', s) }) }
+    const at = new Date().toISOString()
+    for (const i of p.stale) { const cur = await db.issues.get(i.id!); if (!cur || cur.status !== 'open') continue
+      const next: ImportIssue = { ...cur, status: 'fixed', history: [...(cur.history ?? []), { at, status: 'fixed', why: `${UNDONE_FIXED} import ${e.file} cofnięto` }] }
+      await db.issues.put(next); rewritten.push({ table: 'issues', key: i.id, was: rowHash('issues', cur), now: rowHash('issues', next) }) }
     await writeRegistry(keepImports(await readRegistry(), x => x !== id))
     const entries = j.entries.map(x => {
       if (x.id === id) { const { changes: _c, echo: _e, shadow: _s, ...rest } = x; return { ...rest, undone: new Date().toISOString() } }
@@ -349,6 +395,11 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
       const moved = (t: JournalTable, k: unknown, list: { change: JournalChange }[]) => list.some(h => h.change.table === t && stable(h.change.key) === stable(k))
       return { ...x, changes, ...(x.echo ? { echo: x.echo.filter(([t, k]) => !moved(t, k, got)) } : {}), ...(x.shadow ? { shadow: x.shadow.filter(s => !moved(s.table, s.key, taken)) } : {}) }
     })
+    for (const r of rewritten) for (const x of entries as JournalEntry[]) {
+      const mine = (t: JournalTable, k: unknown) => t === r.table && stable(k) === stable(r.key)
+      if (x.changes) x.changes = x.changes.map(c => (mine(c.table, c.key) && c.after === r.was ? { ...c, after: r.now } : c))
+      if (x.echo) x.echo = x.echo.map(c => (mine(c[0], c[1]) && c[2] === r.was ? [c[0], c[1], r.now] : c))
+    }
     await setMeta(JOURNAL_KEY, { seq: j.seq, entries })
     out = { removed: p.remove.length, kept: p.unlink.filter(t => t.source !== 'opening').length }
   })

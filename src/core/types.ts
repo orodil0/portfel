@@ -64,6 +64,8 @@ export interface SnapshotPos {
   category?: string; maturity?: string; section?: string
   /** `isin` przeniesiony z innego raportu tego rachunku – ten raport go nie podawał (spis walorów go nie liczy). */
   isinCarried?: boolean
+  /** `cost` przejęty z innego raportu tego rachunku – cofnięcie raportu, który go podał, go usuwa. */
+  costCarried?: boolean
   /** Ręczny wpis bez ceny – wartość nieznana (nie 0). */
   noPrice?: boolean
 }
@@ -125,6 +127,12 @@ export interface ImportProblem {
   extId?: string
   /** #269: identyfikator operacji u brokera, gdy sam wiersz nie odróżnia dwóch spraw. */
   opId?: string
+  /** Import (dziennik), który sprawę zgłosił. */
+  by?: string
+  /** Importy, których wpisów dotyczy uwaga („taki sam wiersz był już w pliku…”). */
+  about?: string[]
+  /** Różnica z raportem: chwila raportu, z którym porównano. */
+  report?: string
   /** Proponowana operacja korygująca – dodawana dopiero po ręcznej akceptacji użytkownika. */
   proposal?: Omit<Tx, 'id' | 'account'> & { label: string }
 }
