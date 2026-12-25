@@ -16,7 +16,7 @@ import { buildModel, editTx, readModelData, type ModelData } from './model'
 import { qtyAfter, txOrder } from './core/lots'
 import { performance } from './core/performance'
 import { accountState } from './core/accountState'
-import type { Account, Price, Snapshot, Tx } from './core/types'
+import { TX_PL, type Account, type Price, type Snapshot, type Tx } from './core/types'
 import { hash } from './brokers/hash'
 import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
@@ -49,6 +49,10 @@ interface Plan {
   remove: Tx[]
   /** Operacje, które zostają, bo jest także w innym imporcie – tracą tylko znacznik tego importu. */
   unlink: Tx[]
+  /** #267: zmienione ręcznie – zostają. */
+  edited: Tx[]
+  /** Rachunki, których dotyczy plan: z chwili importu i te, na których operacje są dziś. */
+  accounts: string[]
   /** Wiersze przywracane do stanu sprzed importu. */
   revert: JournalChange[]
   /** Zmiany, których nie da się cofnąć teraz, bo wiersz zmienił potem inny import: przechodzą na niego – cofnięcie tamtego importu przywróci stan sprzed obu. */
@@ -69,7 +73,9 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   const hashOf = (t: JournalTable, v: unknown) => (v === null || v === undefined ? '' : rowHash(t, v))
   const heir = (c: JournalChange) => later.find(l => l.changes?.some(x => x.table === c.table && stable(x.key) === stable(c.key) && hashOf(c.table, x.before) === c.after))
   const mine = await db.tx.filter(t => !!t.imports?.includes(e.id)).toArray()
-  const remove = mine.filter(t => t.imports!.length === 1), unlink = mine.filter(t => t.imports!.length > 1)
+  // #267: operacja zmieniona ręcznie zostaje – traci tylko znacznik tego importu
+  const only = mine.filter(t => t.imports!.length === 1)
+  const remove = only.filter(t => !t.handEdited), edited = only.filter(t => t.handEdited), unlink = mine.filter(t => t.imports!.length > 1)
   const gone = new Set(remove.map(t => t.id!))
   const revert: JournalChange[] = [], created: JournalChange[] = []
   const count: Partial<Record<JournalTable, number>> = {}, kept: Partial<Record<JournalTable, number>> = {}
@@ -116,6 +122,10 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   if (kept.accounts) stays.push('rachunek: zmieniony po tym imporcie')
   if (kept.tx) stays.push(`wpisy zmienione później: ${kept.tx}`)
   if (unlink.length) stays.push(`${plural(unlink.length, 'operacja zostaje', 'operacje zostają', 'operacji zostaje')}, bo jest także w innym imporcie`)
+  if (edited.length) {
+    const names = new Map((await db.accounts.toArray()).map(a => [a.key, a.label]))
+    for (const t of edited) stays.push(`zmieniona ręcznie, zostaje: ${t.date.slice(0, 10)} ${TX_PL[t.type]}${t.symbol ? ` ${t.symbol}` : ''}${t.quantity ? ` ${t.quantity} szt.` : t.amount ? ` ${t.amount} ${t.currency}` : ''} · „${names.get(t.account) ?? t.account}”`)
+  }
   // skutek dla ilości: wszystkie papiery, których dotyczy usuwana albo przywracana operacja (także sam podział), liczone na operacjach,
   // które zostaną – po korektach, w kolejności księgowania. Wynik wchodzi do odcisku: operacja dopisana po podglądzie unieważnia zgodę.
   const txBack = new Map(revert.filter(c => c.table === 'tx' && c.before).map(c => [c.key as number, c.before as Tx]))
@@ -136,10 +146,17 @@ async function planOf(e: JournalEntry, later: JournalEntry[]): Promise<Plan> {
   // spis walorów: cofnięcie zdejmuje potwierdzenia tego importu (po identyfikatorze, niezależnie od `revert`)
   const facts = confirmedBy(await readRegistry(), e.id)
   if (facts.gone) restore.push(`ISIN, rynek i waluta zapamiętane z tego pliku: ${facts.gone}`)
+  // bieżące rachunki operacji planu – wpis mógł zostać przeniesiony po imporcie
+  const accounts = [...new Set([...e.accounts, ...mine.map(t => t.account)])]
+  // #270: korekty (txEdits) operacji objętych planem należą do tego, co użytkownik zatwierdza
+  const corrections = await getMeta<Record<string, unknown>>('txEdits', {})
+  const touched = [...mine, ...await db.tx.bulkGet(revert.filter(c => c.table === 'tx').map(c => c.key as number))]
+  const fixes = touched.flatMap(t => (t?.extId && corrections[t.extId] ? [[t.id, corrections[t.extId]]] : []))
   const was = (c: JournalChange) => (c.before === null ? '' : rowHash(c.table, c.before))
   const print = hash(stable({ id: e.id, facts, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
-    pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative }))
-  return { remove, unlink, revert, pass, restore, stays, negative, print }
+    pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative,
+    edited: edited.map(t => [t.id, rowHash('tx', t)]), fixes }))
+  return { remove, unlink, edited, accounts, revert, pass, restore, stays, negative, print }
 }
 
 export interface UndoPreview {
@@ -190,7 +207,7 @@ export async function previewImportUndo(id: string): Promise<UndoPreview | null>
   const row = (await importJournal()).find(x => x.id === id)!
   return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.length, restore: p.restore, stays: p.stays, negative,
     value: { before: valueOf(mb, today), after: valueOf(ma, today) },
-    accounts: e.accounts.map(key => ({ key, label: names.get(key) ?? key, before: stateText(mb, key), after: stateText(ma, key) })), print: p.print }
+    accounts: p.accounts.map(key => ({ key, label: names.get(key) ?? key, before: stateText(mb, key), after: stateText(ma, key) })), print: p.print }
 }
 
 /**
@@ -205,7 +222,8 @@ export async function undoImport(id: string, print: string): Promise<{ removed: 
     const p = await planOf(e, laterOf(j, e))
     if (p.print !== print) throw new ImportUndoChanged()
     await db.tx.bulkDelete(p.remove.map(t => t.id!))
-    if (p.unlink.length) await db.tx.bulkPut(p.unlink.map(t => ({ ...t, imports: t.imports!.filter(x => x !== id) })))
+    const stay = [...p.unlink, ...p.edited]
+    if (stay.length) await db.tx.bulkPut(stay.map(t => ({ ...t, imports: t.imports!.filter(x => x !== id) })))
     for (const c of p.revert) {
       const t = table(c.table)
       if (c.table === 'meta') { if (c.before === null) await t.delete(c.key as string); else await setMeta(c.key as string, c.before); continue }

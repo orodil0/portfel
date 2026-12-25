@@ -1,5 +1,5 @@
 /** Etap 4 importu w przeglądarce: lista importów, podgląd i „Cofnij import” – na telefonie (390 px) i na komputerze. */
-import { test, expect, start, state, importFiles } from './helpers'
+import { test, expect, start, state, importFiles, tab } from './helpers'
 
 const MBANK = (rows: string[]) => 'mBank S.A.\n\neMAKLER - Historia transakcji\n\n#Imię i nazwisko\nJan Testowy\n\n#Nr rachunku mBM\n11112222\n\n#Data od\n01.01.2024\n#Data do\n31.12.2024\n\n'
   + ['Czas transakcji;Papier;Giełda;K/S;Liczba;Kurs;Waluta;Prowizja;Waluta;Wartość;Waluta', ...rows, ''].join('\n')
@@ -66,3 +66,24 @@ for (const [name, viewport] of [['telefon', { width: 390, height: 844 }], ['komp
     })
   })
 }
+
+test('#266: zapis notatki z formularza otwartego przed drugim importem nie gubi jego potwierdzenia', async ({ page }) => {
+  await start(page, {})
+  await importFiles(page, [{ name: 'a.csv', text: MBANK([BUY]) }])
+  await expect.poll(async () => (await state(page)).tx.length).toBe(1)
+  await tab(page, /Transakcje/)
+  await page.getByRole('button', { name: /Edytuj: Kupno/ }).click()
+  // drugi import (inna karta) potwierdza tę samą operację, gdy formularz jest otwarty
+  await page.evaluate(() => new Promise<void>((res, rej) => {
+    const rq = indexedDB.open('portfel')
+    rq.onsuccess = () => {
+      const d = rq.result, t = d.transaction('tx', 'readwrite'), s = t.objectStore('tx'), all = s.getAll()
+      all.onsuccess = () => { for (const row of all.result) s.put({ ...row, imports: [...row.imports, 'i9-drugi'] }) }
+      t.oncomplete = () => { d.close(); res() }; t.onerror = () => rej(t.error)
+    }
+  }))
+  await page.getByLabel('Notatka').fill('opis')
+  await page.getByRole('button', { name: 'Zapisz', exact: true }).click()
+  await expect.poll(async () => (await state(page)).tx[0]).toMatchObject({ note: 'opis', handEdited: true })
+  expect((await state(page)).tx[0]!.imports).toHaveLength(2)
+})

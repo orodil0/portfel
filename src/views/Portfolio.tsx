@@ -1,4 +1,5 @@
 import { withoutPrices } from '../core/dataGaps'
+import { handMark } from '../core/validate'
 import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
 import { AssetIdsCard } from '../ui/AssetIds'
@@ -417,7 +418,7 @@ function TxEditRow({ t }: { t: Tx }) {
     if (t.source === 'xtb' && t.extId) {
       const all = await getMeta<Record<string, TxEdit>>('txEdits', {})
       await setMeta('txEdits', { ...all, [t.extId]: { ...all[t.extId], ...ch } })
-    } else await db.tx.update(t.id!, ch)
+    } else await db.tx.update(t.id!, { ...ch, ...handMark(t) })
     setMsg('Zapisano')
   }
   const undo = async () => { const all = await getMeta<Record<string, TxEdit>>('txEdits', {}); delete all[t.extId!]; await setMeta('txEdits', all) }
