@@ -87,3 +87,31 @@ test('#266: zapis notatki z formularza otwartego przed drugim importem nie gubi 
   await expect.poll(async () => (await state(page)).tx[0]).toMatchObject({ note: 'opis', handEdited: true })
   expect((await state(page)).tx[0]!.imports).toHaveLength(2)
 })
+
+test('#267: import sprzed oznaczania edycji pokazuje listę operacji; zaznaczona zostaje po cofnięciu', async ({ page }) => {
+  await start(page, {})
+  await importFiles(page, [{ name: 'a.csv', text: MBANK([BUY, BUY2]) }])
+  await expect.poll(async () => (await state(page)).tx.length).toBe(2)
+  // dziennik jak ze starszej wersji: bez znacznika
+  await page.evaluate(() => new Promise<void>((res, rej) => {
+    const rq = indexedDB.open('portfel')
+    rq.onsuccess = () => {
+      const d = rq.result, t = d.transaction('meta', 'readwrite'), s = t.objectStore('meta'), g = s.get('importJournal')
+      g.onsuccess = () => { const row = g.result; for (const e of row.value.entries) delete e.marked; s.put(row) }
+      t.oncomplete = () => { d.close(); res() }; t.onerror = () => rej(t.error)
+    }
+  }))
+  await page.setViewportSize({ width: 390, height: 844 })
+  const list = page.locator('#dziennik-importow')
+  await list.locator('summary').first().click()
+  const row = list.locator('[data-import]').filter({ hasText: 'a.csv' })
+  await row.getByRole('button', { name: 'Cofnij import…' }).click()
+  const check = row.locator('[data-import-check]')
+  await expect(check).toContainText('nie oznaczała ręcznych zmian')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await check.getByRole('checkbox').first().check()
+  await expect(row.locator('[data-import-preview]').first()).toContainText('Cofnięcie usunie 1 operację')
+  await row.locator('[data-import-undo]').click()
+  await expect(list.getByRole('status')).toContainText('usunięto 1 operacji')
+  expect((await state(page)).tx).toHaveLength(1)
+})

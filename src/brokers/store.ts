@@ -5,6 +5,7 @@ import { openingChanges } from '../core/opening'
 import { bookTx } from '../core/bookDay'
 import { safeEdit } from '../core/validate'
 import { rowProposal } from '../core/issues'
+import type { ShadowRow } from '../core/importJournal'
 import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
 
 /** Zapis do bazy wspólny dla modułów domów maklerskich. */
@@ -82,28 +83,40 @@ export async function recordIssues(file: string, broker: string, account: string
 export { issuesNote } from './notes'
 
 /** Bieżąca cena z raportu brokera – nie nadpisuje nowszej (np. z dziennego pliku notowań). */
-export async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string) {
+/** Zwraca wiersze pominięte, bo są już nowsze (dla dziennika importów: wracają po cofnięciu nowszych). */
+export async function putPrice(symbol: string, price: number, currency: string, asOf: string, source: string): Promise<ShadowRow[]> {
   const old = await db.prices.get(symbol)
   // nowsza cena wygrywa; przy tej samej dacie wygrywa cena wpisana ręcznie (#9)
-  if (old && (old.asOf > asOf || (old.asOf === asOf && old.source === 'ręcznie' && source !== 'ręcznie'))) return
+  if (old && (old.asOf > asOf || (old.asOf === asOf && old.source === 'ręcznie' && source !== 'ręcznie')))
+    return old.asOf > asOf ? [{ table: 'prices', key: symbol, row: { symbol, price, currency, asOf, source } as ShadowRow['row'] }] : []
   await db.prices.put({ symbol, price, currency, asOf, source })
+  return []
 }
 
-export async function saveSnapshot(s: Snapshot) {
+export async function saveSnapshot(s: Snapshot): Promise<ShadowRow[]> {
   const old = await db.snapshots.get(s.account)
   if (old && old.asOf > s.asOf) {
     // starszy raport może mieć koszt nabycia, którego brak w nowszym (PKO: „raport instrumentów” vs „wycena na dzień”)
-    fillCosts(old, s); await db.snapshots.put(old); return
+    // zapis tylko, gdy coś doszło: pusty zapis udawałby w dzienniku, że ten plik podaje nowszy stan
+    const was = JSON.stringify(old)
+    fillCosts(old, s); if (JSON.stringify(old) !== was) await db.snapshots.put(old)
+    return [{ table: 'snapshots', key: s.account, row: s }, ...pricesOf(s).map(p => ({ table: 'prices' as const, key: p.symbol, row: p }))]
   }
   if (old) fillCosts(s, old)
   await db.snapshots.put(s)
+  const skipped: ShadowRow[] = []
+  for (const p of pricesOf(s)) skipped.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
+  return skipped
+}
+/** Ceny, które wynikają z raportu rachunku. */
+function pricesOf(s: Snapshot) {
   const agg = new Map<string, { v: number; q: number; c: string; unknown?: boolean }>()
   for (const p of s.positions) {
     const a = agg.get(p.symbol) ?? { v: 0, q: 0, c: p.valueCurrency }
     a.v += p.value; a.q += p.quantity; if (p.noPrice) a.unknown = true; agg.set(p.symbol, a)
   }
   // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
-  for (const [symbol, a] of agg) if (a.q && !a.unknown) await putPrice(symbol, a.v / a.q, a.c, s.asOf, s.broker)
+  return [...agg].filter(([, a]) => a.q && !a.unknown).map(([symbol, a]) => ({ symbol, price: a.v / a.q, currency: a.c, asOf: s.asOf, source: s.broker }))
 }
 /** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza) i ISIN (gdy dla symbolu jest jeden). */
 function fillCosts(into: Snapshot, from: Snapshot) {
