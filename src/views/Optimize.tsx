@@ -14,13 +14,15 @@ export function Optimize({ m }: { m: Model }) {
   const hv = m.engine.harvest(YEAR, m.holdings)
   const today = localDay()
   const [sel, setSel] = useState(0)
-  const h = m.holdings[sel]
+  // sprzedaż na IKE/IKZE/OKI nie wchodzi do PIT-38 – symulator obejmuje tylko pozycje na rachunkach zwykłych
+  const sellable = m.holdings.filter(h => h.wrapper === 'Zwykły')
+  const h = sellable[sel]
   const [q, setQ] = useState<number | ''>('')
   const [price, setPrice] = useState<number | ''>('')
   // #165: przeglądarka przy błędnym zapisie (np. „1e999”, „1e”) oddaje pusty tekst – odróżniamy go od pustego pola przez validity.badInput
   const [qBad, setQBad] = useState(false)
   const [pBad, setPBad] = useState(false)
-  useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? ''); setQBad(false); setPBad(false) }, [sel, h?.symbol])
+  useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? ''); setQBad(false); setPBad(false) }, [sel, h?.account, h?.symbol])
   // #74: pozycja znana tylko z raportu nie ma partii zakupu – zamiast „brakuje sztuk w rejestrze” wyjaśniamy to przed symulacją
   const reportOnly = !!h?.fromReport
   // #165: błędna ilość lub cena = komunikat przy polu i żadnych kwot; cena 0 jest jawnie dozwolona (sprzedaż za zero), puste pole to brak ceny
@@ -44,31 +46,32 @@ export function Optimize({ m }: { m: Model }) {
           <div key={x.account + x.symbol} className="row"><div><b>{symLabel(x.symbol)}</b><div className="muted small">{x.label} · od {date(x.firstLot)}</div></div>
             <div className="right"><b className={sign(x.gain)}>{zl(x.gain)}</b><div className="small muted">podatek {zl(x.gain! * 0.19)}</div></div></div>))}</div></div>
       <div className="card"><h3>Co jeśli sprzedam?</h3>
-        <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
-          {m.holdings.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
-        <div className="two">
-          <label>Ilość<input key={'q' + sel} type="number" inputMode="decimal" onInput={e => setQBad(e.currentTarget.validity.badInput)} value={q} max={h?.quantity} aria-invalid={!!qErr} aria-describedby={qErr ? 'sym-q-err' : undefined} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} />{qErr && <span id="sym-q-err" className="small neg" role="alert">{qErr}</span>}</label>
-          <label>Cena ({h?.priceCurrency ?? '?'})<input key={'p' + sel} type="number" inputMode="decimal" onInput={e => setPBad(e.currentTarget.validity.badInput)} value={price} aria-invalid={!!pErr} aria-describedby={pErr ? 'sym-p-err' : undefined} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} />{pErr && <span id="sym-p-err" className="small neg" role="alert">{pErr}</span>}</label>
-        </div>
-        {price === 0 && !pErr && <p className="small muted">Cena 0 oznacza sprzedaż za zero (np. wygaśnięcie papieru albo darowiznę) – przychód 0, strata w wysokości kosztu. Puste pole to brak ceny i wtedy nic nie liczę.</p>}
-        {reportOnly && h && <div className="held small" id="symulacja-raport">
-          <p><b>Tej pozycji nie da się zasymulować.</b> „{symLabel(h.symbol)}” na rachunku {h.label} jest znana tylko z raportu stanu z {date(h.fromReport!)}. Aplikacja nie ma historii jej zakupu, więc nie zna dat ani kosztu partii, od których zależą dochód i podatek.</p>
-          <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
-        </div>}
-        {sim && <div className="kpis">
-          <div className="kpi"><span>Przychód</span><b>{sim.short > 1e-9 ? '—' : zl(sim.revenue)}</b></div>
-          <div className="kpi"><span>Dochód</span><b className={sim.short > 1e-9 ? '' : sign(sim.gain)}>{sim.short > 1e-9 ? '—' : zl(sim.gain)}</b></div>
-          <div className="kpi" data-sim-before><span>Podatek {sim.year} przed</span><b>{zl(sim.taxBefore)}</b></div>
-          <div className="kpi" data-sim-after><span>Podatek {sim.year} po</span><b>{sim.short > 1e-9 ? '—' : zl(sim.taxAfter)}</b></div>
-          <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
-        </div>}
-        {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
-          ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
-          : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
-        {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
-        {sim && sim.wrapper !== 'Zwykły' && <p className="small">Rachunek {sim.wrapper}: sprzedaż nie wchodzi do PIT-38.</p>}
-        {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
-        {sim && sim.used.length > 0 && <p className="small muted">Partie zakupu (FIFO): {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
+        {!h ? <p className="small muted" data-sim-none>Nie masz pozycji na rachunkach zwykłych. Sprzedaż na IKE, IKZE i OKI nie wchodzi do PIT-38, więc nie ma tu czego liczyć.</p> : <>
+          <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
+            {sellable.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
+          <div className="two">
+            <label>Ilość<input key={'q' + sel} type="number" inputMode="decimal" onInput={e => setQBad(e.currentTarget.validity.badInput)} value={q} max={h?.quantity} aria-invalid={!!qErr} aria-describedby={qErr ? 'sym-q-err' : undefined} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} />{qErr && <span id="sym-q-err" className="small neg" role="alert">{qErr}</span>}</label>
+            <label>Cena ({h?.priceCurrency ?? '?'})<input key={'p' + sel} type="number" inputMode="decimal" onInput={e => setPBad(e.currentTarget.validity.badInput)} value={price} aria-invalid={!!pErr} aria-describedby={pErr ? 'sym-p-err' : undefined} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} />{pErr && <span id="sym-p-err" className="small neg" role="alert">{pErr}</span>}</label>
+          </div>
+          {price === 0 && !pErr && <p className="small muted">Cena 0 oznacza sprzedaż za zero (np. wygaśnięcie papieru albo darowiznę) – przychód 0, strata w wysokości kosztu. Puste pole to brak ceny i wtedy nic nie liczę.</p>}
+          {reportOnly && h && <div className="held small" id="symulacja-raport">
+            <p><b>Tej pozycji nie da się zasymulować.</b> „{symLabel(h.symbol)}” na rachunku {h.label} jest znana tylko z raportu stanu z {date(h.fromReport!)}. Aplikacja nie ma historii jej zakupu, więc nie zna dat ani kosztu partii, od których zależą dochód i podatek.</p>
+            <p className="muted">Żeby policzyć sprzedaż, zaimportuj historię operacji tego rachunku albo dopisz zakup w zakładce Transakcje (data, liczba sztuk, cena, prowizja).</p>
+          </div>}
+          {sim && <div className="kpis">
+            <div className="kpi"><span>Przychód</span><b>{sim.short > 1e-9 ? '—' : zl(sim.revenue)}</b></div>
+            <div className="kpi"><span>Dochód</span><b className={sim.short > 1e-9 ? '' : sign(sim.gain)}>{sim.short > 1e-9 ? '—' : zl(sim.gain)}</b></div>
+            <div className="kpi" data-sim-before><span>Podatek {sim.year} przed</span><b>{zl(sim.taxBefore)}</b></div>
+            <div className="kpi" data-sim-after><span>Podatek {sim.year} po</span><b>{sim.short > 1e-9 ? '—' : zl(sim.taxAfter)}</b></div>
+            <div className="kpi hl" data-sim-delta><span>Zmiana podatku</span>{sim.short > 1e-9 ? <b>nie do policzenia</b> : <b className={sim.taxDelta > 0 ? 'neg' : 'pos'}>{zlSigned(sim.taxDelta)}</b>}</div>
+          </div>}
+          {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
+            ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
+            : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
+          {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
+          {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
+          {sim && sim.used.length > 0 && <p className="small muted">Partie zakupu (FIFO): {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
+        </>}
       </div>
     </>
   )
