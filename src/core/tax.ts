@@ -8,10 +8,11 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
-import { addLot, lotIdOf, takeLots, type Lot, splitLots, sortTx } from './lots'
+import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
+import { sortTx } from './lots'
 
 export const RATE = 0.19
 const TAXED = new Set(['Zwykły'])
