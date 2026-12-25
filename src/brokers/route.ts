@@ -11,7 +11,9 @@ import { contentKey, zoneUnsure, zoneShift } from './match'
  * `aliasKept` – rachunki z pliku, dla których użytkownik potwierdził dopisywanie do innego rachunku, mimo że rachunek z pliku istnieje.
  * `skipped` – identyfikatory wierszy pominiętych przy wyborze „osobno”, bo są już zapisane na dawnym celu: ponowny import ich nie dopisze.
  */
-export interface ImportChoices { aliasKept: string[]; skipped: string[] }
+export interface ImportChoices { aliasKept: string[]; skipped: string[]
+  /** Wiersze pliku domu pominięte jako zbieżne z operacją zapisaną wcześniej z pliku CSV (identyfikatory wierszy). Obowiązuje, dopóki zbieżny wpis istnieje. */
+  passed?: string[] }
 const noChoices = (): ImportChoices => ({ aliasKept: [], skipped: [] })
 
 /**
@@ -206,7 +208,7 @@ export async function routeAccounts(file: File, draft: Draft, decided: AccountAl
       for (const k of kept) if (!was.has(k)) keptNow.add(k)
       for (const k of was) if (!kept.has(k)) keptNow.delete(k)
       const merged: ImportChoices = { aliasKept: [...keptNow].sort(), skipped: [...new Set([...now.skipped.filter(x => !distinct.includes(x)), ...skipIds.keys()])].sort() }
-      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', merged)
+      if (JSON.stringify(merged) !== JSON.stringify({ aliasKept: [...now.aliasKept].sort(), skipped: [...now.skipped].sort() })) await setMeta('importChoices', { ...now, ...merged })
     },
   }
 }

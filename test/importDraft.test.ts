@@ -160,6 +160,35 @@ describe('nowy dom: katalog z modułem i wpisy na listach', () => {
     // każdy pominięty wiersz ma w rejestrze propozycję dodania jako osobnej operacji
     expect((await db.issues.toArray()).map(i => [i.level, i.status, i.proposal?.label])).toEqual(Array(3).fill(['warning', 'open', 'Dodaj jako osobną transakcję']))
   })
+  it('pominięcie obowiązuje tylko, dopóki zbieżna operacja z CSV istnieje: po jej usunięciu ponowny import dopisuje wiersze', async () => {
+    await importFile(text('eksport.csv', MAPPED))
+    const q: any = await importFile(text('zm.csv', FILE)).catch(e => e)
+    await importFile(text('zm.csv', FILE), { overlap: { print: q.print, distinct: [] } })
+    expect(await db.tx.count()).toBe(3)
+    // operacje z CSV znikają (usunięte ręcznie albo cofnięty import): historia nie może zniknąć po cichu
+    await db.tx.clear()
+    expect(await importFile(text('zm.csv', FILE))).toBe('Zmyślony: 3 nowych operacji (z 3)')
+    expect((await db.tx.toArray()).map(t => t.extId)).toEqual(['zm:777:a1', 'zm:777:a2', 'zm:777:a3'])
+    expect(((await db.meta.get('importChoices'))?.value as any).passed).toEqual([])
+    expect(await importFile(text('zm.csv', FILE))).toBe('Zmyślony: 0 nowych operacji (z 3)')
+  })
+  it('usunięta jedna z operacji CSV: jej wiersz wraca jako nowy, pozostałe pominięcia obowiązują dalej', async () => {
+    await importFile(text('eksport.csv', MAPPED))
+    const q: any = await importFile(text('zm.csv', FILE)).catch(e => e)
+    await importFile(text('zm.csv', FILE), { overlap: { print: q.print, distinct: [] } })
+    await db.tx.delete((await db.tx.toArray()).find(t => t.type === 'DIVIDEND')!.id!)
+    expect(await importFile(text('zm.csv', FILE))).toBe('Zmyślony: 1 nowych operacji (z 3); 2 pominięto jako zapisane wcześniej z pliku CSV')
+    expect((await db.tx.toArray()).filter(t => t.type === 'DIVIDEND').map(t => t.extId)).toEqual(['zm:777:a3'])
+  })
+  it('wiersz pominięty wcześniej najpierw zajmuje swój wpis z CSV: nowy identyczny wiersz nie jest z nim mylony', async () => {
+    await importFile(text('eksport.csv', MAPPED))
+    const q: any = await importFile(text('zm.csv', FILE)).catch(e => e)
+    await importFile(text('zm.csv', FILE), { overlap: { print: q.print, distinct: [] } })
+    // nowy plik: nowy wiersz a0 o tej samej treści co a3 stoi PRZED a3; jedyny wpis z CSV należy do pominiętego wcześniej a3
+    const more = FILE.replace('a3;2025-06-20;DIVIDEND;PZU;;;12.4', 'a0;2025-06-20;DIVIDEND;PZU;;;12.4\na3;2025-06-20;DIVIDEND;PZU;;;12.4')
+    expect(await importFile(text('zm2.csv', more))).toBe('Zmyślony: 1 nowych operacji (z 4); 3 pominięto jako zapisane wcześniej z pliku CSV')
+    expect((await db.tx.toArray()).filter(t => t.type === 'DIVIDEND').map(t => t.extId).sort()).toEqual([expect.stringMatching(/^csv2:/), 'zm:777:a0'])
+  })
   it('wiersz zaznaczony jako odrębna operacja zostaje dopisany; reszta pominięta', async () => {
     await importFile(text('eksport.csv', MAPPED))
     const q: any = await importFile(text('zm.csv', FILE)).catch(e => e)

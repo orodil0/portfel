@@ -116,13 +116,18 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
     // Dom dodany modułem po imporcie tych samych operacji z pliku według własnego mapowania: inne identyfikatory, ta sama treść.
     // Każdy zapisany wpis odpowiada najwyżej jednemu wierszowi (dopasowanie 1:1); pytamy przed zapisem, zbieżne domyślnie pomijamy.
     const choices = await getMeta<Partial<ImportChoices>>('importChoices', {})
-    const passedBefore = new Set(content ? [] : choices.skipped ?? [])
+    const passedBefore = new Set(content ? [] : choices.passed ?? [])
     const own = content ? [] : onTargets.filter(fromOwnFile)
     const taken = new Set<number>(), overlap = new Map<number, Tx>()
-    if (own.length) for (const p of plan) {
+    const match = (p: (typeof plan)[number]) => { const t = own.find(x => !taken.has(x.id!) && x.account === p.account && sameContent(x, p.r.tx)); if (t) taken.add(t.id!); return t }
+    // Wcześniejsze pominięcie obowiązuje tylko, dopóki zbieżny wpis nadal jest na rachunku: wiersz pominięty wcześniej najpierw
+    // zajmuje swój wpis (1:1), a gdy wpisu już nie ma (usunięty, cofnięty import), wiersz jest zwykłą nową operacją.
+    const stillPassed = new Set<number>(), passedGone: string[] = []
+    for (const p of plan) if (!exact(p) && passedBefore.has(p.extId)) { if (match(p)) stillPassed.add(p.i); else passedGone.push(p.extId) }
+    for (const p of plan) {
       if (exact(p) || passedBefore.has(p.extId)) continue
-      const t = own.find(x => !taken.has(x.id!) && x.account === p.account && sameContent(x, p.r.tx))
-      if (t) { taken.add(t.id!); overlap.set(p.i, t) }
+      const t = match(p)
+      if (t) overlap.set(p.i, t)
     }
     if (overlap.size) {
       const list: OverlapRow[] = [...overlap].map(([i, t]) => ({ row: plan[i].line, id: plan[i].extId, text: rowLine(rows[i]), stored: `${t.date.slice(0, 10)}${t.file ? `, plik ${t.file}` : ''}` }))
@@ -175,7 +180,7 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
         continue
       }
       // zbieżny z operacją z pliku według własnego mapowania: pominięty wcześniejszą decyzją z karty
-      if (passedBefore.has(p.extId)) { overlapSkipped++; continue }
+      if (stillPassed.has(p.i)) { overlapSkipped++; continue }
       // #71 B: wiersz już zapisany na rachunku, do którego ten plik był wcześniej dopisywany – bez jawnego potwierdzenia nie zapisujemy go drugi raz
       const skip = route.skip(p.extId)
       if (skip) {
@@ -233,9 +238,10 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
       const all = [...list, ...(mine ? [...(draft.problems?.rows ?? []), ...(out.check?.problems ?? [])] : [])]
       out.issues += await recordIssues(file.name, draft.broker, account, all, mine && out.check?.scope ? { account, ...out.check.scope } : undefined, mine ? draft.problems?.cover ?? null : null, mine ? draft.problems?.kind : undefined)
     }
-    if (passedNow.length) {
+    if (passedNow.length || passedGone.length) {
       const now = await getMeta<Partial<ImportChoices>>('importChoices', {})
-      await setMeta('importChoices', { aliasKept: now.aliasKept ?? [], skipped: [...new Set([...(now.skipped ?? []), ...passedNow])].sort() })
+      const gone = new Set(passedGone)
+      await setMeta('importChoices', { ...now, aliasKept: now.aliasKept ?? [], skipped: now.skipped ?? [], passed: [...new Set([...(now.passed ?? []).filter(x => !gone.has(x)), ...passedNow])].sort() })
     }
     // wybór rachunku docelowego zapisuje się razem z operacjami: błąd zapisu powiązania nie zostawia operacji (#72)
     await route.remember(batch)
