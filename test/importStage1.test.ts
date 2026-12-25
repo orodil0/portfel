@@ -11,7 +11,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {}, get
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 
 const { db, exportAll, importAll } = await import('../src/db')
-const { importFile, MbankBatch } = await import('../src/importer')
+const { importFile, ImportBatch } = await import('../src/importer')
 const TABLES = ['tx', 'raw', 'accounts', 'snapshots', 'prices', 'issues', 'valuations', 'meta'] as const
 beforeEach(async () => { await Promise.all(TABLES.map(t => (db as any)[t].clear())) })
 
@@ -29,21 +29,21 @@ describe('etap 1: kontrola mBank po całej paczce', () => {
   for (const [name, order] of [['od najstarszego', [old, recent]], ['od najnowszego', [recent, old]]] as const)
     it(`${name}: brak fałszywych różnic`, async () => {
       await report()
-      const batch = new MbankBatch()
+      const batch = new ImportBatch()
       for (const f of order) await importFile(f(), { batch })
       expect(await batch.finish()).toEqual(['mBank …2222: historia zgodna z raportem z 2025-12-31'])
       expect(await open()).toEqual([])
     })
   it('przerwana paczka kontroluje to, co się zapisało; pojedynczy plik – od razu', async () => {
     await report()
-    const batch = new MbankBatch()
+    const batch = new ImportBatch()
     await importFile(recent(), { batch })
     expect((await batch.finish())[0]).toContain('1 różnic')
     expect(await importFile(old())).toContain('nie sprawdzono')
   })
   it('sam starszy zakres to brak kontroli, nie zgodność', async () => {
     await report()
-    const batch = new MbankBatch()
+    const batch = new ImportBatch()
     await importFile(old(), { batch })
     expect(await batch.finish()).toEqual([])
   })
@@ -59,7 +59,7 @@ describe('etap 1: raport PDF w paczce', () => {
 
   it('raport i historia w jednej paczce: jeden komunikat o zgodności, żadnej różnicy po drodze', async () => {
     await later()
-    const batch = new MbankBatch()
+    const batch = new ImportBatch()
     await importFile(pdf(), { batch })
     expect(await db.issues.count()).toBe(0)
     await importFile(history(), { batch })
@@ -67,11 +67,11 @@ describe('etap 1: raport PDF w paczce', () => {
     expect(await db.issues.count()).toBe(0)
   })
   it('sam raport w paczce: kontrola, gdy zapisana historia sięga jego daty; bez niej brak kontroli', async () => {
-    const empty = new MbankBatch()
+    const empty = new ImportBatch()
     await importFile(pdf(), { batch: empty })
     expect(await empty.finish()).toEqual([])
     await later()
-    const batch = new MbankBatch()
+    const batch = new ImportBatch()
     await importFile(pdf(), { batch })
     expect((await batch.finish())[0]).toContain('1 różnic')
     expect((await open()).length).toBe(1)

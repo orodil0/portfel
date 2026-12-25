@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bookTx, movedDays, warsawWall } from '../src/core/bookDay'
 import { parseCsv } from '../src/core/parsers/csv'
-import { warsawIso } from '../src/core/parsers/mbankCsv'
+import { warsawIso } from '../src/core/warsaw'
 import { TaxEngine } from '../src/core/tax'
 import { FX } from '../src/core/fx'
 import type { Account, Tx } from '../src/core/types'

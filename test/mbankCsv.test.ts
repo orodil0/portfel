@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv, warsawIso } from '../src/core/parsers/mbankCsv'
+import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv, warsawIso } from '../src/brokers/mbank/csv'
 
 // Dane fikcyjne (format eksportu eMakler, po dekodowaniu z cp1250).
 const head = (kind: string, from: string, to: string) =>
