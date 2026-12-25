@@ -11,7 +11,7 @@ import { recognize, ImportBatch, type ImportContext } from './brokers'
 import { ensureAccount, recordIssues } from './brokers/store'
 import { ImportNeedsAccount, ImportAliasConflict, type AccountAliases, type NewFileAccount, type ManualTarget } from './brokers/account'
 import { decodeText } from './core/decode'
-import { resolvedWholeFile, reimportClose, openedAt, contentPrint, fallbackPrint, type FailedFile } from './core/issueClose'
+import { resolvedWholeFile, reimportClose, openedAt, contentPrint, fallbackPrint, isFallbackPrint, type FailedFile } from './core/issueClose'
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -73,6 +73,8 @@ export async function closeWholeFile(failed: FailedFile) {
   const at = new Date().toISOString()
   return db.transaction('rw', db.issues, async () => {
     const rows = await db.issues.filter(x => x.file === failed.file).toArray()
+    // #240 C: przy odcisku zastępczym i kilku sprawach nie wiadomo, której dotyczy poprawka – żadna nie zamyka się sama
+    if (isFallbackPrint(failed.print) && resolvedWholeFile(rows, { file: failed.file, print: failed.print }).length > 1) return true
     const closing = resolvedWholeFile(rows, failed)
     for (const i of closing) await db.issues.update(i.id!, reimportClose(i, at))
     return resolvedWholeFile(rows, { file: failed.file, print: failed.print }).length > closing.length

@@ -131,6 +131,14 @@ const STATUS_PL: Record<ImportIssue['status'], string> = { open: 'otwarte', fixe
 const setStatus = (i: ImportIssue, status: ImportIssue['status'], why: string) =>
   db.issues.update(i.id!, { status, manual: undefined, history: [...(i.history ?? []), { at: new Date().toISOString(), status, why }] })
 
+/** #240 C: „to ta sama sprawa” zostawia wcześniejszą decyzję i usuwa powtórzenie. */
+const sameCase = (dup: ImportIssue) => db.transaction('rw', db.issues, async () => {
+  const first = await db.issues.where('key').equals(dup.maybe!).first()
+  if (!first) return
+  await db.issues.update(first.id!, { history: [...(first.history ?? []), { at: new Date().toISOString(), status: first.status, why: 'ten sam plik potwierdzony przez Ciebie' }] })
+  await db.issues.delete(dup.id!)
+})
+
 /** Rejestr problemów importu: co nie weszło albo nie zgadza się z raportem, i gdzie tego szukać w pliku. */
 function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
   const all = useLive(() => db.issues.toArray()) ?? []
@@ -153,6 +161,10 @@ function Issues({ m, onFix }: { m: Model; onFix: (i: ImportIssue) => void }) {
           <div><b>{LEVEL_PL[i.level]}</b>{i.status !== 'open' && <> · {STATUS_PL[i.status]}</>}{i.status === 'fixed' && i.manual && <> <span className="chip" data-manual title="Zamknięte ręcznie z podanym powodem, bez transakcji i bez potwierdzenia przez import">ręcznie</span></>} · {i.reason}</div>
           <div className="muted">{i.file} · {i.where}{i.date ? ` · ${date(i.date)}` : ''}{i.symbol ? ` · ${symLabel(i.symbol)}` : ''}{i.amount !== undefined ? ` · ${n2(i.amount)} ${i.currency ?? ''}` : ''}</div>
           <code className="raw">{i.raw}</code>
+          {i.status === 'open' && all.filter(x => x.key === i.maybe).map(first => <div key={first.id} data-maybe>
+            <div>Pliku nie dało się odczytać, więc nie da się potwierdzić, czy to ten sam co we wpisie z {date(first.at)} ({STATUS_PL[first.status]}, {first.where}).</div>
+            <div className="row"><button onClick={() => sameCase(i)}>To ta sama sprawa</button><button onClick={() => db.issues.update(i.id!, { maybe: undefined })}>To nowa sprawa</button></div>
+          </div>)}
           {i.proposal && i.status === 'open' && <div className="small">Propozycja: {TX_PL[i.proposal.type]} {['BUY', 'SELL'].includes(i.proposal.type) ? <>{i.proposal.quantity ? `${qty(i.proposal.quantity)} × ` : ''}{i.proposal.symbol}{i.proposal.quantity ? ` po ${n2(i.proposal.price)} ${i.proposal.currency}` : ' (ilość i cena do uzupełnienia)'}</> : <>{n2(i.proposal.amount)} {i.proposal.currency}</>} z {date(i.proposal.date)}. Nic nie jest dodawane bez Twojej akceptacji – sprawdź datę w formularzu i zapisz.</div>}
           <div className="row">
             {i.status === 'open' ? <>

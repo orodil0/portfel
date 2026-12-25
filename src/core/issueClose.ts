@@ -67,6 +67,8 @@ export function contentPrint(bytes: Uint8Array): string {
 }
 /** Wartość zastępcza, gdy pliku nie da się odczytać: zapis sprawy nie może się przez to nie udać. */
 export const fallbackPrint = (size: number, lastModified: number) => `x${size}-${lastModified}`
+/** #240 C: odcisk zastępczy nie mówi nic o treści, więc nigdy sam nie łączy ani nie zamyka kilku spraw. */
+export const isFallbackPrint = (print?: string) => !!print?.startsWith('x')
 
 /**
  * Wpisy „cały plik” (plik nie dał się wczytać) dla tej nazwy i tej zawartości. Zamykane tylko wtedy, gdy użytkownik sam wskazał

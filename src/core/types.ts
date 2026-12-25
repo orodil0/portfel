@@ -130,6 +130,8 @@ export interface ImportIssue extends ImportProblem {
   at: string
   status: 'open' | 'fixed' | 'ignored'
   fixTxId?: number
+  /** #240 C: klucz wcześniejszej sprawy, która może dotyczyć tego samego pliku (pliku nie dało się odczytać). Czeka na wybór użytkownika. */
+  maybe?: string
   /** 05: zamknięte ręcznie z podanym powodem („poprawione poza aplikacją”), bez transakcji i bez potwierdzenia przez import. */
   manual?: boolean
   /** Historia zmian statusu (#10 B): kiedy, na jaki, dlaczego. */
