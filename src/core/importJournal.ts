@@ -34,14 +34,32 @@ export interface Journal { seq: number; entries: JournalEntry[] }
 
 export const JOURNAL_TABLES: JournalTable[] = ['tx', 'accounts', 'snapshots', 'prices', 'valuations', 'issues', 'meta']
 
-/** Kontrola sekcji dziennika w kopii zapasowej: kształt, bez interpretacji przechowywanych wierszy. */
+/**
+ * Wiersz „sprzed” musi być wierszem TEGO klucza: przy cofaniu jest zapisywany według własnego klucza głównego, więc niespójny wpis
+ * (np. z uszkodzonej kopii) nadpisałby dane innego rachunku.
+ */
+export function beforeFits(table: JournalTable, key: unknown, before: unknown): boolean {
+  if (before === null) return true
+  if (table === 'meta') return typeof key === 'string' && before !== undefined
+  if (!before || typeof before !== 'object' || Array.isArray(before)) return false
+  const b = before as Record<string, unknown>
+  switch (table) {
+    case 'tx': case 'issues': return Number.isInteger(key) && b.id === key
+    case 'accounts': return typeof key === 'string' && b.key === key && typeof b.broker === 'string'
+    case 'snapshots': return typeof key === 'string' && b.account === key && Array.isArray(b.positions)
+    case 'prices': return typeof key === 'string' && b.symbol === key
+    case 'valuations': return Array.isArray(key) && key.length === 2 && b.account === key[0] && b.date === key[1]
+  }
+}
+
+/** Kontrola sekcji dziennika w kopii zapasowej: kształt oraz zgodność przechowywanych wierszy z ich kluczami. */
 export function validJournal(v: unknown): v is Journal {
   const o = v as Journal
   const str = (x: unknown) => typeof x === 'string'
   return !!o && typeof o === 'object' && Number.isInteger(o.seq) && o.seq >= 0 && Array.isArray(o.entries) && o.entries.every(e => !!e && typeof e === 'object'
     && str(e.id) && str(e.at) && str(e.file) && str(e.print) && str(e.broker) && Array.isArray(e.accounts) && e.accounts.every(str)
     && Number.isInteger(e.added) && Number.isInteger(e.same) && (e.noUndo === undefined || str(e.noUndo)) && (e.undone === undefined || str(e.undone))
-    && (e.changes === undefined || (Array.isArray(e.changes) && e.changes.every(c => !!c && typeof c === 'object' && JOURNAL_TABLES.includes(c.table) && c.key !== undefined && c.key !== null && 'before' in c && str(c.after)
+    && (e.changes === undefined || (Array.isArray(e.changes) && e.changes.every(c => !!c && typeof c === 'object' && JOURNAL_TABLES.includes(c.table) && c.key !== undefined && c.key !== null && 'before' in c && beforeFits(c.table, c.key, c.before) && str(c.after)
       && (c.table !== 'meta' || JOURNAL_META.includes(c.key as string))))))
 }
 
