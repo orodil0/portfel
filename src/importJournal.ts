@@ -15,6 +15,8 @@ import { db, getMeta, setMeta } from './db'
 import { buildModel, editTx, readModelData, type ModelData } from './model'
 import { qtyAfter, txOrder } from './core/lots'
 import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
+import { undoneAfter, type UndoneMap } from './core/undone'
+import { UNDONE_KEY } from './importLink'
 import { performance } from './core/performance'
 import { accountState } from './core/accountState'
 import { TX_PL, type Account, type Price, type Snapshot, type Tx } from './core/types'
@@ -320,6 +322,13 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
       for (const u of b.changes.update) await db.tx.update(u.id, u.changes)
       if (b.changes.remove.length) await db.tx.bulkDelete(b.changes.remove)
       for (const t of b.changes.add) await db.tx.add({ ...t, ...owner } as Tx)
+    }
+    // #71: operacja dopisana z innego rachunku z pliku została – kolejny import tego pliku zapyta o nią, zanim zapisze ją gdzie indziej
+    const left = stay.filter(t => t.origin && t.origin !== t.account)
+    if (left.length) {
+      let undone = await getMeta<UndoneMap>(UNDONE_KEY, {})
+      for (const t of left) undone = { ...undone, [t.origin!]: undoneAfter(undone[t.origin!], t.account) }
+      await setMeta(UNDONE_KEY, undone)
     }
     await writeRegistry(keepImports(await readRegistry(), x => x !== id))
     const entries = j.entries.map(x => {

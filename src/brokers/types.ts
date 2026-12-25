@@ -112,7 +112,7 @@ export interface DraftReplace<Consent = unknown> {
   /** Które zapisane operacje rachunku plik zastępuje. */
   old(t: Tx): boolean
   /** Ocena na stanie bazy z chwili zapisu: `ask` wstrzymuje import do decyzji użytkownika, nic nie jest zmieniane. */
-  assess(old: Tx[], rawRows: unknown[], consent: Consent | undefined): { ask: Error } | { forced: boolean; regrouped: number }
+  assess(old: Tx[], rawRows: unknown[], consent: Consent | undefined, edits: Record<string, unknown>): { ask: Error } | { forced: boolean; regrouped: number }
 }
 
 /** Co się zapisało – dla komunikatu końcowego. */

@@ -66,13 +66,21 @@ function workbook({ sheets, aliases }: Workbook, ctx: ImportContext): Draft {
     // Ocena ryzyka i zapis w JEDNEJ transakcji: zgoda użytkownika jest sprawdzana względem stanu bazy w chwili zapisu (#8, #50).
     replace: {
       old: t => t.source === 'xtb' && !t.extId?.startsWith(prefix),
-      assess(old, rawRows, force: ReplaceConsent | undefined) {
+      assess(old, rawRows, force: ReplaceConsent | undefined, edits) {
         const risk = xtbReplaceRisk(old, rawRows.length, l, r)
+        // poprawki użytkownika są związane z usuwanym wpisem: korekta (txEdits) po identyfikatorze, notatka i zmiana zapisana w wierszu
+        const notes = l.tx.map(t => t.note ?? '')
+        const fixes = old.map(t => (t.extId ? edits[t.extId] : undefined))
+        const manual = old.filter((t, i) => fixes[i] || t.handEdited || (!!t.note && !notes.some(n => n.includes(t.note!))))
+        if (manual.length) {
+          risk.manual = manual.map(t => ({ date: t.date.slice(0, 10), type: t.type, symbol: t.symbol ?? '', ...(t.note ? { note: t.note } : {}) }))
+          risk.reasons.push(`wpisy z Twoją korektą, notatką albo ręczną zmianą (${manual.length}) – po zastąpieniu znikną i nie przejdą na nowe`)
+        }
         // #50: plan = układ użyty do odczytu + wszystko, co z pliku trafi do bazy (data raportu tylko, gdy pochodzi z pliku, a nie z zegara)
         const { asOf: _asOf, ...content } = l
         const plan = `${hash(stable(res.layout))}.${l.tx.length}.${hash(stable(l.asOfKnown ? l : content))}`
         const consent: ReplaceConsent = { account: accountKey, ids: old.map(t => t.id!), raw: rawRows.length,
-          sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())), plan }
+          sig: hash(stable(old)) + '.' + hash(stable(rawRows.map(x => stable(x)).sort())) + (fixes.some(Boolean) ? `.${hash(stable(fixes.map(x => x ?? null)))}` : ''), plan }
         // #50: przekazana zgoda jest sprawdzana ZAWSZE – także wtedy, gdy powody ostrzeżenia zniknęły, bo dane zmieniły się
         // (np. w drugiej karcie) od chwili wyświetlenia karty. Świeży import bez zgody i bez powodów przechodzi jak dotąd.
         const stale = !!force && !sameConsent(force, consent)

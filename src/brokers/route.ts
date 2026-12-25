@@ -153,7 +153,12 @@ export async function routeAccounts(file: File, draft: Draft, decided: AccountAl
     const preview = rows.filter(r => asked.has(r.account)).map(r => ({ ...r.tx, account: r.account, ...(draft.stamp?.source ? { source: draft.stamp.source } : {}) }) as Tx)
     throw new ImportNeedsAccount(file, unknown, targets, Object.fromEntries(unknown.map(u => [u.key, saved[u.key] ?? null])), unknown.filter(u => have.has(u.key)).map(u => u.key), preview)
   }
-  for (const e of unknown) map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
+  for (const e of unknown) {
+    // wskazany na karcie rachunek zniknął przed zapisem: nie zapisujemy po cichu na inny
+    const pick = decided[e.key]
+    if (pick !== undefined && pick !== e.key) throw new Error(`rachunek wskazany dla „${e.broker} ${e.number}” został w międzyczasie usunięty albo zarchiwizowany. Nic nie zapisano – zaimportuj plik ponownie`)
+    map.set(e.key, e.key) // nie ma rachunków ręcznych – jak dotąd: nowy rachunek bez pytania
+  }
   const moved = [...map].filter(([from, to]) => from !== to)
   const before = new Set(choices.skipped)
   return {
