@@ -29,7 +29,17 @@ export interface JournalEntry {
   noUndo?: string
   /** Kiedy import został cofnięty. */
   undone?: string
+  /** #267: pozycja zapisana wersją, która oznacza ręczne edycje (`handEdited`). Bez znacznika edycje mogły nie zostać oznaczone. */
+  marked?: boolean
+  /** Raport, ceny i wyceny, które plik podał bez zmian: [tabela, klucz, skrót wiersza] – cofnięcie wcześniejszego importu ich nie usuwa. */
+  echo?: [JournalTable, unknown, string][]
+  /** Starszy raport (i jego ceny) pominięty, bo był już nowszy – wraca po cofnięciu nowszego. */
+  shadow?: ShadowRow[]
 }
+export interface ShadowRow { table: 'snapshots' | 'prices'; key: string; row: { asOf: string } }
+/** Tabele, w których pliki powtarzają te same dane. */
+export const ECHO_TABLES: JournalTable[] = ['snapshots', 'prices', 'valuations']
+
 export interface Journal { seq: number; entries: JournalEntry[] }
 
 export const JOURNAL_TABLES: JournalTable[] = ['tx', 'accounts', 'snapshots', 'prices', 'valuations', 'issues', 'meta']
@@ -60,7 +70,10 @@ export function validJournal(v: unknown): v is Journal {
     && str(e.id) && str(e.at) && str(e.file) && str(e.print) && str(e.broker) && Array.isArray(e.accounts) && e.accounts.every(str)
     && Number.isInteger(e.added) && Number.isInteger(e.same) && (e.noUndo === undefined || str(e.noUndo)) && (e.undone === undefined || str(e.undone))
     && (e.changes === undefined || (Array.isArray(e.changes) && e.changes.every(c => !!c && typeof c === 'object' && JOURNAL_TABLES.includes(c.table) && c.key !== undefined && c.key !== null && 'before' in c && beforeFits(c.table, c.key, c.before) && str(c.after)
-      && (c.table !== 'meta' || JOURNAL_META.includes(c.key as string))))))
+      && (c.table !== 'meta' || JOURNAL_META.includes(c.key as string)))))
+    && (e.marked === undefined || typeof e.marked === 'boolean')
+    && (e.echo === undefined || (Array.isArray(e.echo) && e.echo.every(x => Array.isArray(x) && ECHO_TABLES.includes(x[0]) && x[1] !== undefined && x[1] !== null && str(x[2]))))
+    && (e.shadow === undefined || (Array.isArray(e.shadow) && e.shadow.every(x => !!x && (x.table === 'snapshots' || x.table === 'prices') && !!x.row && str(x.row.asOf) && beforeFits(x.table, x.key, x.row)))))
 }
 
 /**

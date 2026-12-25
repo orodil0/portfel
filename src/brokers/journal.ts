@@ -15,10 +15,10 @@ import type { Tx } from '../core/types'
 import { hash } from './hash'
 import { bringsNew, confirm as confirmFacts, type Observation } from '../core/instruments'
 import { readRegistry, writeRegistry } from './instruments'
-import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, beforeFits, type JournalTable, type JournalChange, type JournalEntry, type Journal } from '../core/importJournal'
+import { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, JOURNAL_META as META, JOURNAL_TABLES, validJournal, journalFor, beforeFits, type JournalTable, type JournalChange, type JournalEntry, type Journal, type ShadowRow, ECHO_TABLES } from '../core/importJournal'
 
 export { JOURNAL_KEY, UNDO_KEPT, JOURNAL_MAX, UNDO_BYTES, validJournal, journalFor, beforeFits }
-export type { JournalTable, JournalChange, JournalEntry, Journal }
+export type { JournalTable, JournalChange, JournalEntry, Journal, ShadowRow }
 
 /** Zapis niezależny od kolejności pól. */
 export const stable = (v: unknown): string => v && typeof v === 'object' && !Array.isArray(v)
@@ -75,6 +75,8 @@ export interface Recorded { id: string; file: string; print: string; broker: str
   recognised: number[]
   /** Fakty o walorach, które podaje plik (spis walorów). */
   facts: Observation[]
+  /** Starszy raport pominięty przy zapisie. */
+  shadow?: ShadowRow[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */
   noUndo?: string }
 
@@ -85,6 +87,7 @@ export interface Recorded { id: string; file: string; print: string; broker: str
 async function changesOf(w: Watch) {
   w.stop()
   const changes: JournalChange[] = []
+  const echo: NonNullable<JournalEntry['echo']> = []
   let removed = 0
   for (const { table, key, before } of w.seen.values()) {
     const now = await ((db as any)[table] as Table<any, any>).where(':id').equals(key as any).first()
@@ -92,8 +95,10 @@ async function changesOf(w: Watch) {
     if (cur === undefined) { if (was === null) continue; if (table === 'tx') removed++; else changes.push({ table, key, before: was, after: '' }); continue }
     const h = rowHash(table, cur)
     if (was === null || h !== rowHash(table, was)) changes.push({ table, key, before: was, after: h })
+    // zapis bez zmian to nie zmiana, ale dowód, że te dane są też w tym pliku – wystarczy klucz i skrót
+    else if (ECHO_TABLES.includes(table)) echo.push([table, key, h])
   }
-  return { changes, removed }
+  return { changes, echo, removed }
 }
 
 /**
@@ -113,13 +118,14 @@ export async function amend(w: Watch, id: string): Promise<void> {
 }
 
 export async function record(w: Watch, r: Recorded): Promise<void> {
-  const { changes, removed } = await changesOf(w)
+  const { changes, echo, removed } = await changesOf(w)
+  const shadow = r.shadow ?? []
   const j = await readJournal()
   // ten sam plik = ta sama treść, także pod inną nazwą
   const again = j.entries.some(e => e.print === r.print && !e.undone)
   const registry = await readRegistry()
   // fakt, którego spis jeszcze nie ma, to też zmiana – także przy ponownym imporcie pliku sprzed spisu
-  if (!w.added && !changes.length && !removed && !bringsNew(registry, r.facts) && (again || !r.recognised.length)) return
+  if (!w.added && !changes.length && !removed && !bringsNew(registry, r.facts) && (again || (!r.recognised.length && !echo.length && !shadow.length))) return
   const id = r.id
   j.seq++
   // pochodzenie: nowe operacje należą do tego importu (operacje z pliku mają znacznik od zapisu; tu dochodzą wpisy dodane obok nich,
@@ -128,7 +134,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const confirm = (await db.tx.bulkGet(r.recognised)).filter((t): t is Tx => !!t?.imports && !t.imports.includes(id))
   if (confirm.length) await db.tx.bulkPut(confirm.map(t => ({ ...t, imports: [...t.imports!, id] })))
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
-  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, ...(noUndo ? { noUndo } : { changes }) })
+  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
   if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }

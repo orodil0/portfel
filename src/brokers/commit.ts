@@ -134,8 +134,8 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     const match = (p: (typeof plan)[number]) => { const t = own.find(x => !taken.has(x.id!) && x.account === p.account && sameContent(x, p.r.tx)); if (t) taken.add(t.id!); return t }
     // Wcześniejsze pominięcie obowiązuje tylko, dopóki zbieżny wpis nadal jest na rachunku: wiersz pominięty wcześniej najpierw
     // zajmuje swój wpis (1:1), a gdy wpisu już nie ma (usunięty, cofnięty import), wiersz jest zwykłą nową operacją.
-    const stillPassed = new Set<number>(), passedGone: string[] = []
-    for (const p of plan) if (!exact(p) && passedBefore.has(p.extId)) { if (match(p)) stillPassed.add(p.i); else passedGone.push(p.extId) }
+    const stillPassed = new Map<number, Tx>(), passedGone: string[] = []
+    for (const p of plan) if (!exact(p) && passedBefore.has(p.extId)) { const t = match(p); if (t) stillPassed.set(p.i, t); else passedGone.push(p.extId) }
     for (const p of plan) {
       if (exact(p) || passedBefore.has(p.extId)) continue
       const t = match(p)
@@ -194,7 +194,9 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
         continue
       }
       // zbieżny z operacją z pliku według własnego mapowania: pominięty wcześniejszą decyzją z karty
-      if (stillPassed.has(p.i)) { overlapSkipped++; continue }
+      // pominięty wiersz też jest w tym pliku: cofnięcie importu, który dodał operację, nie może jej skasować
+      const known0 = stillPassed.get(p.i)
+      if (known0) { recognised.push(known0.id!); overlapSkipped++; continue }
       // #71 B: wiersz już zapisany na rachunku, do którego ten plik był wcześniej dopisywany – bez jawnego potwierdzenia nie zapisujemy go drugi raz
       const skip = route.skip(p.extId)
       if (skip) {
@@ -205,7 +207,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       }
       const twinOwn = overlap.get(p.i)
       if (twinOwn && !apart.has(p.extId)) {
-        overlapSkipped++; passedNow.push(p.extId)
+        overlapSkipped++; passedNow.push(p.extId); recognised.push(twinOwn.id!)
         // #269: dwa zlecenia o tej samej treści, ale różnych identyfikatorach domu, to dwie sprawy
         note(p.account, { ...(content ? {} : { opId: p.extId }), ...warning(p, `taka sama operacja jest już zapisana z pliku CSV${twinOwn.file ? ` (${twinOwn.file})` : ''} – pominięta. Jeśli to osobna operacja, dodaj ją z tej propozycji`) })
         continue
@@ -232,6 +234,18 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
         for (const p of passed) { const t = byId.get(there[p.i].extId); if (t && t.origin === p.r.account) unmark.add(t.id!) }
       }
     }
+    // wiersz pominięty, bo jest zapisany na innym rachunku: tamta operacja też jest potwierdzona przez ten plik
+    if (passed.length) {
+      const keys = new Set(passed.map(p => p.r.account)), found = new Set<number>()
+      for (const { key: account } of await db.accounts.toArray()) {
+        const there = draft.ids(k => (keys.has(k) ? account : route.target(k)))
+        for (const p of passed) {
+          if (found.has(p.i) || account === p.account) continue
+          const t = await db.tx.where('extId').anyOf([there[p.i].extId, p.k === 1 ? there[p.i].legacy : undefined].filter((x): x is string => !!x)).filter(x => x.account === account).first()
+          if (t) { found.add(p.i); recognised.push(t.id!) }
+        }
+      }
+    }
     for (const [id, ch] of migrate) await db.tx.update(id, ch)
     for (const id of unmark) await db.tx.where(':id').equals(id).modify(t => { delete t.linked })
     await db.tx.bulkAdd(fresh)
@@ -243,8 +257,8 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     for (const [k, v] of Object.entries(draft.meta ?? {})) await setMeta(k, v)
     // spis walorów: fakty z treści pliku – zebrane przed zapisem raportu, który dopisuje do niego ISIN z poprzedniego
     const facts = observations(rows.map(r => ({ broker: r.account.split('|')[0]!, tx: { ...r.tx, ...draft.stamp } })), main ? draft.snapshot : undefined)
-    if (draft.snapshot && main) await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main })
-    for (const p of draft.prices ?? []) await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source)
+    const shadow = draft.snapshot && main ? await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main }) : []
+    for (const p of draft.prices ?? []) shadow.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
     if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))
     if (main) out.state = await stateOf(main, !!draft.check?.needsTx, !!ctx.batch)
     out.check = draft.check?.run(out.state)
@@ -272,7 +286,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       if (links.some(mark)) await setMeta('importLinks', links.map(l => (mark(l) ? { ...l, opening: true } : l)))
     }
     if (main && draft.routing !== 'file' && draft.routing !== 'ask') out.label = (await db.accounts.get(main))?.label ?? main
-    await record(journal, { id: jid, file: file.name, print: filePrint, broker: draft.broker, accounts: [...new Set(draft.accounts.map(a => route.target(keyOf(a))))], same: out.same, recognised, facts,
+    await record(journal, { id: jid, file: file.name, print: filePrint, broker: draft.broker, accounts: [...new Set(draft.accounts.map(a => route.target(keyOf(a))))], same: out.same, recognised, facts, shadow,
       ...(out.replaced && (out.replaced.removed || out.replaced.raw) ? { noUndo: 'import zastąpił wcześniejszą historię rachunku – nie da się jej bezpiecznie przywrócić' } : {}) })
   }).finally(() => journal?.stop())
   const later = draft.check?.deferred
