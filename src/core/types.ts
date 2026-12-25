@@ -51,6 +51,11 @@ export interface Tx {
   imports?: string[]
   /** #267: wpis z importu zmieniony ręcznie – „Cofnij import” go zostawia. */
   handEdited?: true
+  /**
+   * Bilans otwarcia: podstawa ceny wpisu – cena sztuki z raportu i chwila tego raportu. Cena wpisu = `unit` × podziały akcji
+   * między datą wpisu a `asOf` (wpis sprzed podziału ma cenę sztuki sprzed podziału). Brak = wpis starszy albo cena spoza raportu.
+   */
+  priced?: { unit: number; asOf: string }
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */

@@ -194,7 +194,7 @@ const reportUnit = (snap: Snapshot, symbol: string): number | null => {
   return q > 1e-9 ? (cost ?? v) / q : null
 }
 /** Wspólny wpis bilansu otwarcia sprzed rozdziału – to, co mógł ustawić użytkownik albo raport. */
-export interface OpeningStash { price: number; date: string; currency: string; note?: string; /** Wpis był już zmieniony ręcznie. */ hand?: true }
+export interface OpeningStash { price: number; date: string; currency: string; note?: string; priced?: { unit: number; asOf: string }; /** Wpis był już zmieniony ręcznie. */ hand?: true }
 const STASHED = ['price', 'date', 'currency', 'note'] as const
 
 /**
@@ -239,11 +239,11 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
       const restore = !!stash && !(main && main.handEdited && !stash.hand) && !parts.some(t => t.handEdited)
       if (all.length > 1) {
         const q = all.reduce((a, t) => a + t.quantity, 0), sameCurrency = all.every(t => t.currency === target.currency)
-        set(target, { quantity: q, ...(restore ? {} : { ...(sameCurrency && q > 0 ? { price: all.reduce((a, t) => a + t.quantity * t.price, 0) / q } : {}), date: all.map(t => t.date).sort()[0]!,
+        set(target, { quantity: q, ...(restore ? {} : { priced: undefined, ...(sameCurrency && q > 0 ? { price: all.reduce((a, t) => a + t.quantity * t.price, 0) / q } : {}), date: all.map(t => t.date).sort()[0]!,
           ...(all.some(t => t.handEdited) ? { handEdited: true as const } : {}) }) })
         for (const t of all.slice(1)) remove.push(t.id!)
       }
-      if (restore) set(target, { ...Object.fromEntries(STASHED.filter(k => stash![k] !== undefined && stash![k] !== target[k]).map(k => [k, stash![k]])), ...(stash!.hand && !target.handEdited ? { handEdited: true as const } : {}) })
+      if (restore) set(target, { ...Object.fromEntries(STASHED.filter(k => stash![k] !== undefined && stash![k] !== target[k]).map(k => [k, stash![k]])), ...(stash!.priced || target.priced ? { priced: stash!.priced } : {}), ...(stash!.hand && !target.handEdited ? { handEdited: true as const } : {}) })
       if (target.extId !== joint) set(target, { extId: joint })
       main = { ...target, ...update.get(target.id!) }
     }
@@ -255,12 +255,13 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     if (snap && !split.length) continue
     if (snap && papers.length === 1) { set(main, { extId: openingId(account, split[0]!) }); continue }
     // treść sprzed rozdziału zapamiętujemy raz – kolejne poprawki decyzji jej nie nadpisują
-    if (!stash) openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
+    if (!stash) openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.priced ? { priced: main.priced } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
     const mapped = snap ? paperSnapshots([snap], after)[0]! : undefined
     const unit = mapped && papers.includes(symbol) && !bondInfo(symbol) ? reportUnit(mapped, symbol) : null
     const repriced = !edited(main) && unit !== null
     if (!repriced) kept++
-    else if (Math.abs(unit - main.price) > 1e-12) set(main, { price: unit })
+    // cena z bieżącego raportu; przeliczenie na jednostki sprzed podziału akcji robi uzgodnienie bilansu (z `priced`)
+    else if (Math.abs(unit - main.price) > 1e-12 || main.priced?.unit !== unit || main.priced.asOf !== snap!.asOf) set(main, { price: unit, priced: { unit, asOf: snap!.asOf } })
     // Wydzielony walor, którego raport już nie pokazuje (sprzedany), a którego sprzedaże nie mają pokrycia w zakupach: jego sztuki
     // były we wspólnym wpisie. Dostaje z niego własny wpis – z tą samą datą – inaczej rozdział zostawiłby sprzedaż bez kosztu.
     // Koszt: to, co zostaje z kosztu wspólnego wpisu po wycenie waloru przy symbolu; gdy tego nie da się policzyć – cena wspólna.
@@ -275,11 +276,12 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     const carve = split.filter(id => !shown.has(id)).map(id => [id, Math.min(short(id), main!.quantity)] as const).filter(([, q]) => q > 1e-9)
     const total = carve.reduce((a, [, q]) => a + q, 0)
     if (!total || total > main.quantity + 1e-9) continue
-    const left = main.quantity - total, rest = main.quantity * main.price - left * (repriced ? unit! : main.price)
-    // reszta kosztu jest wiarygodna tylko wtedy, gdy wspólny wpis ma dokładnie tyle sztuk, ile potrzebują oba walory; wpis
-    // zniekształcony wcześniej (np. podział akcji jednego waloru objął przed rozdziałem oba) nie daje podstawy do wyliczenia
     let mainNeed = 0, mainFactor = 1, run = 0
     for (const t of ops) if (t.symbol === symbol && (!snap || t.date <= snap.asOf)) { if (t.type === 'SPLIT' && t.quantity > 0 && t.date > from) mainFactor *= t.quantity; run = qtyAfter(run, t) }
+    // `unit` to cena sztuki z raportu, a wpis ma sztuki sprzed podziałów akcji waloru przy symbolu
+    const left = main.quantity - total, rest = main.quantity * main.price - left * (repriced ? unit! * mainFactor : main.price)
+    // reszta kosztu jest wiarygodna tylko wtedy, gdy wspólny wpis ma dokładnie tyle sztuk, ile potrzebują oba walory; wpis
+    // zniekształcony wcześniej (np. podział akcji jednego waloru objął przed rozdziałem oba) nie daje podstawy do wyliczenia
     if (mapped) mainNeed = Math.max(0, (mapped.positions.filter(p => p.symbol === symbol).reduce((q, p) => q + p.quantity, 0) - run) / mainFactor)
     const exact = repriced && carve.length === 1 && rest >= 0 && Math.abs(mainNeed - left) < 1e-6
     if (!exact && repriced) kept++

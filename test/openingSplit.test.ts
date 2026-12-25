@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 declare const process: { env: Record<string, string> }
 process.env.TZ = 'Europe/Warsaw'
 vi.stubGlobal('fetch', async () => { throw new Error('x') })
-const { db } = await import('../src/db')
+const { db, exportAll } = await import('../src/db')
+const { restoreBackup } = await import('../src/restore')
 const { buildModel, readModelData, syncOpenings, createOpening } = await import('../src/model')
 const { previewSymbolSplit, saveSymbolSplit } = await import('../src/symbolSplits')
 const { partId } = await import('../src/core/symbolSplit')
@@ -94,6 +95,50 @@ it('koszt: podział potwierdzony po utworzeniu bilansu przelicza cenę, a jego u
   expect((await openings()).map(o => o.slice(1))).toEqual([[10, 100]]); await truth()
   await db.tx.delete(id); await syncOpenings()
   expect((await openings()).map(o => o.slice(1))).toEqual([[15, 50]])
+})
+
+it('koszt bez zgadywania: średni koszt z nowego raportu nie zmienia ceny wpisu, z podziałem ani bez', async () => {
+  // bez podziału: bilans 10 po 100, dokupione 40 po 37,50 → raport ze średnią 50 zł
+  await db.snapshots.put(snap('2025-01-10', [10, 100], null)); await createOpening(['P|9'])
+  await db.tx.add(op('2025-03-10', 'BUY', 40, 37.5)); await db.snapshots.put(snap('2025-06-10', [50, 50], null)); await syncOpenings()
+  expect(await held()).toEqual([['ABC', 50, 2500]])
+  // z podziałem po raporcie bilansu: 10 po 100, podział 1:2, dokupione 20 po 150 → raport ze średnią 100 zł
+  await db.tx.clear(); await db.snapshots.clear()
+  await db.snapshots.put(snap('2025-01-10', [10, 100], null)); await createOpening(['P|9'])
+  await db.tx.bulkAdd([op('2025-02-10', 'SPLIT', 2, 0), op('2025-03-10', 'BUY', 20, 150)]); await db.snapshots.put(snap('2025-06-10', [40, 100], null)); await syncOpenings()
+  expect(await held()).toEqual([['ABC', 40, 4000]])
+})
+
+it('wpis sprzed pola `priced`: zwykły bilans liczy podziały od swojej daty, bilans „przed sprzedażą” tylko przy cenie z bieżącego raportu', async () => {
+  const row = (date: string, price: number, note: string): Tx => ({ ...op('2025-01-01', 'BUY', 15, price), date, source: 'opening', extId: 'opening:P|9:ABC', note })
+  const tx = [op('2025-01-10', 'SELL', 5, 120), op('2025-03-10', 'SPLIT', 2, 0)]
+  const ch = (r: Tx) => openingChanges(R(), [...tx, { ...r, id: 9 }], false).update[0]?.changes
+  // zwykły bilans z datą raportu: data idzie przed sprzedaż, cena 50 zł z raportu → 100 zł, podstawa zapisana
+  expect(ch(row('2025-06-10T12:00:00.000Z', 50, 'bilans otwarcia z raportu'))).toMatchObject({ quantity: 10, price: 100, priced: { unit: 50, asOf: '2025-06-10T12:00:00.000Z' } })
+  // bilans przed sprzedażą z ceną równą cenie z raportu
+  expect(ch(row('2025-01-10T11:59:59.000Z', 50, 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA'))).toMatchObject({ quantity: 10, price: 100 })
+  // … i z inną ceną: cena zostaje, dopisek
+  const other = ch(row('2025-01-10T11:59:59.000Z', 60, 'bilans otwarcia – historia zaczyna się od sprzedaży bez zakupu: DO POTWIERDZENIA'))!
+  expect([other.quantity, other.price, other.note!.includes(SPLIT_CHECK)]).toEqual([10, undefined, true])
+})
+
+it('podstawa ceny przechodzi przez kopię zapasową', async () => {
+  await db.snapshots.put(R()); await createOpening(['P|9'])
+  const rows = async () => (await db.tx.toArray()).filter(t => t.source === 'opening').map(t => [t.extId, t.priced])
+  const was = await rows(), copy = JSON.parse(JSON.stringify(await exportAll()))
+  expect(was[0]![1]).toEqual({ unit: 50, asOf: '2025-06-10T12:00:00.000Z' })
+  await db.tx.clear(); await restoreBackup(copy)
+  expect(await rows()).toEqual(was)
+})
+
+it('podstawa ceny przechodzi przez rozdział walorów i jego cofnięcie', async () => {
+  await db.snapshots.put(snap('2025-06-10', [20, 200], [30, 40])); await createOpening(['P|9'])
+  const basis = async () => (await db.tx.toArray()).filter(t => t.source === 'opening' && t.type === 'BUY').map(t => [t.extId, t.price, t.priced?.unit]).sort()
+  expect(await basis()).toEqual([['opening:P|9:ABC', 104, 104]])
+  const pre = await previewSymbolSplit('ABC', decision()); await saveSymbolSplit('ABC', decision(), pre.print); await syncOpenings()
+  expect(await basis()).toEqual([['opening:P|9:ABC', 200, 200], [`opening:P|9:${P}`, 40, 40]])
+  const undo = await previewSymbolSplit('ABC', null); await saveSymbolSplit('ABC', null, undo.print); await syncOpenings()
+  expect(await basis()).toEqual([['opening:P|9:ABC', 104, 104]])
 })
 
 it('koszt: cena wpisana ręcznie zostaje, a wpis ze zmienioną przez podział liczbą sztuk dostaje dopisek do sprawdzenia (raz)', async () => {
