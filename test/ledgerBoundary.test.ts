@@ -13,6 +13,7 @@ const ONLY: Record<string, string[]> = {
   'applyTxEdits(': ['src/core/ledger.ts'],
   'paperTx(': ['src/core/ledger.ts', 'src/core/symbolSplit.ts'],
   'paperSnapshots(': ['src/core/ledger.ts', 'src/core/symbolSplit.ts'],
+  'paperPrices(': ['src/model.ts', 'src/core/symbolSplit.ts'],
 }
 it('historia i bilans otwarcia są składane tylko przez core/ledger.ts', () => {
   const bad: string[] = []

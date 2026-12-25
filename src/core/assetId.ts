@@ -1,4 +1,5 @@
 import { openingId } from './opening'
+import { isPartId, paperLabel } from './paperId'
 import type { Snapshot, SnapshotPos, Tx } from './types'
 
 /**
@@ -25,7 +26,7 @@ export function setAssetNames(snapshots: Snapshot[]) {
   for (const top of snapshots) for (const s of [top.previous, top]) for (const p of s?.positions ?? []) if (isAssetId(p.symbol)) names.set(p.symbol, p.name || 'Aktywo wyceniane kwotą')
 }
 /** To, co widzi użytkownik: ticker papieru albo nazwa aktywa z identyfikatorem. */
-export const symLabel = (symbol: string | undefined | null) => (isAssetId(symbol) ? names.get(symbol!) ?? 'Aktywo wyceniane kwotą' : symbol ?? '')
+export const symLabel = (symbol: string | undefined | null) => (isAssetId(symbol) ? names.get(symbol!) ?? 'Aktywo wyceniane kwotą' : isPartId(symbol) ? paperLabel(symbol) : symbol ?? '')
 
 const SEP = '§'
 /** Ustawienia z kluczem „rachunek§symbol” – idą za aktywem. */
