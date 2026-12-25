@@ -251,6 +251,7 @@ export class TaxEngine {
    * o najwyższej stawce pobrania (to ją broker koryguje), przy równej stawce – ostatniej; gdy żadna wcześniejsza nie pokrywa zwrotu,
    * najbliższej późniejszej z tego samego roku. Podatek wypłaty nigdy nie spada poniżej zera, a zwrot bez pokrycia zostaje sprawą
    * do wyjaśnienia. Ponowne pobranie z dnia zwrotu (storno + nowa kwota) idzie do tej samej wypłaty, chyba że tego dnia jest dywidenda.
+   * Zwrot, którego nie pokrywa żadna wypłata, najpierw znosi pobrania z tego samego dnia (pobrano, zwrócono, pobrano mniej).
    *
    * Storno dywidendy (kwota ujemna) zmniejsza wcześniejszą wypłatę: najpierw o tej samej kwocie brutto, potem ostatnią, która je pokrywa;
    * gdy takiej nie ma, liczy się w dniu zaksięgowania jak dotąd.
@@ -297,16 +298,31 @@ export class TaxEngine {
     for (const g of groups) {
       if (!g.some(isRefund)) continue
       const day = g[0].date.slice(0, 10), list = by.get(keyOf(g[0])) ?? []
+      // pobrania z dnia zwrotu: kwoty zmienne, bo zwrot bez pokrycia w wypłatach najpierw znosi pobranie z tego samego dnia
+      const taken = g.filter(x => !isRefund(x)).map(w => ({ w, ccy: -w.amount, pln: -w.pln }))
       let last: DivPayout | undefined
       for (const w of g.filter(isRefund)) {
         const covers = (p: DivPayout) => p.whtCcy >= w.amount - CCY_EPS
         const rate = (p: DivPayout) => p.whtCcy / Math.max(p.grossCcy, CCY_EPS)
         const earlier = list.filter(p => p.day <= day && covers(p)).sort((a, b) => rate(b) - rate(a) || b.day.localeCompare(a.day))
         const hit = earlier[0] ?? list.find(p => p.day > day && p.year === w.year && covers(p))
-        if (hit) { hit.wht = Math.max(0, hit.wht - w.pln); hit.whtCcy = Math.max(0, hit.whtCcy - w.amount); last = hit } else orphan(w)
+        if (hit) { hit.wht = Math.max(0, hit.wht - w.pln); hit.whtCcy = Math.max(0, hit.whtCcy - w.amount); last = hit; continue }
+        // storno pobrania z tego samego dnia (pobrano, zwrócono, pobrano mniej): najpierw pobranie o tej samej kwocie, potem kolejne
+        let left = w.amount, leftPln = w.pln
+        const order = [...taken].sort((a, b) => +(Math.abs(b.ccy - left) < CCY_EPS) - +(Math.abs(a.ccy - left) < CCY_EPS))
+        for (const t of order) {
+          if (left <= CCY_EPS) break
+          const cut = Math.min(left, t.ccy), share = t.ccy > CCY_EPS ? cut / t.ccy : 0, part = left > CCY_EPS ? cut / left : 0
+          t.pln -= t.pln * share; t.ccy -= cut; leftPln -= leftPln * part; left -= cut
+        }
+        if (left > CCY_EPS) orphans.push({ year: w.year, account: w.account, symbol: w.symbol ?? null, pln: -leftPln })
       }
       const sameDay = list.find(p => p.day === day && p.grossCcy > CCY_EPS)
-      for (const w of g.filter(x => !isRefund(x))) { const p = sameDay ?? last ?? target(w); if (p) charge(p, w); else orphan(w) }
+      for (const t of taken) {
+        if (t.ccy <= CCY_EPS) continue
+        const p = sameDay ?? last ?? target(t.w)
+        if (p) { p.wht += t.pln; p.whtCcy += t.ccy } else orphans.push({ year: t.w.year, account: t.w.account, symbol: t.w.symbol ?? null, pln: t.pln })
+      }
     }
     return (this.payoutsCache = { payouts: [...by.values()].flat(), orphans })
   }

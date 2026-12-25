@@ -86,6 +86,24 @@ describe('zwroty i storna (odbiór PR): podatek wypłaty nigdy ujemny, dopłata 
     expect(e.dividends(2026)[0].due).toBeCloseTo(4, 9)
     expect(e.dividendIssues(2026).map(i => [i.kind, i.amount])).toEqual([['podatek bez dywidendy', 40]])
   })
+  it('pobranie 30, storno 30 i ponowne pobranie 15 w dniu dywidendy: podatek wypłaty 15, dopłata 4 zł, bez sprawy do wyjaśnienia', () => {
+    const e = engine([div('2026-03-02T10:00:00', 100), wht('2026-03-02T10:00:01', 30), wht('2026-03-02T10:00:02', -30), wht('2026-03-02T10:00:03', 15)])
+    expect(e.dividends(2026)[0]).toMatchObject({ gross: 100, wht: 15, due: 4 })
+    expect(e.dividendIssues(2026)).toEqual([])
+  })
+  it('pobranie 30 i częściowy zwrot 15 tego samego dnia, trzy dni po dywidendzie: podatek 15, dopłata 4 zł', () => {
+    const e = engine([div('2026-03-02', 100), wht('2026-03-05T10:00:01', 30), wht('2026-03-05T10:00:02', -15)])
+    expect(e.dividends(2026)[0]).toMatchObject({ gross: 100, wht: 15, due: 4 })
+    expect(e.dividendIssues(2026)).toEqual([])
+  })
+  it('dwa zwroty po 15 w kolejnych dniach trafiają do dwóch wypłat z podatkiem 30: 4 + 4 = 8 zł', () => {
+    expect(total([div('2026-03-02', 100), wht('2026-03-02', 30), div('2026-06-02', 100), wht('2026-06-02', 30), wht('2026-07-01', -15), wht('2026-07-02', -15)])).toBe(8)
+  })
+  it('zwrot większy niż pobrania z tego samego dnia i bez pokrycia w wypłatach: reszta zostaje sprawą do wyjaśnienia', () => {
+    const e = engine([div('2026-03-02', 100), wht('2026-03-05T10:00:01', 10), wht('2026-03-05T10:00:02', -25)])
+    expect(e.dividends(2026)[0].due).toBe(19)
+    expect(e.dividendIssues(2026).map(i => [i.kind, i.amount])).toEqual([['podatek bez dywidendy', 15]])
+  })
   it('storno dywidendy bez wcześniejszej wypłaty liczy się w swoim dniu (jak dotąd)', () => {
     expect(engine([div('2026-03-02', 100), div('2026-03-02', -40)]).dividends(2026)[0]).toMatchObject({ gross: 60, due: 60 * 0.19 })
   })
