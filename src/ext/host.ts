@@ -125,9 +125,11 @@ export function createHost(deps: HostDeps): HostApi {
         if (wrapper !== 'IKE' && wrapper !== 'IKZE') throw new RangeError('Wpłaty są dostępne dla IKE i IKZE.')
         const [manual, marks] = await Promise.all([deps.setting<ManualPaid>('wrapperPaid', {}), deps.setting<FlowMarks>('wrapperFlows', {})])
         const m = deps.model(), raw = contributionFlows(m.engine, wrapper, marks)
-        const fromReport = new Set(m.reports.map(s => s.account)), opened = new Set(m.tx.filter(t => t.source === 'opening').map(t => t.account))
+        const fromReport = new Set(m.reports.map(s => s.account)), opened = new Set(m.tx.filter(t => t.source === 'opening').map(t => t.account)), skipped = new Set(m.unpriced.map(u => u.account))
         const accounts = [...m.accounts.values()].filter(a => a.wrapper === wrapper).map(a => {
           const mine = raw.filter(f => f.account === a.key), gaps: HostContributionAccount['gaps'][number][] = []
+          // rachunek bez kursu waluty nie ma operacji w modelu – bez tego znaku wyglądałby jak rachunek bez wpłat
+          if (skipped.has(a.key)) gaps.push('unpriced')
           if (fromReport.has(a.key)) gaps.push('report')
           if (opened.has(a.key)) gaps.push('opening')
           if (mine.some(f => f.kind === 'przeniesienie')) gaps.push('moved')

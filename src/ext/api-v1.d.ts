@@ -184,10 +184,11 @@ export interface HostContributionAccount {
   label: string
   /**
    * Wykryte braki: 'report' – rachunek znany tylko z raportu stanu, bez historii operacji; 'opening' – historia zaczyna się od bilansu
-   * otwarcia; 'moved' – środki przeniesione z innej instytucji (wcześniejsze wpłaty nieznane); 'undecided' – przelew bez decyzji.
+   * otwarcia; 'moved' – środki przeniesione z innej instytucji (wcześniejsze wpłaty nieznane); 'undecided' – przelew bez decyzji;
+   * 'unpriced' – rachunek wyłączony z obliczeń z powodu braku kursu waluty, więc jego operacji nie ma w `flows` ani w `limits`.
    * Pusta lista = nie wykryto braków, ale aplikacja nie ma pewności, że historia sięga założenia rachunku.
    */
-  gaps: readonly ('report' | 'opening' | 'moved' | 'undecided')[]
+  gaps: readonly ('report' | 'opening' | 'moved' | 'undecided' | 'unpriced')[]
 }
 
 /** Wpłaty na IKE albo IKZE ze wszystkich lat. Od wersji 1.2. */
