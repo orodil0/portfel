@@ -44,14 +44,20 @@ Bez modułu aplikacja działa i wygląda dokładnie tak samo – nic nie pobiera
     (najpierw cena zapisana w aplikacji, potem ostatni punkt ze źródła notowań).
   - `wrappers.oki(year?)` – wartości części OKI i wolne limity zwolnienia, według reguł karty „OKI: co się kwalifikuje”.
   - `ui.onChange` zgłasza też zmianę wpisów majątku (nie przebudowuje ona modelu aplikacji).
+- **1.2** (zgodna wstecz, sam dodatek):
+  - `wrappers.contributions('IKE' | 'IKZE')` – operacje stojące za wykorzystaniem limitu (data, rachunek, kwota, rodzaj) ze wszystkich lat,
+    sumy roczne wpisane przez użytkownika oraz wykryte braki historii każdego rachunku. Reguły te same co w `limits`
+    (`contributionFlows` obok `paidDetail`); pusta lista braków nie gwarantuje, że historia sięga założenia rachunku.
 
-Moduł z `requires: '^1.0'` działa w aplikacji 1.0 i 1.1; z dodatków 1.1 korzysta po sprawdzeniu `host.wealth` (albo `host.version`).
+Moduł z `requires: '^1.0'` działa w aplikacji 1.0 i każdej późniejszej 1.x; z dodatków korzysta po sprawdzeniu, że istnieją
+(`host.wealth`, `host.wrappers.contributions`), albo po `host.version`.
 Moduł z `requires: '^1.1'` nie uruchomi się w aplikacji 1.0.
 
 ## Testy zgodności
 
 - `test/ext/contract.test.ts` – `HostApi` zbudowany z danych testowych ma dokładnie pola z pliku typów i liczby z silnika; strażnik wersji.
 - `test/ext/api11.test.ts` – części dodane w 1.1 (majątek poza rachunkami, notowanie dowolnego waloru, wolny limit OKI): kształt i liczby z funkcji rdzenia.
+- `test/ext/api12.test.ts` – wpłaty na IKE/IKZE (1.2): zgodność z limitami rok po roku, decyzje przy przelewach, braki historii.
 - `test/ext/runtime.test.ts`, `storage.test.ts` – ładowanie, wersje, błędy, osobna baza.
 - `test/ext/boundary.test.ts` – aplikacja nie importuje kodu modułu, a z `src/ext` korzysta tylko przez `index.ts`.
 - `e2e/ext.e2e.ts` – zbudowana aplikacja bez modułu (zero śladów i zapytań) oraz z atrapą `test/ext/stub-module`

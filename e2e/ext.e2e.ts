@@ -52,7 +52,7 @@ test('z modułem: kafelek na pulpicie dostaje dane z aplikacji i zakres pulpitu,
   await start(page, DATA)
   // wartość: 10 szt. × 120 zł + gotówka 4000 zł + 700 zł na drugim rachunku
   await expect(tile(page)).toContainText('zakres * · rachunki 2 · pozycje 1 · wartość 5900 zł · podatek 0 zł')
-  expect((await events(page))[0]).toBe('activate 1.1.0')
+  expect((await events(page))[0]).toBe('activate 1.2.0')
   // zmiana zakresu pulpitu: slot jest sprzątany i montowany od nowa z nowym zakresem
   await page.getByRole('combobox').first().selectOption({ label: 'B' })
   await expect(tile(page)).toContainText('zakres Test|2 · rachunki 1 · pozycje 0 · wartość 700 zł')

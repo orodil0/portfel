@@ -160,6 +160,52 @@ export interface HostWrapperLimit {
   left: number | null
 }
 
+/** Operacja na rachunku IKE albo IKZE istotna dla wpłat. Od wersji 1.2. */
+export interface HostContribution {
+  account: string
+  /** Dzień operacji (RRRR-MM-DD). */
+  date: string
+  /** Kwota operacji, zawsze dodatnia. */
+  pln: number
+  /**
+   * 'deposit' – wpłata; 'transfer' – przelew przychodzący liczony jako wpłata; 'moved' – przeniesienie środków z innej instytucji;
+   * 'refund' – zwrot nadpłaty ponad limit; 'withdrawal' – pozostała wypłata z rachunku.
+   */
+  kind: 'deposit' | 'transfer' | 'moved' | 'refund' | 'withdrawal'
+  /** Zmiana wykorzystania limitu: +kwota, −kwota ('refund') albo 0 ('moved', 'withdrawal'). */
+  countedPln: number
+  /** Przelew bez decyzji użytkownika – liczony ostrożnie jako wpłata. */
+  undecided: boolean
+}
+
+/** Rachunek, z którego pochodzą wpłaty, i znane braki w jego historii. */
+export interface HostContributionAccount {
+  account: string
+  label: string
+  /**
+   * Wykryte braki: 'report' – rachunek znany tylko z raportu stanu, bez historii operacji; 'opening' – historia zaczyna się od bilansu
+   * otwarcia; 'moved' – środki przeniesione z innej instytucji (wcześniejsze wpłaty nieznane); 'undecided' – przelew bez decyzji;
+   * 'unpriced' – rachunek wyłączony z obliczeń z powodu braku kursu waluty, więc jego operacji nie ma w `flows` ani w `limits`.
+   * Pusta lista = nie wykryto braków, ale aplikacja nie ma pewności, że historia sięga założenia rachunku.
+   */
+  gaps: readonly ('report' | 'opening' | 'moved' | 'undecided' | 'unpriced')[]
+}
+
+/** Wpłaty na IKE albo IKZE ze wszystkich lat. Od wersji 1.2. */
+export interface HostContributions {
+  wrapper: 'IKE' | 'IKZE'
+  accounts: readonly HostContributionAccount[]
+  /** Operacje od najstarszej. Suma `countedPln` w roku (nie mniej niż 0) = wykorzystanie limitu z historii. */
+  flows: readonly HostContribution[]
+  /** Lata, w których użytkownik wpisał w aplikacji własną sumę wpłat – zastępuje ona operacje z tego roku (tak jak w `limits`). */
+  manual: readonly HostManualContribution[]
+}
+
+export interface HostManualContribution {
+  year: number
+  paidPln: number
+}
+
 export interface HostPricePoint {
   /** Dzień sesji (RRRR-MM-DD). */
   date: string
@@ -350,6 +396,8 @@ export interface HostWrappers {
   limits(year?: number): Promise<readonly HostWrapperLimit[]>
   /** OKI: limity zwolnienia i wolne miejsce; domyślnie rok bieżący, nie wcześniej niż pierwszy rok OKI. Od wersji 1.1. */
   oki(year?: number): Promise<HostOki>
+  /** Wpłaty na IKE albo IKZE z datami, rachunkami i znanymi brakami historii. Od wersji 1.2. */
+  contributions(wrapper: 'IKE' | 'IKZE'): Promise<HostContributions>
 }
 
 export interface HostPrices {

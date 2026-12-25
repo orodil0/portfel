@@ -16,8 +16,8 @@ import { FX } from '../core/fx'
 import { performance } from '../core/performance'
 import type { Series } from '../core/sources/types'
 import { scopeKeep } from '../core/view'
-import { OKI, contributions, okiKind, okiRate, okiTax, type FlowMarks, type ManualPaid, type OkiKind } from '../core/wrappers'
-import type { HostAccount, HostApi, HostCash, HostFxRate, HostLoan, HostLot, HostOki, HostPosition, HostPriceSeries, HostProperty, HostQuote, HostSaving, HostStorage, HostTaxYear, HostWealth, HostWrapperLimit, PortfolioSnapshot, SaleSimulation } from './api-v1'
+import { OKI, contributionFlows, contributions, okiKind, okiRate, okiTax, type FlowMarks, type ManualPaid, type OkiKind } from '../core/wrappers'
+import type { HostAccount, HostApi, HostCash, HostContribution, HostContributionAccount, HostContributions, HostFxRate, HostLoan, HostLot, HostOki, HostPosition, HostPriceSeries, HostProperty, HostQuote, HostSaving, HostStorage, HostTaxYear, HostWealth, HostWrapperLimit, PortfolioSnapshot, SaleSimulation } from './api-v1'
 import { API_VERSION } from './version'
 
 export type { PriceIndex }
@@ -47,6 +47,7 @@ function freeze<T>(v: T): T {
 }
 
 const TAXED = 'Zwykły'
+const FLOW_KIND = { 'wpłata': 'deposit', 'przelew': 'transfer', 'przeniesienie': 'moved', 'zwrot nadpłaty': 'refund', 'wypłata': 'withdrawal' } as const
 
 export function createHost(deps: HostDeps): HostApi {
   const now = () => deps.now?.() ?? new Date().toISOString()
@@ -119,6 +120,24 @@ export function createHost(deps: HostDeps): HostApi {
         const safeIn = Math.min(Math.max(0, on.bezpieczne), OKI.safeAvg)
         return freeze({ year, active: year >= OKI.from, exemptLimit: OKI.exemptAvg, safeLimit: OKI.safeAvg, investment: on.inwestycyjne, safe: on.bezpieczne, nonQualifying: on.niekwalifikowane,
           freeInvestment: Math.max(0, OKI.exemptAvg - safeIn - on.inwestycyjne), freeSafe: Math.max(0, OKI.safeAvg - on.bezpieczne), taxRate, taxBase: t.base, tax: t.tax })
+      },
+      async contributions(wrapper): Promise<HostContributions> {
+        if (wrapper !== 'IKE' && wrapper !== 'IKZE') throw new RangeError('Wpłaty są dostępne dla IKE i IKZE.')
+        const [manual, marks] = await Promise.all([deps.setting<ManualPaid>('wrapperPaid', {}), deps.setting<FlowMarks>('wrapperFlows', {})])
+        const m = deps.model(), raw = contributionFlows(m.engine, wrapper, marks)
+        const fromReport = new Set(m.reports.map(s => s.account)), opened = new Set(m.tx.filter(t => t.source === 'opening').map(t => t.account)), skipped = new Set(m.unpriced.map(u => u.account))
+        const accounts = [...m.accounts.values()].filter(a => a.wrapper === wrapper).map(a => {
+          const mine = raw.filter(f => f.account === a.key), gaps: HostContributionAccount['gaps'][number][] = []
+          // rachunek bez kursu waluty nie ma operacji w modelu – bez tego znaku wyglądałby jak rachunek bez wpłat
+          if (skipped.has(a.key)) gaps.push('unpriced')
+          if (fromReport.has(a.key)) gaps.push('report')
+          if (opened.has(a.key)) gaps.push('opening')
+          if (mine.some(f => f.kind === 'przeniesienie')) gaps.push('moved')
+          if (mine.some(f => f.undecided)) gaps.push('undecided')
+          return { account: a.key, label: m.engine.label(a.key), gaps }
+        })
+        const flows: HostContribution[] = raw.map(f => ({ account: f.account, date: f.date.slice(0, 10), pln: f.pln, kind: FLOW_KIND[f.kind], countedPln: f.counted, undecided: f.undecided }))
+        return freeze({ wrapper, accounts, flows, manual: Object.entries(manual).filter(([k]) => k.startsWith(`${wrapper}|`)).map(([k, paidPln]) => ({ year: +k.slice(wrapper.length + 1), paidPln })).sort((a, b) => a.year - b.year) })
       },
     },
     prices: {

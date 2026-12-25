@@ -7,6 +7,8 @@ export const API_RELEASES: readonly { version: string; types: string; sha256: st
   { version: '1.0.0', types: 'api-v1.d.ts', sha256: '4c0375743454e770db7346a4b7776b050af2d0d9bf1c9c6e2c2c47a414d2c00b' },
   // 1.1: majątek poza rachunkami (wealth), notowanie dowolnego waloru (prices.quote), wolny limit OKI (wrappers.oki)
   { version: '1.1.0', types: 'api-v1.d.ts', sha256: '3c3e1381cfa4b5f66a8ea7ba86ee0cb9994da4dffaad90d8f4275b8a2810ce2c' },
+  // 1.2: wpłaty na IKE i IKZE z datami, rachunkami i znanymi brakami historii (wrappers.contributions)
+  { version: '1.2.0', types: 'api-v1.d.ts', sha256: '229359a9bda1c0d541055e91e0bac2d05ae2e8853a37493ed5f7242a6a057b4d' },
 ]
 /** Bieżąca wersja interfejsu. */
 export const API_VERSION = API_RELEASES[API_RELEASES.length - 1].version
