@@ -1,0 +1,2255 @@
+{
+ "ekran": {
+  "log": [
+   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji",
+   "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
+   "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
+   "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
+   "PLN_11111111.xlsx: XTB PLN: 15 nowych operacji (z 15), stan zgodny z raportem XTB",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 2 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "Raport_historia_zlecen.csv: pytanie o rachunek (1)",
+   "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 2 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
+   "wlasne.csv: CSV: 3 nowych transakcji (z 3)"
+  ],
+  "tx": [
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-03-10T09:15:00.000Z",
+    "extId": "csv2:2d39i9:1",
+    "fee": 19,
+    "file": "wlasne.csv",
+    "isin": "PLPZU0000011",
+    "name": "PZU",
+    "price": 61.2,
+    "quantity": 100,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "BUY"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-11-05T11:00:00.000Z",
+    "extId": "csv2:1m634y8:1",
+    "fee": 7.9,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 66.1,
+    "quantity": 40,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "SELL"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 12.4,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-06-20T10:00:00.000Z",
+    "extId": "csv2:dvynhj:1",
+    "fee": 0,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 0,
+    "quantity": 0,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "PKO|11223344",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-02-07T11:00:00.000Z",
+    "extId": "pkozl:9000001",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 133,
+    "quantity": 15,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "BUY"
+   },
+   {
+    "account": "PKO|11223344",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-07-25T10:00:00.000Z",
+    "extId": "pkozl:9000002",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 172,
+    "quantity": 5,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.05,
+    "currency": "PLN",
+    "date": "2026-03-06T10:00:00.000Z",
+    "extId": "xtb:11111111:12",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "opłata SEC (USA) · Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.77,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:8",
+    "fee": 0,
+    "note": "Free-funds Interest Tax 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST_TAX"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -1.9,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:6",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN WHT 19%",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "WHT"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -100,
+    "currency": "PLN",
+    "date": "2026-03-08T10:00:00.000Z",
+    "extId": "xtb:11111111:14",
+    "fee": 0,
+    "note": "przewalutowanie między rachunkami XTB · Currency conversion, PLN to USD",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:9",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -4.28,
+    "currency": "PLN",
+    "date": "2026-03-05T10:00:00.000Z",
+    "extId": "xtb:11111111:11",
+    "fee": 0,
+    "name": "Firma B",
+    "note": "podatek od transakcji finansowych (FTT) · FTT France adj BBB.FR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "BBB.FR",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -400,
+    "currency": "PLN",
+    "date": "2026-03-09T10:00:00.000Z",
+    "extId": "xtb:11111111:15",
+    "fee": 0,
+    "note": "XTB Card OT",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "WITHDRAWAL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:2",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:3",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 901",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-02-01T10:00:00.000Z",
+    "extId": "xtb:11111111:4",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 272,
+    "quantity": 7,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0.05,
+    "currency": "PLN",
+    "date": "2026-03-07T10:00:00.000Z",
+    "extId": "xtb:11111111:13",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "korekta opłaty · corr Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 10,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:5",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN 0.7692/ SHR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:10",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4.02,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:7",
+    "fee": 0,
+    "note": "Free-funds Interest 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4000,
+    "currency": "PLN",
+    "date": "2026-01-02T10:00:00.000Z",
+    "extId": "xtb:11111111:1",
+    "fee": 0,
+    "note": "PAYU deposit",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#2",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-02-12T11:00:00.000Z",
+    "extId": "mbank:11112222:t:12.02.2024 12:00:00;ETFX GR ETF;DEU-XETRA;K;10;20,00;EUR;14,00;PLN;860,00;PLN#1",
+    "fee": 14,
+    "name": "ETFX GR ETF",
+    "note": "DEU-XETRA · kurs 20,00 EUR",
+    "price": 86,
+    "quantity": 10,
+    "source": "mbank",
+    "symbol": "ETFX",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-07-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.07.2024 11:00:00;ALFA;WWA-GPW;S;4;60,00;PLN;3,00;PLN;240,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 60,
+    "quantity": 4,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "SELL"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 2000,
+    "currency": "PLN",
+    "date": "2024-01-05T07:00:00.000Z",
+    "extId": "mbank:11112222:f:05.01.2024 08:00:00;IKZE WPŁATA  JAN TESTOWY;2 000,00#1",
+    "fee": 0,
+    "note": "wpłata IKZE",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 21.5,
+    "currency": "PLN",
+    "date": "2024-12-20T14:00:00.000Z",
+    "extId": "mbank:11112222:f:20.12.2024 15:00:00;Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |DV1;21,5#1",
+    "fee": 0,
+    "isin": "IE0000000001",
+    "note": "Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |D",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "symbol": "IE0000000001",
+    "type": "DIVIDEND"
+   }
+  ],
+  "accounts": [
+   {
+    "broker": "Inny",
+    "key": "Inny|5",
+    "label": "Inny …5",
+    "number": "5",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "PKO",
+    "key": "PKO|11223344",
+    "label": "PKO …3344",
+    "number": "11223344",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "XTB",
+    "key": "XTB|11111111",
+    "label": "XTB PLN",
+    "number": "11111111",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "mBank",
+    "key": "mBank|11112222",
+    "label": "mBank …2222",
+    "number": "11112222",
+    "wrapper": "IKZE"
+   }
+  ],
+  "raw": [],
+  "snapshots": [
+   {
+    "account": "PKO|11223344",
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "broker": "PKO",
+    "cash": 1000,
+    "number": "11223344",
+    "positions": [
+     {
+      "cost": 5000,
+      "currency": "PLN",
+      "name": "ETFX",
+      "price": 300,
+      "quantity": 20,
+      "section": "kurs z 2026-12-15",
+      "symbol": "ETFX",
+      "value": 6000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "XTB|11111111",
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "broker": "XTB",
+    "cash": 391.07,
+    "cashCurrency": "PLN",
+    "number": "11111111",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "name": "Firma A",
+      "price": 230.769231,
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "mBank|11112222",
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "broker": "mBank",
+    "number": "11112222",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "exchange": "WWA-GPW",
+      "name": "ALFA",
+      "price": 60,
+      "quantity": 5,
+      "symbol": "ALFA",
+      "value": 300,
+      "valueCurrency": "PLN"
+     },
+     {
+      "category": "ETF",
+      "cost": null,
+      "currency": "EUR",
+      "exchange": "DEU-XETRA",
+      "name": "ETFX GR ETF",
+      "price": 21,
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": 903,
+      "valueCurrency": "PLN"
+     }
+    ]
+   }
+  ],
+  "prices": [
+   {
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "currency": "PLN",
+    "price": 60,
+    "source": "mBank",
+    "symbol": "ALFA"
+   },
+   {
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "currency": "PLN",
+    "price": 230.769231,
+    "source": "XTB",
+    "symbol": "AAA.PL"
+   },
+   {
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "currency": "PLN",
+    "price": 300,
+    "source": "PKO",
+    "symbol": "ETFX"
+   }
+  ],
+  "issues": [
+   {
+    "account": "mBank|11112222",
+    "amount": 1,
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "currency": "PLN",
+    "date": "2024-01-04",
+    "file": "mbank_finanse.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_finanse.csv"
+     }
+    ],
+    "key": "r:mBank:mBank|11112222:9mtz8j",
+    "kind": "finanse",
+    "level": "error",
+    "proposal": {
+     "amount": 1,
+     "currency": "PLN",
+     "date": "2024-01-04T12:00:00.000Z",
+     "fee": 0,
+     "label": "Przejrzyj propozycję z wiersza",
+     "note": "z nierozpoznanego wiersza (mbank_finanse.csv, linia 19) – sprawdź typ i kwotę",
+     "price": 0,
+     "quantity": 0,
+     "source": "manual",
+     "type": "DEPOSIT"
+    },
+    "raw": "04.01.2024 08:00:00;Coś nowego;1,00",
+    "reason": "nieznany rodzaj operacji: „Coś nowego” – kwota nie została ujęta",
+    "status": "open",
+    "where": "linia 19"
+   },
+   {
+    "account": "mBank|11112222",
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "file": "mbank_transakcje.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_transakcje.csv"
+     }
+    ],
+    "key": "m:mBank|11112222:ALFA",
+    "level": "mismatch",
+    "raw": "ALFA: z historii 6, w raporcie 5",
+    "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "status": "open",
+    "symbol": "ALFA",
+    "where": "raport portfela PDF z 2024-12-31"
+   }
+  ],
+  "valuations": [
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-30",
+    "foreign": 0,
+    "instruments": 102889.07,
+    "source": "PKO raport wyceny",
+    "total": 103215.29
+   },
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-31",
+    "foreign": 0,
+    "instruments": 102900.12,
+    "source": "PKO raport wyceny",
+    "total": 103226.34
+   }
+  ],
+  "meta": [],
+  "konta": {
+   "Inny|5": {
+    "cash": [
+     {
+      "amount": -3490.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "PZU",
+      "quantity": 60,
+      "symbol": "PZU",
+      "value": null
+     }
+    ]
+   },
+   "PKO|11223344": {
+    "cash": [
+     {
+      "amount": -1135,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "BBB",
+      "quantity": 10,
+      "symbol": "BBB",
+      "value": null
+     }
+    ]
+   },
+   "XTB|11111111": {
+    "cash": [
+     {
+      "amount": 391.07,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "Firma A",
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000
+     }
+    ]
+   },
+   "mBank|11112222": {
+    "cash": [
+     {
+      "amount": 878.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "ALFA",
+      "quantity": 6,
+      "symbol": "ALFA",
+      "value": 360
+     },
+     {
+      "name": "ETFX GR ETF",
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": null
+     }
+    ]
+   }
+  },
+  "wartość": [
+   {
+    "account": "Inny|5",
+    "cost": 3683.4,
+    "quantity": 60,
+    "symbol": "PZU",
+    "value": null
+   },
+   {
+    "account": "PKO|11223344",
+    "cost": 1330,
+    "quantity": 10,
+    "symbol": "BBB",
+    "value": null
+   },
+   {
+    "account": "XTB|11111111",
+    "cost": 3263,
+    "quantity": 13,
+    "symbol": "AAA.PL",
+    "value": 3000
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 303.6,
+    "quantity": 6,
+    "symbol": "ALFA",
+    "value": 360
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 874,
+    "quantity": 10,
+    "symbol": "ETFX",
+    "value": null
+   }
+  ],
+  "podatek": [
+   {
+    "base": 0,
+    "cost": 0,
+    "income": 0,
+    "revenue": 0,
+    "taxDividends": 0,
+    "taxSales": 0,
+    "year": 2027
+   },
+   {
+    "base": 143,
+    "cost": 1761.28,
+    "income": 142.72,
+    "revenue": 1904,
+    "taxDividends": 0,
+    "taxSales": 27,
+    "year": 2026
+   },
+   {
+    "base": 376,
+    "cost": 3128.5,
+    "income": 375.5,
+    "revenue": 3504,
+    "taxDividends": 0,
+    "taxSales": 71,
+    "year": 2025
+   }
+  ]
+ },
+ "odwrotnie": {
+  "log": [
+   "wlasne.csv: CSV: 3 nowych transakcji (z 3)",
+   "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …pcj2: 2 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
+   "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 2 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń",
+   "PLN_11111111.xlsx: XTB PLN: 15 nowych operacji (z 15), stan zgodny z raportem XTB",
+   "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
+   "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
+   "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
+   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji"
+  ],
+  "tx": [
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-03-10T09:15:00.000Z",
+    "extId": "csv2:2d39i9:1",
+    "fee": 19,
+    "file": "wlasne.csv",
+    "isin": "PLPZU0000011",
+    "name": "PZU",
+    "price": 61.2,
+    "quantity": 100,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "BUY"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-11-05T11:00:00.000Z",
+    "extId": "csv2:1m634y8:1",
+    "fee": 7.9,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 66.1,
+    "quantity": 40,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "SELL"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 12.4,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-06-20T10:00:00.000Z",
+    "extId": "csv2:dvynhj:1",
+    "fee": 0,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 0,
+    "quantity": 0,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "PKO|zlecenia-bcpcj2",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-02-07T11:00:00.000Z",
+    "extId": "pkozl:9000001",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 133,
+    "quantity": 15,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "BUY"
+   },
+   {
+    "account": "PKO|zlecenia-bcpcj2",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-07-25T10:00:00.000Z",
+    "extId": "pkozl:9000002",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 172,
+    "quantity": 5,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.05,
+    "currency": "PLN",
+    "date": "2026-03-06T10:00:00.000Z",
+    "extId": "xtb:11111111:12",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "opłata SEC (USA) · Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.77,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:8",
+    "fee": 0,
+    "note": "Free-funds Interest Tax 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST_TAX"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -1.9,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:6",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN WHT 19%",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "WHT"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -100,
+    "currency": "PLN",
+    "date": "2026-03-08T10:00:00.000Z",
+    "extId": "xtb:11111111:14",
+    "fee": 0,
+    "note": "przewalutowanie między rachunkami XTB · Currency conversion, PLN to USD",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:9",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -4.28,
+    "currency": "PLN",
+    "date": "2026-03-05T10:00:00.000Z",
+    "extId": "xtb:11111111:11",
+    "fee": 0,
+    "name": "Firma B",
+    "note": "podatek od transakcji finansowych (FTT) · FTT France adj BBB.FR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "BBB.FR",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -400,
+    "currency": "PLN",
+    "date": "2026-03-09T10:00:00.000Z",
+    "extId": "xtb:11111111:15",
+    "fee": 0,
+    "note": "XTB Card OT",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "WITHDRAWAL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:2",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:3",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 901",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-02-01T10:00:00.000Z",
+    "extId": "xtb:11111111:4",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 272,
+    "quantity": 7,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0.05,
+    "currency": "PLN",
+    "date": "2026-03-07T10:00:00.000Z",
+    "extId": "xtb:11111111:13",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "korekta opłaty · corr Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 10,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:5",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN 0.7692/ SHR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:10",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4.02,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:7",
+    "fee": 0,
+    "note": "Free-funds Interest 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4000,
+    "currency": "PLN",
+    "date": "2026-01-02T10:00:00.000Z",
+    "extId": "xtb:11111111:1",
+    "fee": 0,
+    "note": "PAYU deposit",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#2",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-02-12T11:00:00.000Z",
+    "extId": "mbank:11112222:t:12.02.2024 12:00:00;ETFX GR ETF;DEU-XETRA;K;10;20,00;EUR;14,00;PLN;860,00;PLN#1",
+    "fee": 14,
+    "name": "ETFX GR ETF",
+    "note": "DEU-XETRA · kurs 20,00 EUR",
+    "price": 86,
+    "quantity": 10,
+    "source": "mbank",
+    "symbol": "ETFX",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-07-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.07.2024 11:00:00;ALFA;WWA-GPW;S;4;60,00;PLN;3,00;PLN;240,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 60,
+    "quantity": 4,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "SELL"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 2000,
+    "currency": "PLN",
+    "date": "2024-01-05T07:00:00.000Z",
+    "extId": "mbank:11112222:f:05.01.2024 08:00:00;IKZE WPŁATA  JAN TESTOWY;2 000,00#1",
+    "fee": 0,
+    "note": "wpłata IKZE",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 21.5,
+    "currency": "PLN",
+    "date": "2024-12-20T14:00:00.000Z",
+    "extId": "mbank:11112222:f:20.12.2024 15:00:00;Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |DV1;21,5#1",
+    "fee": 0,
+    "isin": "IE0000000001",
+    "note": "Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |D",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "symbol": "IE0000000001",
+    "type": "DIVIDEND"
+   }
+  ],
+  "accounts": [
+   {
+    "broker": "Inny",
+    "key": "Inny|5",
+    "label": "Inny …5",
+    "number": "5",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "PKO",
+    "key": "PKO|11223344",
+    "label": "PKO …3344",
+    "number": "11223344",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "PKO",
+    "key": "PKO|zlecenia-bcpcj2",
+    "label": "PKO …pcj2",
+    "number": "zlecenia-bcpcj2",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "XTB",
+    "key": "XTB|11111111",
+    "label": "XTB PLN",
+    "number": "11111111",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "mBank",
+    "key": "mBank|11112222",
+    "label": "mBank …2222",
+    "number": "11112222",
+    "wrapper": "IKZE"
+   }
+  ],
+  "raw": [],
+  "snapshots": [
+   {
+    "account": "PKO|11223344",
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "broker": "PKO",
+    "cash": 1000,
+    "number": "11223344",
+    "positions": [
+     {
+      "cost": 5000,
+      "currency": "PLN",
+      "name": "ETFX",
+      "price": 300,
+      "quantity": 20,
+      "section": "kurs z 2026-12-15",
+      "symbol": "ETFX",
+      "value": 6000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "XTB|11111111",
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "broker": "XTB",
+    "cash": 391.07,
+    "cashCurrency": "PLN",
+    "number": "11111111",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "name": "Firma A",
+      "price": 230.769231,
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "mBank|11112222",
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "broker": "mBank",
+    "number": "11112222",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "exchange": "WWA-GPW",
+      "name": "ALFA",
+      "price": 60,
+      "quantity": 5,
+      "symbol": "ALFA",
+      "value": 300,
+      "valueCurrency": "PLN"
+     },
+     {
+      "category": "ETF",
+      "cost": null,
+      "currency": "EUR",
+      "exchange": "DEU-XETRA",
+      "name": "ETFX GR ETF",
+      "price": 21,
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": 903,
+      "valueCurrency": "PLN"
+     }
+    ]
+   }
+  ],
+  "prices": [
+   {
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "currency": "PLN",
+    "price": 60,
+    "source": "mBank",
+    "symbol": "ALFA"
+   },
+   {
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "currency": "PLN",
+    "price": 230.769231,
+    "source": "XTB",
+    "symbol": "AAA.PL"
+   },
+   {
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "currency": "PLN",
+    "price": 300,
+    "source": "PKO",
+    "symbol": "ETFX"
+   }
+  ],
+  "issues": [
+   {
+    "account": "mBank|11112222",
+    "amount": 1,
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "currency": "PLN",
+    "date": "2024-01-04",
+    "file": "mbank_finanse.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_finanse.csv"
+     }
+    ],
+    "key": "r:mBank:mBank|11112222:9mtz8j",
+    "kind": "finanse",
+    "level": "error",
+    "proposal": {
+     "amount": 1,
+     "currency": "PLN",
+     "date": "2024-01-04T12:00:00.000Z",
+     "fee": 0,
+     "label": "Przejrzyj propozycję z wiersza",
+     "note": "z nierozpoznanego wiersza (mbank_finanse.csv, linia 19) – sprawdź typ i kwotę",
+     "price": 0,
+     "quantity": 0,
+     "source": "manual",
+     "type": "DEPOSIT"
+    },
+    "raw": "04.01.2024 08:00:00;Coś nowego;1,00",
+    "reason": "nieznany rodzaj operacji: „Coś nowego” – kwota nie została ujęta",
+    "status": "open",
+    "where": "linia 19"
+   }
+  ],
+  "valuations": [
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-30",
+    "foreign": 0,
+    "instruments": 102889.07,
+    "source": "PKO raport wyceny",
+    "total": 103215.29
+   },
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-31",
+    "foreign": 0,
+    "instruments": 102900.12,
+    "source": "PKO raport wyceny",
+    "total": 103226.34
+   }
+  ],
+  "meta": [],
+  "konta": {
+   "Inny|5": {
+    "cash": [
+     {
+      "amount": -3490.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "PZU",
+      "quantity": 60,
+      "symbol": "PZU",
+      "value": null
+     }
+    ]
+   },
+   "PKO|11223344": {
+    "cash": [
+     {
+      "amount": 1000,
+      "currency": "PLN",
+      "fromReport": "2026-12-15T16:20:49.000Z"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "fromReport": "2026-12-15T16:20:49.000Z",
+      "name": "ETFX",
+      "quantity": 20,
+      "symbol": "ETFX",
+      "value": 6000
+     }
+    ]
+   },
+   "PKO|zlecenia-bcpcj2": {
+    "cash": [
+     {
+      "amount": -1135,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "BBB",
+      "quantity": 10,
+      "symbol": "BBB",
+      "value": null
+     }
+    ]
+   },
+   "XTB|11111111": {
+    "cash": [
+     {
+      "amount": 391.07,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "Firma A",
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000
+     }
+    ]
+   },
+   "mBank|11112222": {
+    "cash": [
+     {
+      "amount": 878.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "ALFA",
+      "quantity": 6,
+      "symbol": "ALFA",
+      "value": 360
+     },
+     {
+      "name": "ETFX GR ETF",
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": null
+     }
+    ]
+   }
+  },
+  "wartość": [
+   {
+    "account": "Inny|5",
+    "cost": 3683.4,
+    "quantity": 60,
+    "symbol": "PZU",
+    "value": null
+   },
+   {
+    "account": "PKO|11223344",
+    "cost": 5000,
+    "quantity": 20,
+    "symbol": "ETFX",
+    "value": 6000
+   },
+   {
+    "account": "PKO|zlecenia-bcpcj2",
+    "cost": 1330,
+    "quantity": 10,
+    "symbol": "BBB",
+    "value": null
+   },
+   {
+    "account": "XTB|11111111",
+    "cost": 3263,
+    "quantity": 13,
+    "symbol": "AAA.PL",
+    "value": 3000
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 303.6,
+    "quantity": 6,
+    "symbol": "ALFA",
+    "value": 360
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 874,
+    "quantity": 10,
+    "symbol": "ETFX",
+    "value": null
+   }
+  ],
+  "podatek": [
+   {
+    "base": 0,
+    "cost": 0,
+    "income": 0,
+    "revenue": 0,
+    "taxDividends": 0,
+    "taxSales": 0,
+    "year": 2027
+   },
+   {
+    "base": 143,
+    "cost": 1761.28,
+    "income": 142.72,
+    "revenue": 1904,
+    "taxDividends": 0,
+    "taxSales": 27,
+    "year": 2026
+   },
+   {
+    "base": 376,
+    "cost": 3128.5,
+    "income": 375.5,
+    "revenue": 3504,
+    "taxDividends": 0,
+    "taxSales": 71,
+    "year": 2025
+   }
+  ]
+ },
+ "powtórnie": {
+  "log": [
+   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji",
+   "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
+   "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
+   "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
+   "PLN_11111111.xlsx: XTB PLN: 15 nowych operacji (z 15), stan zgodny z raportem XTB",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 4 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 2 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "Raport_historia_zlecen.csv: pytanie o rachunek (1)",
+   "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 2 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
+   "wlasne.csv: CSV: 3 nowych transakcji (z 3)",
+   "mbank_portfel.pdf: mBank: raport portfela z 2024-12-31, 2 pozycji",
+   "pko_instrumenty.pdf: PKO: raport portfela z 2026-12-14, 1 pozycji",
+   "pko_wycena.pdf: PKO: wycena na 2026-12-15, 1 pozycji, środki 1000.00 PLN",
+   "pko_raport.pdf: PKO: dzienna wycena 2025-01-01–2025-12-31, 2 dni (bez operacji – wpłaty i zakupy są w historii operacji)",
+   "PLN_11111111.xlsx: XTB PLN: 0 nowych operacji (z 15), stan zgodny z raportem XTB",
+   "mbank_transakcje.csv: mBank (historia transakcji 2024-01-01–2024-12-31): 0 nowych operacji (z 4), pominięto 0 blokad/rozliczeń; 1 różnic z raportem z 2024-12-31; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "mbank_finanse.csv: mBank IKZE (historia finansowa 2024-01-01–2024-12-31): 0 nowych operacji (z 2), pominięto 0 blokad/rozliczeń; ⚠ 1 do sprawdzenia → Transakcje › Do poprawy",
+   "Raport_historia_zlecen.csv: PKO (historia zleceń 2025-02-07–2025-07-25) → PKO …3344: 0 nowych operacji (z 2), pominięto 0 zleceń bez wykonania. Uwaga: plik nie ma cen wykonania, prowizji, wpłat ani obligacji – cena = limit zlecenia, dzień = ważność zlecenia",
+   "wlasne.csv: CSV: 0 nowych transakcji (z 3), 3 już było w aplikacji"
+  ],
+  "tx": [
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-03-10T09:15:00.000Z",
+    "extId": "csv2:2d39i9:1",
+    "fee": 19,
+    "file": "wlasne.csv",
+    "isin": "PLPZU0000011",
+    "name": "PZU",
+    "price": 61.2,
+    "quantity": 100,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "BUY"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 0,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-11-05T11:00:00.000Z",
+    "extId": "csv2:1m634y8:1",
+    "fee": 7.9,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 66.1,
+    "quantity": 40,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "SELL"
+   },
+   {
+    "account": "Inny|5",
+    "amount": 12.4,
+    "batch": "rd4d87",
+    "clock": "pl",
+    "currency": "PLN",
+    "date": "2025-06-20T10:00:00.000Z",
+    "extId": "csv2:dvynhj:1",
+    "fee": 0,
+    "file": "wlasne.csv",
+    "name": "PZU",
+    "price": 0,
+    "quantity": 0,
+    "source": "csv",
+    "symbol": "PZU",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "PKO|11223344",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-02-07T11:00:00.000Z",
+    "extId": "pkozl:9000001",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 133,
+    "quantity": 15,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "BUY"
+   },
+   {
+    "account": "PKO|11223344",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2025-07-25T10:00:00.000Z",
+    "extId": "pkozl:9000002",
+    "fee": 0,
+    "file": "Raport_historia_zlecen.csv",
+    "note": "z historii zleceń PKO (zrealizowane): cena = limit zlecenia, dzień = ważność zlecenia, bez prowizji",
+    "price": 172,
+    "quantity": 5,
+    "source": "csv",
+    "symbol": "BBB",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.05,
+    "currency": "PLN",
+    "date": "2026-03-06T10:00:00.000Z",
+    "extId": "xtb:11111111:12",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "opłata SEC (USA) · Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -0.77,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:8",
+    "fee": 0,
+    "note": "Free-funds Interest Tax 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST_TAX"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -1.9,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:6",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN WHT 19%",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "WHT"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -100,
+    "currency": "PLN",
+    "date": "2026-03-08T10:00:00.000Z",
+    "extId": "xtb:11111111:14",
+    "fee": 0,
+    "note": "przewalutowanie między rachunkami XTB · Currency conversion, PLN to USD",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:9",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -4.28,
+    "currency": "PLN",
+    "date": "2026-03-05T10:00:00.000Z",
+    "extId": "xtb:11111111:11",
+    "fee": 0,
+    "name": "Firma B",
+    "note": "podatek od transakcji finansowych (FTT) · FTT France adj BBB.FR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "BBB.FR",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": -400,
+    "currency": "PLN",
+    "date": "2026-03-09T10:00:00.000Z",
+    "extId": "xtb:11111111:15",
+    "fee": 0,
+    "note": "XTB Card OT",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "WITHDRAWAL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:2",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-01-05T10:00:00.000Z",
+    "extId": "xtb:11111111:3",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 901",
+    "price": 251,
+    "quantity": 10,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "BUY"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2026-02-01T10:00:00.000Z",
+    "extId": "xtb:11111111:4",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "pozycja 900",
+    "price": 272,
+    "quantity": 7,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "SELL"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 0.05,
+    "currency": "PLN",
+    "date": "2026-03-07T10:00:00.000Z",
+    "extId": "xtb:11111111:13",
+    "fee": 0,
+    "name": "Firma C",
+    "note": "korekta opłaty · corr Sec Fee adj CCC.US",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "CCC.US",
+    "type": "FEE"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 10,
+    "currency": "PLN",
+    "date": "2026-03-01T10:00:00.000Z",
+    "extId": "xtb:11111111:5",
+    "fee": 0,
+    "name": "Firma A",
+    "note": "AAA.PL PLN 0.7692/ SHR",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "symbol": "AAA.PL",
+    "type": "DIVIDEND"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 15,
+    "currency": "PLN",
+    "date": "2026-03-04T10:00:00.000Z",
+    "extId": "xtb:11111111:10",
+    "fee": 0,
+    "note": "przelew między podkontami XTB · Transfer from 11111111 to 22222222",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "TRANSFER"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4.02,
+    "currency": "PLN",
+    "date": "2026-03-03T10:00:00.000Z",
+    "extId": "xtb:11111111:7",
+    "fee": 0,
+    "note": "Free-funds Interest 2026-02",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "INTEREST"
+   },
+   {
+    "account": "XTB|11111111",
+    "amount": 4000,
+    "currency": "PLN",
+    "date": "2026-01-02T10:00:00.000Z",
+    "extId": "xtb:11111111:1",
+    "fee": 0,
+    "note": "PAYU deposit",
+    "price": 0,
+    "quantity": 0,
+    "source": "xtb",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-01-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.01.2024 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN#2",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 50,
+    "quantity": 5,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-02-12T11:00:00.000Z",
+    "extId": "mbank:11112222:t:12.02.2024 12:00:00;ETFX GR ETF;DEU-XETRA;K;10;20,00;EUR;14,00;PLN;860,00;PLN#1",
+    "fee": 14,
+    "name": "ETFX GR ETF",
+    "note": "DEU-XETRA · kurs 20,00 EUR",
+    "price": 86,
+    "quantity": 10,
+    "source": "mbank",
+    "symbol": "ETFX",
+    "type": "BUY"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 0,
+    "currency": "PLN",
+    "date": "2024-07-10T09:00:00.000Z",
+    "extId": "mbank:11112222:t:10.07.2024 11:00:00;ALFA;WWA-GPW;S;4;60,00;PLN;3,00;PLN;240,00;PLN#1",
+    "fee": 3,
+    "name": "ALFA",
+    "note": "WWA-GPW",
+    "price": 60,
+    "quantity": 4,
+    "source": "mbank",
+    "symbol": "ALFA",
+    "type": "SELL"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 2000,
+    "currency": "PLN",
+    "date": "2024-01-05T07:00:00.000Z",
+    "extId": "mbank:11112222:f:05.01.2024 08:00:00;IKZE WPŁATA  JAN TESTOWY;2 000,00#1",
+    "fee": 0,
+    "note": "wpłata IKZE",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "type": "DEPOSIT"
+   },
+   {
+    "account": "mBank|11112222",
+    "amount": 21.5,
+    "currency": "PLN",
+    "date": "2024-12-20T14:00:00.000Z",
+    "extId": "mbank:11112222:f:20.12.2024 15:00:00;Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |DV1;21,5#1",
+    "fee": 0,
+    "isin": "IE0000000001",
+    "note": "Dywidenda z 10 PW: IE0000000001 DP: 2024-12-10 stawka brutto w wal.: 0.5 stawka podatku: 0% kurs przewalutowania: 4.3 |D",
+    "price": 0,
+    "quantity": 0,
+    "source": "mbank",
+    "symbol": "IE0000000001",
+    "type": "DIVIDEND"
+   }
+  ],
+  "accounts": [
+   {
+    "broker": "Inny",
+    "key": "Inny|5",
+    "label": "Inny …5",
+    "number": "5",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "PKO",
+    "key": "PKO|11223344",
+    "label": "PKO …3344",
+    "number": "11223344",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "XTB",
+    "key": "XTB|11111111",
+    "label": "XTB PLN",
+    "number": "11111111",
+    "wrapper": "Zwykły"
+   },
+   {
+    "broker": "mBank",
+    "key": "mBank|11112222",
+    "label": "mBank …2222",
+    "number": "11112222",
+    "wrapper": "IKZE"
+   }
+  ],
+  "raw": [],
+  "snapshots": [
+   {
+    "account": "PKO|11223344",
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "broker": "PKO",
+    "cash": 1000,
+    "number": "11223344",
+    "positions": [
+     {
+      "cost": 5000,
+      "currency": "PLN",
+      "name": "ETFX",
+      "price": 300,
+      "quantity": 20,
+      "section": "kurs z 2026-12-15",
+      "symbol": "ETFX",
+      "value": 6000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "XTB|11111111",
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "broker": "XTB",
+    "cash": 391.07,
+    "cashCurrency": "PLN",
+    "number": "11111111",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "name": "Firma A",
+      "price": 230.769231,
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000,
+      "valueCurrency": "PLN"
+     }
+    ]
+   },
+   {
+    "account": "mBank|11112222",
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "broker": "mBank",
+    "number": "11112222",
+    "positions": [
+     {
+      "cost": null,
+      "currency": "PLN",
+      "exchange": "WWA-GPW",
+      "name": "ALFA",
+      "price": 60,
+      "quantity": 5,
+      "symbol": "ALFA",
+      "value": 300,
+      "valueCurrency": "PLN"
+     },
+     {
+      "category": "ETF",
+      "cost": null,
+      "currency": "EUR",
+      "exchange": "DEU-XETRA",
+      "name": "ETFX GR ETF",
+      "price": 21,
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": 903,
+      "valueCurrency": "PLN"
+     }
+    ]
+   }
+  ],
+  "prices": [
+   {
+    "asOf": "2024-12-31T11:00:00.000Z",
+    "currency": "PLN",
+    "price": 60,
+    "source": "mBank",
+    "symbol": "ALFA"
+   },
+   {
+    "asOf": "2026-12-15T16:00:00.000Z",
+    "currency": "PLN",
+    "price": 230.769231,
+    "source": "XTB",
+    "symbol": "AAA.PL"
+   },
+   {
+    "asOf": "2026-12-15T16:20:49.000Z",
+    "currency": "PLN",
+    "price": 300,
+    "source": "PKO",
+    "symbol": "ETFX"
+   }
+  ],
+  "issues": [
+   {
+    "account": "mBank|11112222",
+    "amount": 1,
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "currency": "PLN",
+    "date": "2024-01-04",
+    "file": "mbank_finanse.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_finanse.csv"
+     }
+    ],
+    "key": "r:mBank:mBank|11112222:9mtz8j",
+    "kind": "finanse",
+    "level": "error",
+    "proposal": {
+     "amount": 1,
+     "currency": "PLN",
+     "date": "2024-01-04T12:00:00.000Z",
+     "fee": 0,
+     "label": "Przejrzyj propozycję z wiersza",
+     "note": "z nierozpoznanego wiersza (mbank_finanse.csv, linia 19) – sprawdź typ i kwotę",
+     "price": 0,
+     "quantity": 0,
+     "source": "manual",
+     "type": "DEPOSIT"
+    },
+    "raw": "04.01.2024 08:00:00;Coś nowego;1,00",
+    "reason": "nieznany rodzaj operacji: „Coś nowego” – kwota nie została ujęta",
+    "status": "open",
+    "where": "linia 19"
+   },
+   {
+    "account": "mBank|11112222",
+    "at": "2027-01-15T12:00:00.000Z",
+    "broker": "mBank",
+    "file": "mbank_transakcje.csv",
+    "history": [
+     {
+      "at": "2027-01-15T12:00:00.000Z",
+      "status": "open",
+      "why": "wykryte w mbank_transakcje.csv"
+     }
+    ],
+    "key": "m:mBank|11112222:ALFA",
+    "level": "mismatch",
+    "raw": "ALFA: z historii 6, w raporcie 5",
+    "reason": "ilość z historii transakcji różni się od raportu – np. podział spółki, przeniesienie papierów albo brak części historii",
+    "status": "open",
+    "symbol": "ALFA",
+    "where": "raport portfela PDF z 2024-12-31"
+   }
+  ],
+  "valuations": [
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-30",
+    "foreign": 0,
+    "instruments": 102889.07,
+    "source": "PKO raport wyceny",
+    "total": 103215.29
+   },
+   {
+    "account": "PKO|11223344",
+    "cash": 326.22,
+    "date": "2025-12-31",
+    "foreign": 0,
+    "instruments": 102900.12,
+    "source": "PKO raport wyceny",
+    "total": 103226.34
+   }
+  ],
+  "meta": [],
+  "konta": {
+   "Inny|5": {
+    "cash": [
+     {
+      "amount": -3490.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "PZU",
+      "quantity": 60,
+      "symbol": "PZU",
+      "value": null
+     }
+    ]
+   },
+   "PKO|11223344": {
+    "cash": [
+     {
+      "amount": -1135,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "BBB",
+      "quantity": 10,
+      "symbol": "BBB",
+      "value": null
+     }
+    ]
+   },
+   "XTB|11111111": {
+    "cash": [
+     {
+      "amount": 391.07,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "Firma A",
+      "quantity": 13,
+      "symbol": "AAA.PL",
+      "value": 3000
+     }
+    ]
+   },
+   "mBank|11112222": {
+    "cash": [
+     {
+      "amount": 878.5,
+      "currency": "PLN"
+     }
+    ],
+    "cashUnknown": false,
+    "positions": [
+     {
+      "name": "ALFA",
+      "quantity": 6,
+      "symbol": "ALFA",
+      "value": 360
+     },
+     {
+      "name": "ETFX GR ETF",
+      "quantity": 10,
+      "symbol": "ETFX",
+      "value": null
+     }
+    ]
+   }
+  },
+  "wartość": [
+   {
+    "account": "Inny|5",
+    "cost": 3683.4,
+    "quantity": 60,
+    "symbol": "PZU",
+    "value": null
+   },
+   {
+    "account": "PKO|11223344",
+    "cost": 1330,
+    "quantity": 10,
+    "symbol": "BBB",
+    "value": null
+   },
+   {
+    "account": "XTB|11111111",
+    "cost": 3263,
+    "quantity": 13,
+    "symbol": "AAA.PL",
+    "value": 3000
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 303.6,
+    "quantity": 6,
+    "symbol": "ALFA",
+    "value": 360
+   },
+   {
+    "account": "mBank|11112222",
+    "cost": 874,
+    "quantity": 10,
+    "symbol": "ETFX",
+    "value": null
+   }
+  ],
+  "podatek": [
+   {
+    "base": 0,
+    "cost": 0,
+    "income": 0,
+    "revenue": 0,
+    "taxDividends": 0,
+    "taxSales": 0,
+    "year": 2027
+   },
+   {
+    "base": 143,
+    "cost": 1761.28,
+    "income": 142.72,
+    "revenue": 1904,
+    "taxDividends": 0,
+    "taxSales": 27,
+    "year": 2026
+   },
+   {
+    "base": 376,
+    "cost": 3128.5,
+    "income": 375.5,
+    "revenue": 3504,
+    "taxDividends": 0,
+    "taxSales": 71,
+    "year": 2025
+   }
+  ]
+ }
+}
