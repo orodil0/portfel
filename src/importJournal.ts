@@ -14,7 +14,7 @@ import type { Table } from 'dexie'
 import { db, getMeta, setMeta } from './db'
 import { buildModel, readModelData, type ModelData } from './model'
 import { ledger, openingFor, type Reading } from './core/ledger'
-import { qtyAfter, txOrder } from './core/lots'
+import { qtyAfter, sortTx } from './core/lots'
 import { needsAutoOpening, type OpeningChanges } from './core/opening'
 import { undoneAfter, type UndoneMap } from './core/undone'
 import { UNDONE_KEY } from './importLink'
@@ -243,7 +243,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     // #68: symbol z pliku może oznaczać dwa walory – ilość sprawdzamy dla każdego waloru, na który rozchodzą się operacje symbolu
     const papers = new Set<string>()
     left.forEach((t, i) => { if (t.symbol && pairs.has(`${t.account}\n${t.symbol}`)) papers.add(`${t.account}\n${read[i]!.symbol}`) })
-    const booked = [...read].sort(txOrder)
+    const booked = sortTx([...read])
     for (const k of [...papers].sort()) {
       const [key, symbol] = k.split('\n') as [string, string]
       const q = booked.filter(t => t.account === key && t.symbol === symbol).reduce((s, t) => qtyAfter(s, t), 0)
