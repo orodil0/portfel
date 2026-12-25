@@ -7,6 +7,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {} }))
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
 const { db, exportAll } = await import('../src/db')
 const { importFile, describeFile, ImportNeedsAccount } = await import('../src/importer')
+const run = importFile
 
 // Dane fikcyjne w układzie eksportu PKO „Historia zleceń” (UTF-8 z BOM, CRLF).
 const HEAD = 'Id zlecenia;Walor;Giełda;Waluta notowania;Oferta;Ilość;Ilość wykonana;Typ zlecenia;Limit ceny;Waluta Limit ceny;Stan;Ważność'
@@ -54,10 +55,15 @@ describe('PKO – historia zleceń: import', () => {
   it('lista plików nazywa format', async () => {
     expect((await describeFile(file(SAMPLE))).label).toContain('PKO – historia zleceń')
   })
-  it('bez rachunków PKO w aplikacji tworzy nowy rachunek; ponowny import nic nie dubluje', async () => {
-    expect(await importFile(file(SAMPLE))).toContain('4 nowych operacji')
+  it('bez rachunków PKO w aplikacji pyta, zamiast po cichu tworzyć rachunek; nowy rachunek powstaje po jawnym wyborze, ponowny import nic nie dubluje', async () => {
+    const e: any = await importFile(file(SAMPLE)).catch(x => x)
+    expect(e).toBeInstanceOf(ImportNeedsAccount)
+    expect([e.unknown[0].noNumber, e.unknown[0].noTarget, e.manual]).toEqual([true, true, []])
+    expect([await db.accounts.count(), await db.tx.count()]).toEqual([0, 0])
+    expect(await importFile(file(SAMPLE), { accounts: { [e.unknown[0].key]: e.unknown[0].key } })).toContain('4 nowych operacji')
     const acc = (await db.accounts.toArray()).map(a => a.key)
     expect(acc).toHaveLength(1); expect(acc[0]).toMatch(/^PKO\|zlecenia-/)
+    // te same zlecenia są już w aplikacji: bez pytania, na ten sam rachunek
     expect(await importFile(file(SAMPLE))).toContain('0 nowych operacji')
     expect(await db.tx.count()).toBe(4)
   })
@@ -78,6 +84,8 @@ describe('PKO – historia zleceń: import', () => {
     expect(await db.tx.where('account').equals('PKO|111').count()).toBe(5)
   })
   it('#230: błąd wiersza zamyka się sam, gdy poprawiony plik obejmuje jego datę; plik z innego okresu go nie zamyka', async () => {
+    await db.accounts.put({ key: 'PKO|111', broker: 'PKO', number: '111', label: 'PKO …111', wrapper: 'Zwykły' } as any)
+    const importFile = async (f: File) => { const e: any = await run(f).catch(x => x); return e instanceof ImportNeedsAccount ? run(f, { accounts: { [e.unknown[0].key]: 'PKO|111' } }) : typeof e === 'string' ? e : Promise.reject(e) }
     const BAD = '9000009;AAA;WWA;PLN;Kupno;5;5;PKC;;PLN;Zrealizowane;04.03.2025\r\n'
     await importFile(file(SAMPLE + BAD))
     const [open] = await db.issues.toArray()

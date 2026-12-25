@@ -62,7 +62,9 @@ export interface OverlapRow { row: number; /** Identyfikator, jaki wiersz dosta�
  * Zbieżne wiersze są domyślnie pomijane; `print` – odcisk pokazanej listy, odsyłany z odpowiedzią i sprawdzany przy zapisie.
  */
 export class ImportNeedsOverlap extends Error {
-  constructor(public file: File, public account: string, public label: string, public rows: OverlapRow[], public print: string) {
+  constructor(public file: File, public account: string, public label: string, public rows: OverlapRow[], public print: string,
+    /** Wcześniejsze odpowiedzi tego importu (rachunek, zgoda na zastąpienie) – ponowienie z karty przekazuje je dalej. */
+    public answers: object = {}) {
     super(`na rachunku „${label}” są już operacje z pliku CSV o tej samej treści co ${rows.length} ${rows.length === 1 ? 'wiersz' : 'wierszy'} tego pliku – zdecyduj, czy to te same operacje`)
     this.name = 'ImportNeedsOverlap'
   }

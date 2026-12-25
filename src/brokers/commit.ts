@@ -127,7 +127,10 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
       const list: OverlapRow[] = [...overlap].map(([i, t]) => ({ row: plan[i].line, id: plan[i].extId, text: rowLine(rows[i]), stored: `${t.date.slice(0, 10)}${t.file ? `, plik ${t.file}` : ''}` }))
       const print = hash([...overlap].map(([i, t]) => `${plan[i].extId}\n${t.id}\n${t.extId}`).join('\n'))
       // odpowiedź dotyczy dokładnie pokazanej listy: zmiana danych od wyświetlenia pytania wstrzymuje zapis
-      if (ctx.overlap?.print !== print) throw new ImportNeedsOverlap(file, main, (await db.accounts.get(main))?.label ?? main, list, print)
+      if (ctx.overlap?.print !== print) {
+        const { file: _f, batch: _b, overlap: _o, ...answers } = ctx
+        throw new ImportNeedsOverlap(file, main, (await db.accounts.get(main))?.label ?? main, list, print, answers)
+      }
     }
     const apart = new Set(ctx.overlap?.distinct ?? [])
     const probs = new Map<string, ImportProblem[]>()
