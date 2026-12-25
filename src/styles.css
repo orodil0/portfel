@@ -16,6 +16,8 @@ header { display:flex; align-items:baseline; gap:12px } h1 { font-size: 26px; ma
 .bl { overflow:hidden; text-overflow: ellipsis; white-space: nowrap } .bv { text-align:right; color: var(--muted) }
 .bt { height: 14px; } .bt span { display:block; height:100%; background: var(--accent); border-radius: 0 4px 4px 0 }
 .list .row { padding: 9px 0; border-bottom: 1px solid var(--line) } .list .row:last-child { border:0 }
+/* długie nazwy bez spacji (rachunki, walory) łamią się zamiast wychodzić poza kafelek */
+.list .row > div:first-child { min-width: 0; overflow-wrap: anywhere } #tx-chipy button { max-width: 100%; overflow-wrap: anywhere }
 .row { display:flex; justify-content: space-between; align-items:center; gap: 10px; flex-wrap: wrap } .right { text-align:right }
 .tap { cursor: pointer } .muted { color: var(--muted) } .small { font-size: 13px } .pos { color: var(--pos) } .neg { color: var(--neg) }
 table.t { width:100%; border-collapse: collapse; font-size: 14px } .t th, .t td { text-align:right; padding: 6px 4px; border-bottom:1px solid var(--line) } .t th:first-child, .t td:first-child { text-align:left }
@@ -37,7 +39,7 @@ details { margin-top: 8px } summary { cursor:pointer; color: var(--link) }
   .app .tabbar { top: var(--bar-top) } .app .toolbar { top: calc(var(--bar-top) + var(--nav-h)) }
 }
 
-.issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; gap: 4px; }
+.issue { border-top: 1px solid var(--line, #ddd); padding: 8px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap: anywhere; }
 .issue .raw { font-size: 11px; white-space: pre-wrap; word-break: break-all; opacity: .8; }
 .issue .chip { font-size: 11px; border: 1px solid var(--line, #ddd); border-radius: 8px; padding: 0 6px; }
 .issue-close { display: grid; gap: 6px; flex-basis: 100%; }
@@ -224,7 +226,7 @@ header .gear .badge { position: absolute; top: -2px; right: -6px; width: 8px; he
   .hist { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0 14px; align-items: start } .hist-main { display: block }
   .hist-side { --top: calc(var(--bar-top, 0px) + var(--nav-h, 48px)); display: block; position: sticky; top: var(--top); max-height: calc(100vh - var(--top)); overflow-y: auto; overscroll-behavior: contain }
   .hist-side .card.row { flex-direction: column; align-items: stretch } .hist-side .card.row > * { width: 100% }
-  .hist-side #tx-filtry > summary { pointer-events: none; color: var(--text); font-weight: 600 } .hist-side #tx-filtry :is(.two, .three) { grid-template-columns: 1fr }
+  .hist-side #tx-filtry > summary { pointer-events: none; color: var(--text); font-weight: 600 } .hist-side #tx-filtry :is(.two, .three) { grid-template-columns: minmax(0, 1fr) }
 }
 
 /* Pulpit: „Do zrobienia” – nagłówek z licznikiem nad najpilniejszą sprawą */
