@@ -5,7 +5,7 @@ import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type Accou
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
 import { bookTx } from './core/bookDay'
-import { safeEdit } from './core/validate'
+import { safeEdit, handMark } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
 import { FX, type FxCache } from './core/fx'
@@ -338,7 +338,7 @@ export async function applySplitCash(id: number, choice: SplitCashChoice) {
     if (!t) throw new Error('Tego wpisu już nie ma – odśwież widok.')
     const plan = splitCashPlan(t, choice)
     if (plan.add && await db.tx.where('extId').equals(plan.add.extId!).count()) throw new Error('Ten podział został już rozdzielony – operacja pieniężna istnieje w Transakcjach.')
-    await db.tx.update(id, plan.changes)
+    await db.tx.update(id, { ...plan.changes, ...handMark(t) })
     // korekta wpisu z importu nie może przywrócić wyzerowanych pól
     if (t.extId) {
       const all = await getMeta<Record<string, TxEdit>>('txEdits', {}), e = all[t.extId] as Record<string, unknown> | undefined

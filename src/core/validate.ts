@@ -11,6 +11,8 @@ export function splitCashFields(x: Record<string, unknown>): { field: keyof type
   if (x.type !== 'SPLIT') return []
   return (['amount', 'price', 'fee'] as const).filter(k => fin(x[k]) && x[k] !== 0).map(k => ({ field: k, label: SPLIT_CASH_LABEL[k], value: x[k] as number }))
 }
+/** #267: oznaczenie dopisywane do zapisu, gdy użytkownik zmienia operację pochodzącą z importu. */
+export const handMark = (t: { imports?: string[] }) => (t.imports?.length ? { handEdited: true as const } : {})
 export const splitCash = (x: Record<string, unknown>) => x.type === 'SPLIT' && (['amount', 'price', 'fee'] as const).some(k => fin(x[k]) && x[k] !== 0)
 
 /**
@@ -63,6 +65,7 @@ export function signSuspects<T extends { id?: number; extId?: string; type?: unk
 export function txProblems(x: Record<string, unknown>, strict = true): string[] {
   const out: string[] = []
   if (typeof x.date !== 'string' || !Number.isFinite(Date.parse(x.date))) out.push('błędna data')
+  if (x.handEdited !== undefined && x.handEdited !== true) out.push('błędne oznaczenie ręcznej zmiany')
   if (!TX_TYPES.includes(x.type as any)) out.push(`nieznany typ ${String(x.type)}`)
   else if (x.type === 'BUY' || x.type === 'SELL') {
     if (typeof x.symbol !== 'string' || !x.symbol.trim()) out.push('kupno/sprzedaż bez papieru')

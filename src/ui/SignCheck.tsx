@@ -4,7 +4,7 @@ import { useSort } from './sort'
 import { db, getMeta, setMeta } from '../db'
 import { date as dayPl } from '../fmt'
 import { useLive, type Model, type TxEdit } from '../model'
-import { signKey, signSuspects } from '../core/validate'
+import { signKey, signSuspects, handMark } from '../core/validate'
 import { TX_PL, type Tx } from '../core/types'
 
 const n2 = (v: number) => v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -37,7 +37,7 @@ export function SignCheckCard({ m, keep }: { m: Model; keep: (account: string) =
     try {
       // wpis z XTB jest odtwarzany przy imporcie – korekta trzymana osobno przetrwa ponowny import (jak inne poprawki wpisów)
       if (t.source === 'xtb' && t.extId) { const all = await getMeta<Record<string, TxEdit>>('txEdits', {}); await setMeta('txEdits', { ...all, [t.extId]: { ...all[t.extId], amount: -t.amount } }) }
-      else await db.tx.update(t.id!, { amount: -t.amount })
+      else await db.tx.update(t.id!, { amount: -t.amount, ...handMark(t) })
     } catch (e: any) { setMsg(String(e?.message ?? e)) }
   }
   return (

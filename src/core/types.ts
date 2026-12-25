@@ -49,6 +49,8 @@ export interface Tx {
   linked?: string
   /** Etap 4: importy z dziennika, które zawierały tę operację. Brak = operacja sprzed dziennika albo ręczna: cofnięcie importu jej nie usuwa. */
   imports?: string[]
+  /** #267: wpis z importu zmieniony ręcznie – „Cofnij import” go zostawia. */
+  handEdited?: true
   note?: string
   /** Wpis z importu poprawiony przez użytkownika (korekta trzymana osobno, przetrwa ponowny import). */
   /** #52: zapis z bazy (prawdziwa chwila UTC), gdy model przeliczył `date` na czas polski. Nie jest zapisywany. */

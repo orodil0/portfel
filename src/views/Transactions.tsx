@@ -3,7 +3,7 @@ import { canCloseManually, manualClose, manualReason, MANUAL_REASON_MIN } from '
 import { symLabel } from '../core/assetId'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { activeAccounts } from '../core/accounts'
-import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems } from '../core/validate'
+import { FLIPPABLE, fromLocalInput, oppositeSign, signedAmount, splitCashFields, toLocalInput, txProblems, handMark } from '../core/validate'
 import { SignCheckCard } from '../ui/SignCheck'
 import { YearEdgeCard } from '../ui/YearEdge'
 import { db, getMeta } from '../db'
@@ -37,6 +37,32 @@ export async function deleteTx(id: number) {
   offerUndo(`Usunięto: ${TX_PL[row.type]}${row.symbol ? ' ' + row.symbol : ''} z ${row.date.slice(0, 10).split('-').reverse().join('.')}`, () => db.tx.put(row))
 }
 
+const FIELD_PL: Partial<Record<keyof Tx, string>> = { account: 'rachunek', type: 'typ', date: 'data', symbol: 'symbol', name: 'nazwa', currency: 'waluta', quantity: 'ilość', price: 'cena', fee: 'prowizja', amount: 'kwota', note: 'notatka' }
+const sameValue = (a: unknown, b: unknown) => (a ?? '') === (b ?? '')
+
+/**
+ * #266: zapisuje na bieżącym wierszu tylko pola zmienione w formularzu (`before` → `after`). Reszta wiersza, w tym potwierdzenia
+ * importów, zostaje taka jak w bazie. `opened` – wiersz z chwili otwarcia: zmiana tego samego pola w międzyczasie zatrzymuje zapis.
+ */
+export async function saveEdit(id: number, opened: Tx | undefined, before: Tx, after: Tx): Promise<Tx> {
+  return db.transaction('rw', db.tx, async () => {
+    const cur = await db.tx.get(id)
+    if (!cur) throw new Error('Nie zapisano: tego wpisu już nie ma (usunięty w międzyczasie).')
+    const keys = new Set((Object.keys(FIELD_PL) as (keyof Tx)[]).filter(k => !sameValue(before[k], after[k])))
+    // zmiana typu przesądza o wszystkich liczbach wpisu
+    if (keys.has('type')) for (const k of ['quantity', 'price', 'fee', 'amount'] as const) keys.add(k)
+    // #107: zapis podziału zeruje kwotę, cenę i prowizję (formularz o tym ostrzega)
+    if (after.type === 'SPLIT') for (const k of ['price', 'fee', 'amount'] as const) if (cur[k]) keys.add(k)
+    const changed = [...keys].filter(k => !sameValue(cur[k], after[k]))
+    const clash = changed.filter(k => !sameValue(cur[k], opened?.[k]))
+    if (clash.length) throw new Error(`Nie zapisano: od otwarcia formularza ten wpis zmienił się gdzie indziej (${clash.map(k => FIELD_PL[k]).join(', ')}). Zamknij formularz i otwórz wpis ponownie.`)
+    if (!changed.length) return cur
+    const patch = { ...Object.fromEntries(changed.map(k => [k, after[k]])), ...handMark(cur) }
+    await db.tx.update(id, patch)
+    return { ...cur, ...patch }
+  })
+}
+
 export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDone: () => void; onSaved?: (id: number, row: Tx) => void }) {
   const stored = init.at ?? init.date // #52: formularz pracuje na zapisie z bazy, nie na czasie przeliczonym przez model
   const [t, setT] = useState<Tx>(() => ({ ...init, at: undefined, date: toLocalInput(stored), ...(!init.id && m.accounts.get(init.account)?.currency && init.currency === 'PLN' ? { currency: m.accounts.get(init.account)!.currency! } : {}) }))
@@ -46,6 +72,9 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
   const [short, setShort] = useState<Shortfall | null>(null)
   // model liczy się asynchronicznie po zapisie do bazy: zanim sprawdzimy gotówkę, czekamy, aż uwzględni ostatnią zapisaną operację (inaczej drugi zakup z rzędu liczyłby na starym saldzie)
   const latest = useRef(m); latest.current = m
+  // #266: wiersz z bazy i stan formularza z chwili otwarcia – do nich porównujemy przy zapisie
+  const [opened] = useState(() => (init.id ? db.tx.get(init.id) : Promise.resolve(undefined)))
+  const [first] = useState(() => t)
   const freshModel = async (): Promise<Model> => {
     const last = (await db.tx.orderBy(':id').last())?.id
     if (last !== undefined) await waitUntil(() => maxTxId(latest.current.tx) >= last)
@@ -59,15 +88,23 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
   const flippable = FLIPPABLE.includes(t.type), transfer = t.type === 'TRANSFER'
   const [flip, setFlip] = useState(() => FLIPPABLE.includes(init.type) && oppositeSign(init))
   const [out, setOut] = useState(() => init.amount < 0)
-  const amountOf = (v: number) => transfer ? Math.abs(v) * (out ? -1 : 1) : signedAmount(t.type, v, flip)
+  const [firstSign] = useState(() => ({ flip, out }))
+  const signed = (type: TxType, v: number, s: { flip: boolean; out: boolean }) => (type === 'TRANSFER' ? Math.abs(v) * (s.out ? -1 : 1) : signedAmount(type, v, s.flip))
+  const amountOf = (v: number) => signed(t.type, v, { flip, out })
+  /** Wiersz, jaki wynika ze stanu formularza. */
+  const rowOf = (s: Tx, sign: { flip: boolean; out: boolean }): Tx => {
+    const { at: _at, ...clean } = s
+    const isSplit = s.type === 'SPLIT', isCash = !['BUY', 'SELL', 'SPLIT'].includes(s.type)
+    // #52: bez zmiany czasu zostaje oryginalny znacznik
+    return { ...clean, date: fromLocalInput(s.date, stored), symbol: s.symbol?.trim() || undefined, name: s.name || s.symbol?.trim(), ...(isSplit ? { price: 0, fee: 0, amount: 0 } : isCash ? { amount: signed(s.type, s.amount, sign) } : {}) }
+  }
   const effect = amountOf(t.amount || 1) < 0 ? 'zmniejszy gotówkę na rachunku' : 'zwiększy gotówkę na rachunku'
   // #107: podział nie przechowuje kwoty, ceny ani prowizji – zanim zapis je wyzeruje, pokazujemy, co zniknie
   const zeroed = split ? splitCashFields(t as unknown as Record<string, unknown>) : []
   const save = async (opt: { top?: boolean; skipCash?: boolean } = {}) => {
     try {
-      // #52: bez zmiany czasu zostaje oryginalny znacznik; #51: ta sama walidacja co przy imporcie i w kopii
-      const { at: _at, ...clean } = t
-      const row = { ...clean, date: fromLocalInput(t.date, stored), symbol: t.symbol?.trim() || undefined, name: t.name || t.symbol?.trim(), ...(split ? { price: 0, fee: 0, amount: 0 } : cashType ? { amount: amountOf(t.amount) } : {}) }
+      // #51: ta sama walidacja co przy imporcie i w kopii
+      const row = rowOf(t, { flip, out })
       const probs = txProblems(row as unknown as Record<string, unknown>)
       if (probs.length) throw new Error(`Nie zapisano: ${probs.join(', ')}.`)
       if (!t.id && m.accounts.get(t.account)?.archived) throw new Error('Rachunek jest w archiwum – przywróć go w Dane i ustawienia › Rachunki, żeby dodać operację.')
@@ -75,13 +112,14 @@ export function TxForm({ m, init, onDone, onSaved }: { m: Model; init: Tx; onDon
         const st = accountState(await freshModel(), t.account), sf = purchaseShortfall(row as unknown as Tx, st.cash, st.cashUnknown)
         if (sf) { setShort(sf); setErr(null); return }
       }
-      let id: number
+      let id: number, saved: Tx = row
       if (!t.id && opt.top && short) {
         // dopisujemy brakującą wpłatę minutę przed zakupem i zakup – razem albo wcale
         const dep: Tx = { account: t.account, date: new Date(Date.parse(row.date) - 60000).toISOString(), type: 'DEPOSIT', quantity: 0, price: 0, currency: short.currency, fee: 0, amount: short.missing, note: 'uzupełnienie salda przy ręcznym zakupie', source: 'manual' }
         id = await db.transaction('rw', db.tx, async () => { await db.tx.add(dep); return (await db.tx.add({ ...row, source: 'manual' })) as number })
-      } else id = t.id ? (await db.tx.update(t.id, row), t.id) : await db.tx.add({ ...row, source: 'manual' })
-      onSaved?.(id, { ...row, id } as Tx)
+      } else if (t.id) { saved = await saveEdit(t.id, await opened, rowOf(first, firstSign), row); id = t.id }
+      else id = await db.tx.add({ ...row, source: 'manual' })
+      onSaved?.(id, { ...saved, id } as Tx)
       onDone()
     } catch (e: any) { setErr(e.message) }
   }
