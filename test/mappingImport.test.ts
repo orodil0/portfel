@@ -65,3 +65,20 @@ describe('ręczne mapowanie → importer', () => {
     expect(SETTINGS_KEYS).toContain(MAPPINGS_KEY)
   })
 })
+
+describe('schemat zapisany w dzisiejszym kształcie', () => {
+  // zapisany na stałe: zmiana kształtu `manualMappings` albo klucza układu ma wywrócić ten test
+  it('nadal się wczytuje i daje te same operacje', async () => {
+    await db.meta.put({ key: 'manualMappings', value: {
+      '0:data|1:operacja|2:walor|3:liczba|4:kurs|5:wartosc|6:waluta': { at: '2026-12-01T00:00:00.000Z', mapping: {
+        sheet: '', header: 1,
+        fields: { data: { col: 0 }, typ: { col: 1 }, symbol: { col: 2 }, ilosc: { col: 3 }, cena: { col: 4 }, kwota: { col: 5 }, waluta: { col: 6 }, rachunek: { value: '555' }, broker: { value: 'Dom Testowy' } },
+        types: { kupno: 'BUY', sprzedaz: 'SELL', wplata: 'DEPOSIT' }, dateOrder: 'dmy', decimal: ',' } } } })
+    const t = await readTable(file())
+    const rows = t.sheets[0].rows, columns = columnsOf(rows, guessHeaderRow(rows))
+    const mapping = await loadMapping(columns)
+    expect(mapping).not.toBeNull()
+    await importFile(templateFile(file(), validate(rows, mapping!)))
+    expect((await db.tx.toArray()).map(x => x.type).sort()).toEqual(['BUY', 'DEPOSIT', 'SELL'])
+  })
+})

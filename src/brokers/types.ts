@@ -25,14 +25,25 @@ export type FileContent =
 
 export interface ImportContext {
   file: File
-  batch?: ImportBatch
-  /** XTB: zgoda z karty wstrzymanego importu, układ kolumn wskazany przez użytkownika i czy go zapamiętać. */
+  /** XTB: zgoda z karty wstrzymanego importu (ImportNeedsDecision.consent; samo `true` nie wystarcza do usunięcia danych),
+   *  układ kolumn wskazany przez użytkownika i czy go zapamiętać. */
   force?: ReplaceConsent
   layout?: Partial<XtbLayout>
   remember?: boolean
-  /** Decyzje z karty wyboru rachunku: rachunek z pliku → rachunek docelowy. */
+  /** #71: decyzja z karty wyboru rachunku: rachunek z pliku → rachunek docelowy (ten sam klucz = nowy, osobny rachunek). */
   accounts?: AccountAliases
-  /** Rachunki, dla których w tym samym zapisie utworzyć bilans otwarcia. */
+  /** #71 B: wiersze zbieżne z dawnym celem, które użytkownik jawnie uznał za odrębne operacje (identyfikatory z karty). */
+  distinct?: string[]
+  /** #72: przypisania rachunków widziane przy wyświetleniu karty (ImportNeedsAccount.seen) – zmiana od tej chwili przerywa zapis. */
+  seen?: Record<string, string | null>
+  /** #72: rachunki z pliku istniejące przy wyświetleniu karty (ImportNeedsAccount.existed) – powstanie rachunku od tej chwili wstrzymuje zapis na inny cel. */
+  existed?: string[]
+  /** Paczka kilku plików: kontrolę mBank z raportem robimy raz, po wszystkich (`ImportBatch.finish`). */
+  batch?: ImportBatch
+  /**
+   * #72: rachunki docelowe, na których po dopisaniu pliku ma powstać bilans otwarcia z ręcznego stanu. Bilans i jego oznaczenie
+   * zapisują się W TEJ SAMEJ transakcji co operacje, przypisanie i powiązanie – błąd w dowolnym kroku zostawia stan sprzed importu.
+   */
   opening?: string[]
 }
 
