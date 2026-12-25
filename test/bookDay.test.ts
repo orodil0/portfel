@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bookTx, movedDays, warsawWall } from '../src/core/bookDay'
+import { bookTx, warsawWall } from '../src/core/bookDay'
 import { parseCsv } from '../src/core/parsers/csv'
 import { warsawIso } from '../src/core/warsaw'
 import { TaxEngine } from '../src/core/tax'
@@ -42,7 +42,7 @@ describe('#52: reguła per źródło', () => {
     expect(bookTx(src)).toEqual(once)
   })
   it('lista przesuniętych dni: tylko wpisy między północą a 1:00 zimą lub 2:00 latem', () => {
-    const moved = movedDays([tx('2025-12-31T23:30:00.000Z', 'csv'), tx('2026-01-01T11:00:00.000Z', 'csv'), tx('2026-06-30T22:15:00.000Z', 'mbank'), tx('2026-06-30T21:59:00.000Z', 'mbank'), tx('2026-06-30T23:30:00.000Z', 'xtb')])
+    const moved = bookTx([tx('2025-12-31T23:30:00.000Z', 'csv'), tx('2026-01-01T11:00:00.000Z', 'csv'), tx('2026-06-30T22:15:00.000Z', 'mbank'), tx('2026-06-30T21:59:00.000Z', 'mbank'), tx('2026-06-30T23:30:00.000Z', 'xtb')]).filter(t => t.at && t.at.slice(0, 10) !== t.date.slice(0, 10))
     expect(moved.map(t => [t.at!.slice(0, 10), t.date.slice(0, 10)])).toEqual([['2025-12-31', '2026-01-01'], ['2026-06-30', '2026-07-01']])
   })
   it('przykład audytora: wiersz CSV z 1 stycznia 2026 00:30 trafia do roku 2026 (strefa urządzenia = Polska)', () => {

@@ -26,7 +26,9 @@ jobs:
         run: git fetch origin data:data 2>/dev/null && git worktree add public/data data || (git worktree add --orphan -b data public/data && echo "nowa gałąź data")
       - name: Odśwież notowania
         id: build
-        run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "${{ inputs.back_chunk || '365' }}"
+        env:
+          BACK_CHUNK: ${{ inputs.back_chunk || '365' }}
+        run: node feed/build.mjs --out public/data/q --days 400 --back-chunk "$BACK_CHUNK"
       - name: Zapisz notowania
         # tylko zestaw, który generator zapisał w całości i sprawdził (ready=true); przerwany zapis albo niespójny zestaw nie trafia na gałąź data
         if: ${{ !cancelled() && steps.build.outputs.ready == 'true' }}

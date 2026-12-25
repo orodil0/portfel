@@ -108,12 +108,9 @@ describe('#32 B: jawne odświeżanie notowań', () => {
     expect((await db.prices.get('AAA.PL'))?.price).toBe(99)
     expect((await db.prices.get('BBB.PL'))?.price).toBe(77)
   })
-  it('ponowienie raz dziennie: dziś już odświeżone → bez ponowienia; wczoraj → ponowić', async () => {
+  it('ponowne sprawdzenie pliku notowań po 30 minutach', async () => {
     const mod = await start()
     const now = new Date(2026, 11, 16, 9, 0)
-    expect(mod.refreshedToday(new Date(2026, 11, 16, 0, 5).toISOString(), now)).toBe(true)
-    expect(mod.refreshedToday(new Date(2026, 11, 15, 23, 55).toISOString(), now)).toBe(false)
-    expect(mod.refreshedToday(null, now)).toBe(false)
     // otwarta aplikacja sprawdza plik notowań ponownie po 30 minutach, nie raz na dobę
     expect(mod.quotesDue(new Date(now.getTime() - 29 * 60_000).toISOString(), now)).toBe(false)
     expect(mod.quotesDue(new Date(now.getTime() - 31 * 60_000).toISOString(), now)).toBe(true)

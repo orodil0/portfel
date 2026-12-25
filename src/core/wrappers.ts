@@ -148,11 +148,6 @@ export function contributionFlows(engine: TaxEngine, w: 'IKE' | 'IKZE', marks: F
   return out.sort((a, b) => a.date.localeCompare(b.date))
 }
 
-/** Wykorzystanie limitu z historii operacji. */
-export function importedPaid(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}) {
-  return paidDetail(engine, w, year, marks).used
-}
-
 /** 5a. Wpłaty w roku na rachunki danego opakowania wobec limitu. Wypłaty nie przywracają limitu – poza oznaczonym zwrotem nadpłaty. */
 export function contributions(engine: TaxEngine, year: number, jdg: boolean, manual: ManualPaid = {}, marks: FlowMarks = {}): LimitRow[] {
   return WRAPPED.map(w => {

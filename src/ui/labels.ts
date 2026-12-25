@@ -32,7 +32,6 @@ export const MEASURES = {
   /** Wolne środki na rachunkach + konta, gotówka i lokaty po terminie. */
   availableCash: 'Dostępne środki',
 } as const
-export type Measure = keyof typeof MEASURES
 
 /** „Porównanie z [indeks]”: TWR portfela − zmiana indeksu, w p.p. */
 export const versus = (index: string) => `Porównanie z ${index}`
@@ -49,8 +48,6 @@ export function valueLabel(accounts: number, name?: string, missingPrices = 0): 
   if (missingPrices > 0) return `${MEASURES.knownValue} · brak ceny ${missingPrices} poz.`
   return `${MEASURES.value} · ${accounts === 1 && name ? name : accountsCount(accounts)}`
 }
-/** „Wartość objęta wynikiem · 2 z 3”. */
-export const trackedLabel = (tracked: number, all: number) => `${MEASURES.trackedValue} · ${tracked} z ${all}`
 
 const day = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
 /** Zakres dat okresu: „18.09–18.12.2026”, a przez granicę roku „18.12.2025–18.03.2026”. */

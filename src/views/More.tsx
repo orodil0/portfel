@@ -19,7 +19,7 @@ import { AmbiguousPrices, MissingCosts, MissingPrices, PriceList, SuspectPrices 
 import { reportState } from '../core/reports'
 import { CLS_VERIFIED, classify, type Cls } from '../core/classify'
 import type { Performance } from '../core/performance'
-import { YEAR, addManualAccount, downloadBackup } from './shared'
+import { addManualAccount, downloadBackup } from './shared'
 import { ImportBox } from './Start'
 import { localDay } from '../core/day'
 import { diffBackup, type BackupDiff, type DiffSample, type DiffTx } from '../core/backupDiff'
