@@ -309,7 +309,8 @@ async function aThenB(page: P, seed: Parameters<typeof start>[1] = {}) {
 const settled = async (page: P, states: string[], cards: number, tx: number) => {
   await expect.poll(() => wholeFile(page)).toEqual(states)
   await expect(page.locator('[data-row-fail]')).toHaveCount(cards)
-  expect(await read(page, 'tx')).toHaveLength(tx)
+  // karta znika już na początku importu poprawki, więc na operacje trzeba poczekać osobno
+  await expect.poll(async () => (await read(page, 'tx')).length).toBe(tx)
   await page.reload()
   expect(await wholeFile(page)).toEqual(states)
 }
