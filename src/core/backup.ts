@@ -178,9 +178,9 @@ export function checkBackup(d: unknown): BackupCheck {
     if (!isObj(d.settings)) throw new Error('Uszkodzona kopia: brak sekcji ustawień.')
     settings = {}
     for (const [k, v] of Object.entries(d.settings)) {
-      if (!SETTINGS[k]) throw new Error(`Uszkodzona kopia: nieznane ustawienie „${k}”.`)
+      if (!Object.hasOwn(SETTINGS, k)) throw new Error(`Uszkodzona kopia: nieznane ustawienie „${k}”.`)
       if (SETTINGS[k](v)) { settings[k] = v; continue }
-      const fixed = REPAIR[k] ? REPAIR[k](v) : null
+      const fixed = Object.hasOwn(REPAIR, k) ? REPAIR[k](v) : null
       if (fixed === null || (fixed !== undefined && !SETTINGS[k](fixed))) throw new Error(`Uszkodzona kopia: ustawienie „${SETTING_LABEL[k] ?? k}” ma złą wartość.`)
       if (fixed !== undefined) settings[k] = fixed
       repaired.push(`${SETTING_LABEL[k] ?? k}: wartość spoza zakresu w kopii została pominięta${fixed === undefined ? ' (zostanie wartość domyślna)' : ''}`)
