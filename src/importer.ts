@@ -82,7 +82,7 @@ export async function closeWholeFile(failed: FailedFile) {
 export type ImportOptions = Omit<ImportContext, 'file'>
 
 /** Odczyt pliku do szkicu (moduł domu) i zapis (wspólny). */
-const save = (r: Recognized, ctx: ImportContext) => (r.read ? commit(r.read(ctx), ctx) : r.run!(ctx))
+const save = (r: Recognized, ctx: ImportContext) => commit(r.read(ctx), ctx)
 
 async function recognized(file: File): Promise<Recognized> {
   const name = file.name.toLowerCase()

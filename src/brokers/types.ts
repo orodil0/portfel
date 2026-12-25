@@ -180,9 +180,7 @@ export interface Recognized {
   label: string
   /** Plik bez numeru rachunku: w paczce czytany po pozostałych. */
   late?: boolean
-  read?(ctx: ImportContext): Draft
-  /** Przejściowo: dom jeszcze nieprzepięty na szkic. */
-  run?(ctx: ImportContext): Promise<string>
+  read(ctx: ImportContext): Draft
 }
 
 export interface BrokerModule {
