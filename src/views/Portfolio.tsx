@@ -1,4 +1,5 @@
 import { withoutPrices } from '../core/dataGaps'
+import { IsinQuestions } from '../ui/IsinQuestions'
 import { handMark } from '../core/validate'
 import { MEASURES } from '../ui/labels'
 import { symLabel } from '../core/assetId'
@@ -221,6 +222,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
           {missing.length > 0 && <OpeningBanner m={m} rows={missing} />}
           <MissingPrices holdings={hs} />
           <AmbiguousPrices holdings={hs} conflicts={m.conflicts} pinned={m.accountPrices} />
+          <IsinQuestions />
           <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />
           <MissingCosts holdings={hs} />
           <StaleRates rows={m.fx.staleSummary()} />

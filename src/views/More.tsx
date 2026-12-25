@@ -1,4 +1,5 @@
 import { isAssetId, symLabel } from '../core/assetId'
+import { IsinQuestions } from '../ui/IsinQuestions'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
@@ -98,6 +99,7 @@ export function More({ m, newVersion }: { m: Model | null; newVersion: string | 
         <p className="small muted">Ceny pochodzą z pliku notowań i ostatnich raportów brokerów. Możesz je nadpisać; nowsze notowanie zastępuje starszą cenę.</p>
         {m && <MissingPrices holdings={m.holdings} title="Do uzupełnienia" />}
         {m && <AmbiguousPrices holdings={m.holdings} conflicts={m.conflicts} pinned={m.accountPrices} />}
+        <IsinQuestions answered />
         {m && <SuspectPrices rows={m.suspectPrices} label={a => m.engine.label(a)} />}
         {m && <MissingCosts holdings={m.holdings} />}
         <PriceList prices={prices} />

@@ -1,6 +1,9 @@
 import { qtyAfter, txOrder } from './core/lots'
 import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
+import { instrumentFacts, type Instruments } from './core/instruments'
+import { ANSWERS_KEY, isinQuestions, separatedIsins, type IsinAnswers, type IsinQuestion } from './core/isinQuestions'
+import { readRegistry } from './brokers/instruments'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
@@ -95,7 +98,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instruments', 'instrumentAnswers'] as const
 /** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
 export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
   settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
@@ -142,7 +145,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
-  const conflicts = symbolConflicts(tx, snapshots)
+  const conflicts = symbolConflicts(tx, snapshots, separated(setting<Instruments>('instruments', {}), setting<IsinAnswers>('instrumentAnswers', {}), tx, snapshots))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
@@ -247,6 +250,16 @@ export async function applyOpening(c: OpeningChanges) {
 /** Operacje po ręcznych korektach (txEdits) – ten sam odczyt dla modelu, banera i bilansu otwarcia (#54). */
 /** Operacje po ręcznych korektach, z podanych danych (bez odczytu bazy) – dla przeliczeń próbnych. */
 export const editTx = (tx: Tx[], data: Pick<ModelData, 'settings'>) => bookTx(applyTxEdits(tx, (data.settings.txEdits as Record<string, TxEdit>) ?? {}))
+/** #68: spis (i zapisane dane) czytamy tylko, gdy jest odpowiedź „dwa różne papiery”. */
+const separated = (reg: Instruments, answers: IsinAnswers, tx: Tx[], snapshots: Snapshot[]) =>
+  Object.values(answers).some(a => a.different) ? separatedIsins(instrumentFacts(reg, tx, snapshots), answers) : {}
+export async function loadIsinQuestions(): Promise<IsinQuestion[]> {
+  const [tx, snapshots] = await Promise.all([editedTx(), db.snapshots.toArray()])
+  return isinQuestions(instrumentFacts(await readRegistry(), tx, snapshots), symbolConflicts(tx, snapshots), await getMeta<IsinAnswers>(ANSWERS_KEY, {}))
+}
+export async function saveIsinAnswer(q: IsinQuestion, different: boolean) {
+  await setMeta(ANSWERS_KEY, { ...(await getMeta<IsinAnswers>(ANSWERS_KEY, {})), [q.symbol]: { isins: q.isins, different } })
+}
 async function editedTx() { return bookTx(applyTxEdits(await db.tx.toArray(), await getMeta<Record<string, TxEdit>>('txEdits', {}))) }
 
 /** Dane, których dotyczy zmiana symbolu aktywa kwotowego (#106 B): stany, operacje i ustawienia z kluczem symbolu. */
@@ -312,7 +325,8 @@ export async function amountUndoStatus(): Promise<{ rename: AssetRename; conflic
 /** #68 B etap 1: podgląd rozdziału symboli z dwoma ISIN. Tylko odczyt – te same operacje (po korektach) i konflikty co w modelu. */
 export async function loadIsinSplit(): Promise<{ previews: SplitPreview[]; labels: Record<string, string> }> {
   const [tx, snapshots, prices, accs] = await Promise.all([editedTx(), db.snapshots.toArray(), db.prices.toArray(), db.accounts.toArray()])
-  const previews = isinSplitPreview(tx, snapshots, symbolConflicts(tx, snapshots), prices, await getMeta<AccountPrices>('accountPrices', {}))
+  const conflicts = symbolConflicts(tx, snapshots, separated(await readRegistry(), await getMeta<IsinAnswers>(ANSWERS_KEY, {}), tx, snapshots))
+  const previews = isinSplitPreview(tx, snapshots, conflicts, prices, await getMeta<AccountPrices>('accountPrices', {}))
   return { previews, labels: Object.fromEntries(accs.map(a => [a.key, a.label])) }
 }
 /** Kontrola wykonanych nadań: operacje papierów (ISIN albo import) zapisane pod identyfikatorem aktywa kwotowego. */
