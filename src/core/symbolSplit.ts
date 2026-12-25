@@ -217,31 +217,38 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     const joint = openingId(account, symbol)
     const rows = mine.filter(t => t.account === account && family.some(id => t.extId === openingId(account, id)))
     let main = rows.find(t => t.extId === joint)
-    // 1. wpisy walorów, które przestają istnieć, wracają do wspólnego
-    const gone = rows.filter(t => t !== main && !nowIds.has(t.extId!.slice(openingId(account, '').length)))
-    if (gone.length) {
-      const all = main ? [main, ...gone] : gone, target = all[0]!
-      const stash = own(openings, joint), restore = !!stash && !(main && main.handEdited && !stash.hand)
+    const snap = snapshots.find(s => s.account === account), others = tx.filter(t => t.account === account && t.source !== 'opening' && t.symbol === symbol)
+    /** Walory, które rachunek ma według decyzji: z raportu i z operacji, bez samego bilansu. */
+    const papersOf = (splits: SymbolSplits) => [...new Set([...(snap ? paperSnapshots([snap], splits)[0]!.positions.map(p => p.symbol) : []), ...paperTx(others, splits).map(t => t.symbol!)].filter(id => family.includes(id)))].sort()
+    const papers = papersOf(after)
+    // poprawka decyzji, która na tym rachunku niczego nie przesuwa między walorami, zostawia jego wpisy w spokoju
+    if (was && now && papersOf(before).join('\n') === papers.join('\n')) continue
+    // 1. dotychczasowe wpisy walorów wracają do wspólnego, a wspólny odzyskuje treść sprzed rozdziału
+    const parts = rows.filter(t => t !== main), stash = own(openings, joint)
+    if (parts.length || (main && stash)) {
+      const all = main ? [main, ...parts] : parts, target = all[0]!
+      // użytkownik zmienił wpis już po rozdziale – jego zmiana ma pierwszeństwo przed treścią zapamiętaną
+      const restore = !!stash && !(main && main.handEdited && !stash.hand) && !parts.some(t => t.handEdited)
       if (all.length > 1) {
         const q = all.reduce((a, t) => a + t.quantity, 0), sameCurrency = all.every(t => t.currency === target.currency)
-        set(target, { quantity: q, ...(restore ? {} : { ...(sameCurrency && q > 0 ? { price: all.reduce((a, t) => a + t.quantity * t.price, 0) / q } : {}), date: all.map(t => t.date).sort()[0]! }) })
+        set(target, { quantity: q, ...(restore ? {} : { ...(sameCurrency && q > 0 ? { price: all.reduce((a, t) => a + t.quantity * t.price, 0) / q } : {}), date: all.map(t => t.date).sort()[0]!,
+          ...(all.some(t => t.handEdited) ? { handEdited: true as const } : {}) }) })
         for (const t of all.slice(1)) remove.push(t.id!)
       }
-      if (restore) set(target, Object.fromEntries(STASHED.filter(k => stash![k] !== undefined && stash![k] !== target[k]).map(k => [k, stash![k]])))
+      if (restore) set(target, { ...Object.fromEntries(STASHED.filter(k => stash![k] !== undefined && stash![k] !== target[k]).map(k => [k, stash![k]])), ...(stash!.hand && !target.handEdited ? { handEdited: true as const } : {}) })
       if (target.extId !== joint) set(target, { extId: joint })
       main = { ...target, ...update.get(target.id!) }
     }
     if (!now) { delete openings[joint]; continue }
-    if (!main || own(openings, joint)) continue // wpis wspólny już rozdzielony wcześniej (poprawka decyzji) albo go nie ma
-    // 2. wspólny wpis a walory, które rachunek ma po rozdziale (raport i operacje, bez samego bilansu)
-    const snap = snapshots.find(s => s.account === account), mapped = snap ? paperSnapshots([snap], after)[0]! : undefined
-    const papers = new Set<string>([...(mapped?.positions ?? []).map(p => p.symbol), ...paperTx(tx.filter(t => t.account === account && t.source !== 'opening' && t.symbol === symbol), after).map(t => t.symbol!)].filter(id => family.includes(id)))
-    const parts = [...papers].filter(id => id !== symbol)
+    if (!main) continue
+    // 2. wspólny wpis a walory, które rachunek ma po rozdziale
+    const split = papers.filter(id => id !== symbol)
     // bez raportu rachunku nie wiadomo, czyje sztuki niesie wpis – zostaje, jak był, do sprawdzenia
-    if (snap && !parts.length) continue
-    if (snap && papers.size === 1) { set(main, { extId: openingId(account, parts[0]!) }); continue }
-    openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
-    const unit = mapped && papers.has(symbol) && !bondInfo(symbol) ? reportUnit(mapped, symbol) : null
+    if (snap && !split.length) continue
+    if (snap && papers.length === 1) { set(main, { extId: openingId(account, split[0]!) }); continue }
+    // treść sprzed rozdziału zapamiętujemy raz – kolejne poprawki decyzji jej nie nadpisują
+    if (!stash) openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
+    const unit = snap && papers.includes(symbol) && !bondInfo(symbol) ? reportUnit(paperSnapshots([snap], after)[0]!, symbol) : null
     if (edited(main) || unit === null) { kept++; continue }
     if (Math.abs(unit - main.price) > 1e-12) set(main, { price: unit })
   }
