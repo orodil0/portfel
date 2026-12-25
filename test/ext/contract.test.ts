@@ -86,7 +86,8 @@ describe('HostApi: kształt zgodny z plikiem typów', () => {
     expect(Object.keys(SHAPES.HostApi).sort()).toEqual(['fx', 'prices', 'snapshot', 'storage', 'tax', 'ui', 'version', 'wealth', 'wrappers'])
     for (const name of ['HostAccount', 'HostPosition', 'HostLot', 'HostClassification', 'HostCash', 'HostExcluded', 'PortfolioSnapshot', 'HostTaxYear', 'SaleRequest', 'SaleSimulation',
       'HostWrapperLimit', 'HostPriceSeries', 'HostPricePoint', 'HostFxRate', 'HostTax', 'HostWrappers', 'HostPrices', 'HostFx', 'HostStorage', 'HostUi', 'ExtManifest', 'SlotContext', 'ExtInstance', 'ExtModule',
-      'HostOki', 'HostQuote', 'HostSaving', 'HostInstallment', 'HostLoan', 'HostRentYear', 'HostProperty', 'HostNetWorth', 'HostWealth', 'HostWealthApi'])
+      'HostOki', 'HostQuote', 'HostSaving', 'HostInstallment', 'HostLoan', 'HostRentYear', 'HostProperty', 'HostNetWorth', 'HostWealth', 'HostWealthApi',
+      'HostContribution', 'HostContributionAccount', 'HostContributions', 'HostManualContribution'])
       expect(SHAPES[name], name).toBeDefined()
   })
   it('obiekt interfejsu i jego części mają dokładnie zadeklarowane pola', () => {

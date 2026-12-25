@@ -126,6 +126,28 @@ export function paidDetail(engine: TaxEngine, w: Wrapper, year: number, marks: F
   return { used: Math.max(0, deposits + counted + pendingAmount - refunds), deductible: Math.max(0, deposits + counted - refunds), pending: waiting.length, pendingAmount }
 }
 
+export interface ContributionFlow { date: string; account: string; pln: number
+  kind: 'wpłata' | 'przelew' | 'przeniesienie' | 'zwrot nadpłaty' | 'wypłata'
+  /** Ile operacja zmienia wykorzystanie limitu: +kwota, −kwota (zwrot nadpłaty) albo 0. */
+  counted: number
+  /** Przelew przychodzący bez decyzji: liczony ostrożnie jako wpłata. */
+  undecided: boolean }
+/**
+ * Pojedyncze operacje stojące za `paidDetail` na wszystkich rachunkach IKE albo IKZE, od najstarszej. Te same reguły:
+ * suma `counted` w roku, nie mniej niż 0, równa się wykorzystaniu limitu z historii. Wypłata i przeniesienie są na liście z zerem.
+ */
+export function contributionFlows(engine: TaxEngine, w: 'IKE' | 'IKZE', marks: FlowMarks = {}): ContributionFlow[] {
+  const inside = engine.cash.filter(e => e.wrapper === w)
+  const out: ContributionFlow[] = inside.filter(e => e.type === 'DEPOSIT' && e.source !== 'opening' && e.pln > 0)
+    .map(e => ({ date: e.date, account: e.account, pln: e.pln, kind: 'wpłata', counted: e.pln, undecided: false }))
+  for (const year of new Set(inside.map(e => e.year))) for (const f of wrapperFlows(engine, w, year, marks)) {
+    const base = { date: f.date, account: f.account, pln: f.pln, undecided: f.kind === 'przelew' && !f.mark }
+    if (f.kind === 'przelew') out.push({ ...base, kind: f.mark === 'przeniesienie' ? 'przeniesienie' : 'przelew', counted: f.mark === 'przeniesienie' ? 0 : f.pln })
+    else out.push({ ...base, kind: f.mark === 'zwrot nadpłaty' ? 'zwrot nadpłaty' : 'wypłata', counted: f.mark === 'zwrot nadpłaty' ? -f.pln : 0 })
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date))
+}
+
 /** Wykorzystanie limitu z historii operacji. */
 export function importedPaid(engine: TaxEngine, w: Wrapper, year: number, marks: FlowMarks = {}) {
   return paidDetail(engine, w, year, marks).used
