@@ -125,6 +125,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   const count: Partial<Record<JournalTable, number>> = {}, kept: Partial<Record<JournalTable, number>> = {}
   const restore: string[] = [], stays: string[] = []
   let broken = 0
+  const skippedAsOf = new Map<string, string>()
   for (const c of e.changes ?? []) {
     // wpis, którego wiersz „sprzed” nie należy do swojego klucza, nie jest wykonywany (zapisałby dane pod innym kluczem)
     if (!beforeFits(c.table, c.key, c.before)) { broken++; continue }
@@ -148,6 +149,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
         .sort((a, b) => a.x.row.asOf.localeCompare(b.x.row.asOf)).at(-1)
       if (skipped && (c.before === null || (c.before as { asOf: string }).asOf < skipped.x.row.asOf)) {
         back = { ...c, before: skipped.x.row }
+        if (c.table === 'snapshots') skippedAsOf.set(c.key as string, skipped.x.row.asOf)
         take.push({ from: skipped.l.id, change: { table: c.table, key: c.key, before: c.before, after: rowHash(c.table, skipped.x.row) } })
       }
     }
@@ -157,6 +159,18 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     revert.push(back); count[c.table] = (count[c.table] ?? 0) + 1
     if (c.table === 'meta') restore.push(META_LABEL[c.key as string] ?? String(c.key))
     if (c.table === 'snapshots') restore.push(back.before ? `raport rachunku z ${(back.before as Snapshot).asOf.slice(0, 10)} (${back === c ? 'poprzedni' : 'starszy, pominięty przy wczytaniu'})` : 'raport rachunku wczytany tym importem zostanie usunięty')
+  }
+  // wraca pominięty starszy raport – wracają też jego ceny papierów, których cofany import nie dotykał, o ile nie ma nowszych
+  for (const { from, change } of take.filter(h => h.change.table === 'snapshots')) {
+    for (const x of live.find(l => l.id === from)?.shadow ?? []) {
+      if (x.table !== 'prices' || (e.changes ?? []).some(c => c.table === 'prices' && stable(c.key) === stable(x.key))) continue
+      if (x.row.asOf !== skippedAsOf.get(change.key as string)) continue
+      const cur = await db.prices.get(x.key as string)
+      if (cur && cur.asOf >= x.row.asOf) continue
+      revert.push({ table: 'prices', key: x.key, before: x.row, after: cur ? rowHash('prices', cur) : '' })
+      take.push({ from, change: { table: 'prices', key: x.key, before: cur ?? null, after: rowHash('prices', x.row) } })
+      count.prices = (count.prices ?? 0) + 1
+    }
   }
   // rachunek utworzony przez import znika tylko, gdy po cofnięciu jest pusty: bez operacji, raportu i wycen
   for (const c of created) {
@@ -261,10 +275,12 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   const dropped = new Set(revert.filter(c => c.table === 'issues').map(c => c.key as number))
   const reportAfter = async (account: string) => { const back = revert.find(c => c.table === 'snapshots' && c.key === account); return back ? (back.before as Snapshot | null)?.asOf : (await db.snapshots.get(account))?.asOf }
   const stale: ImportIssue[] = []
-  for (const i of (await db.issues.where('status').equals('open').toArray()).sort((a, b) => a.id! - b.id!)) {
-    if (dropped.has(i.id!)) continue
-    if (i.level === 'mismatch') { if (i.report && i.account && (e.accounts.includes(i.account) || mine.some(t => t.account === i.account)) && (await reportAfter(i.account)) !== i.report) stale.push(i) }
-    else if (i.by === e.id || (!!i.about?.length && i.about.includes(e.id) && i.about.every(x => x === e.id || undone.has(x)))) stale.push(i)
+  // także sprawy, które cofnięcie dopiero przywraca (stan sprzed importu) – przywrócona uwaga o cofniętym pliku też jest nieaktualna
+  const restored = revert.filter(c => c.table === 'issues' && c.before).map(c => c.before as ImportIssue).filter(i => i.status === 'open')
+  const open = (await db.issues.where('status').equals('open').toArray()).filter(i => !dropped.has(i.id!))
+  for (const i of [...open, ...restored].sort((a, b) => a.id! - b.id!)) {
+    if (i.level === 'mismatch') { if (!restored.includes(i) && i.report && i.account && (e.accounts.includes(i.account) || mine.some(t => t.account === i.account)) && (await reportAfter(i.account)) !== i.report) stale.push(i) }
+    else if (i.by === e.id || (!!i.about?.length && i.about.every(x => x === e.id || undone.has(x)))) stale.push(i)
   }
   if (stale.length) restore.push(`sprawy w „Do poprawy” zamknięte jako nieaktualne: ${stale.length}`)
   // spis walorów: cofnięcie zdejmuje potwierdzenia tego importu (po identyfikatorze, niezależnie od `revert`)

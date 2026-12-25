@@ -104,3 +104,31 @@ it('koszt podany też przez inny wczytany raport zostaje, a koszt bez oznaczenia
   await undo('pko_instrumenty.pdf')
   expect((await cost())[0]![0]![0]).toBe(5000)
 })
+
+const open = async () => (await db.issues.where('status').equals('open').toArray()).length
+it('cofnięcie ostatniego z dwóch importów nie otwiera z powrotem uwagi o cofniętym pliku', async () => {
+  const c1 = csv('c1.csv', DEP(1, 100)), c2 = csv('c2.csv', DEP(1, 100) + DEP(2, 200))
+  await load(c1, 'X|1'); await load(c2, 'X|1'); await load(c2, 'X|1')
+  expect((await importJournal()).filter(e => e.file === 'c2.csv').length).toBe(2)
+  await undo('c1.csv'); expect(await open()).toBe(0)
+  await undo('c2.csv'); expect(await open()).toBe(0)
+})
+it('przywrócony pominięty raport odzyskuje też ceny papierów, których nowszy raport nie miał', async () => {
+  const p = (n: string, day: string, ...rows: string[]) => text(n, ['eMAKLER - Portfel', 'Nr rachunku BM - 11112222', `Data - ${day}`, ...rows].join('\n'))
+  const prices = async () => (await db.prices.toArray()).map(x => x.symbol).sort()
+  await load(p('p1.pdf', '31.12.2024', 'ALFA WWA-GPW 9 60,00 PLN 540,00 PLN'))
+  await load(p('p2.pdf', '30.12.2024', 'ALFA WWA-GPW 5 60,00 PLN 300,00 PLN', 'BETA WWA-GPW 8 50,00 PLN 400,00 PLN'))
+  await undo('p1.pdf')
+  expect(await prices()).toEqual(['ALFA', 'BETA'])
+  await undo('p2.pdf')
+  expect([await prices(), await db.snapshots.count()]).toEqual([[], 0])
+})
+
+const { openingChanges } = await import('../src/core/opening')
+it('po przywróceniu starszego raportu wpis bilansu nie zostaje z datą późniejszą niż raport (chyba że datę wpisał użytkownik)', () => {
+  const snap = { account: 'X|1', broker: 'X', number: '1', asOf: '2026-02-10T12:00:00.000Z', cash: 100, positions: [{ symbol: 'ALFA', name: 'ALFA', quantity: 50, price: 10, currency: 'PLN', value: 500, valueCurrency: 'PLN', cost: 500 }] }
+  const row = (o: object) => ({ account: 'X|1', date: '2026-08-10T12:00:00.000Z', symbol: null, name: '', quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'opening', ...o }) as any
+  const tx = [row({ id: 1, type: 'BUY', symbol: 'ALFA', quantity: 17, price: 10, extId: 'opening:X|1:ALFA' }), row({ id: 2, type: 'DEPOSIT', amount: 5, extId: 'opening:X|1:gotówka' })]
+  expect(openingChanges(snap, tx, false).update.map(u => [u.id, u.changes.date])).toEqual([[1, snap.asOf], [2, snap.asOf]])
+  expect(openingChanges(snap, tx.map(t => ({ ...t, handEdited: true })), false).update.map(u => u.changes.date)).toEqual([undefined, undefined])
+})
