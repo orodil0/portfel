@@ -8,7 +8,9 @@ import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type Accou
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
 import { applyTxEdits, ledger, openingFor, reports as reportView, splitsOf, type Reading, type TxEdit } from './core/ledger'
-import { splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
+import { paperNames, paperPrices, quoteSymbols, splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
+import { setPaperNames } from './core/paperId'
+import { setQuoteSymbols } from './feedData'
 import { handMark } from './core/validate'
 import { ACCOUNT_KEYED, SYMBOL_KEYED, canUndoIds, isAssetId, undoConflicts, legacyAmountAssets, misplacedOps, renameAssets, restoreOps, setAssetNames, type AmountIdItem, type AssetChanges, type AssetData, type AssetMeta, type AssetRename, type MisplacedOps } from './core/assetId'
 import { splitCashPlan, type SplitCashChoice } from './core/splitCashFix'
@@ -120,7 +122,7 @@ export const modelInputs = () => readModelData()
  */
 export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise<Model> {
   const getMeta = async <T,>(key: string, def: T): Promise<T> => ((await src.meta.get(key))?.value as T) ?? def
-  const { tx: rawTx, accounts: accs, prices, losses, snapshots: rawSnapshots, settings } = data ?? await readModelData(src)
+  const { tx: rawTx, accounts: accs, prices: rawPrices, losses, snapshots: rawSnapshots, settings } = data ?? await readModelData(src)
   const setting = <T,>(key: typeof MODEL_SETTINGS[number], def: T): T => (settings[key] as T) ?? def
   const overrides = setting<Record<string, Partial<Cls>>>('classOverrides', {})
   const reportCosts = setting<Record<string, number>>('reportCosts', {})
@@ -129,6 +131,8 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const feeCost = setting<Record<string, boolean>>('feeCost', {}) // A13
   // #68: operacje i raporty w zapisie obliczeń – walory rozdzielone decyzją użytkownika mają własny identyfikator
   const reading = settings as Reading, splits = splitsOf(reading)
+  // #68 B: cena wydzielonego waloru i cena symbolu z raportu, który pokazuje oba walory
+  const prices = paperPrices(rawPrices, rawSnapshots, splits)
   const tx = ledger(rawTx, reading), snapshots = reportView(rawSnapshots, reading)
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = setting<Record<string, number>>('fxFallback', {})
@@ -149,6 +153,8 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
+  // #68 B: nazwy i symbole notowań wydzielonych walorów – dla etykiet i pliku notowań
+  setPaperNames(paperNames(splits)); setQuoteSymbols(quoteSymbols(splits))
   const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
   const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots, splits))
   const capital = setting<CapitalFlows>('capitalFlows', {})

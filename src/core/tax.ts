@@ -8,6 +8,7 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
+import { fileSymbol } from './paperId'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
@@ -273,7 +274,7 @@ export class TaxEngine {
   private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
     const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
     if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
-    const suffix = g.symbol?.match(FOREIGN_SUFFIX)?.[0]
+    const suffix = (g.symbol ? fileSymbol(g.symbol) : undefined)?.match(FOREIGN_SUFFIX)?.[0]
     if (suffix) return ['zagranica', `giełda zagraniczna (${suffix})`]
     if (g.symbol?.endsWith('.PL')) {
       const share = g.wht / g.gross, pct = `${(Math.round(share * 1000) / 10).toString().replace('.', ',')}%`

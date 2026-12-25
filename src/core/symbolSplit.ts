@@ -9,13 +9,14 @@
  * dla danych bez ISIN. Dane, których żadna reguła nie obejmuje, zostają przy symbolu – aplikacja niczego nie zgaduje.
  */
 import { openingId } from './opening'
+import { PART_MARK } from './paperId'
 import { bondInfo } from './bonds'
 import type { Instruments } from './instruments'
 import type { Snapshot, Tx } from './types'
 
 export const SPLITS_KEY = 'symbolSplits'
 /** Znak między symbolem a wyróżnikiem w identyfikatorze wydzielonego waloru (np. `ABC~DE0000000002`). */
-export const PART_MARK = '~'
+export { PART_MARK }
 
 /** Wydzielony walor. Walor, który zostaje przy symbolu, nie ma wpisu. */
 export interface SplitPart {
@@ -24,6 +25,11 @@ export interface SplitPart {
   name: string
   /** ISIN-y tego waloru: operacje i pozycje raportów z takim ISIN należą do niego. */
   isins: string[]
+  /**
+   * Symbol, pod którym ten walor jest notowany (plik notowań). Bez niego walor nie ma notowań z sieci – cenę wpisuje użytkownik.
+   * Notowań symbolu z pliku nie dziedziczy: należą do waloru, który przy symbolu został.
+   */
+  quote?: string
 }
 export interface SymbolSplit {
   symbol: string
@@ -65,12 +71,13 @@ export function validSplits(v: unknown): v is SymbolSplits {
   const str = (x: unknown): x is string => typeof x === 'string'
   const ids = new Set<string>()
   for (const [symbol, s] of Object.entries(v as Record<string, SymbolSplit>)) {
-    if (!s || typeof s !== 'object' || s.symbol !== symbol || !symbol.trim() || !str(s.at) || !Array.isArray(s.parts) || !s.parts.length) return false
+    if (!s || typeof s !== 'object' || s.symbol !== symbol || !symbol.trim() || symbol.includes(PART_MARK) || !str(s.at) || !Array.isArray(s.parts) || !s.parts.length) return false
     const mine = new Set<string>(), isins = new Set<string>()
     for (const p of s.parts) {
       if (!p || typeof p !== 'object' || !str(p.id) || !str(p.name) || !Array.isArray(p.isins) || !p.isins.every(str)) return false
+      if (p.quote !== undefined && (!str(p.quote) || !p.quote.trim() || p.quote.includes(PART_MARK))) return false
       // identyfikator zaczyna się od symbolu i znaku rozdziału – nie pomyli się z symbolem z pliku ani z innym rozdziałem
-      if (!p.id.startsWith(symbol + PART_MARK) || p.id.length <= symbol.length + 1 || ids.has(p.id)) return false
+      if (!p.id.startsWith(symbol + PART_MARK) || p.id.length <= symbol.length + 1 || p.id.slice(symbol.length + 1).includes(PART_MARK) || ids.has(p.id)) return false
       for (const i of p.isins) { if (norm(i) !== i || !i || isins.has(i)) return false; isins.add(i) }
       ids.add(p.id); mine.add(p.id)
     }
@@ -215,4 +222,45 @@ export function repriceOpenings(tx: Tx[], snapshots: Snapshot[], before: SymbolS
     }
   }
   return { update, stash, kept }
+}
+
+/** Identyfikator wydzielonego waloru → symbol jego notowań (tylko walory, które go mają). */
+export const quoteSymbols = (splits: SymbolSplits): Map<string, string> =>
+  new Map(Object.values(splits).flatMap(s => s.parts.filter(p => p.quote?.trim()).map(p => [p.id, p.quote!.trim()] as const)))
+/** Identyfikator wydzielonego waloru → nazwa do wyświetlania. */
+export const paperNames = (splits: SymbolSplits): [string, string][] => Object.values(splits).flatMap(s => s.parts.map(p => [p.id, p.name] as [string, string]))
+
+/** Cena jednostki każdego waloru w raporcie (wartość / liczba sztuk); pozycja bez wyceny nie daje ceny – jak przy zapisie raportu. */
+function reportPrices(s: Snapshot): Map<string, { price: number; currency: string }> {
+  const agg = new Map<string, { v: number; q: number; c: string; unknown?: boolean }>()
+  for (const p of s.positions) { const a = agg.get(p.symbol) ?? { v: 0, q: 0, c: p.valueCurrency }; a.v += p.value; a.q += p.quantity; if (p.noPrice) a.unknown = true; agg.set(p.symbol, a) }
+  return new Map([...agg].filter(([, a]) => a.q && !a.unknown).map(([symbol, a]) => [symbol, { price: a.v / a.q, currency: a.c }]))
+}
+/**
+ * Ceny w zapisie obliczeń. Tabela cen ma klucz „symbol z pliku”, a import raportu zapisuje pod nim cenę wszystkiego, co raport
+ * pod tym symbolem pokazuje. Po rozdziale:
+ * - wydzielony walor dostaje cenę z najnowszego raportu, który go zawiera – chyba że ma nowszą własną (wpisaną albo z notowań);
+ * - cena symbolu, która pochodzi z raportu (ten sam dzień i dom maklerski), jest liczona tylko z pozycji waloru przy symbolu;
+ *   gdy raport go nie zawiera, to nie jest jego cena – zostaje cena z jego ostatniego raportu albo brak ceny.
+ * Tabela w bazie się nie zmienia, więc cofnięcie rozdziału niczego nie musi odtwarzać. `snapshots` – raporty z bazy.
+ */
+export function paperPrices<P extends { symbol: string; price: number; currency: string; asOf: string; source: string }>(prices: P[], snapshots: Snapshot[], splits: SymbolSplits): P[] {
+  if (!Object.keys(splits).length) return prices
+  const out = new Map(prices.map(p => [p.symbol, p]))
+  for (const split of Object.values(splits)) {
+    const row = out.get(split.symbol), latest = new Map<string, P>()
+    let origin: Map<string, { price: number; currency: string }> | undefined
+    for (const s of snapshots) {
+      if (!s.positions.some(p => p.symbol === split.symbol)) continue
+      const per = reportPrices(paperSnapshots([s], { [split.symbol]: split })[0]!)
+      for (const [symbol, p] of per) { const cur = latest.get(symbol); if (!cur || cur.asOf < s.asOf) latest.set(symbol, { symbol, ...p, asOf: s.asOf, source: s.broker } as P) }
+      if (row && row.asOf === s.asOf && row.source === s.broker) origin = per
+    }
+    if (row && origin) {
+      const mine = origin.get(split.symbol), older = latest.get(split.symbol)
+      if (mine) out.set(split.symbol, { ...row, ...mine }); else if (older) out.set(split.symbol, older); else out.delete(split.symbol)
+    }
+    for (const part of split.parts) { const r = latest.get(part.id), own = out.get(part.id); if (r && (!own || own.asOf < r.asOf)) out.set(part.id, r) }
+  }
+  return [...out.values()]
 }

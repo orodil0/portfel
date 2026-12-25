@@ -1,3 +1,4 @@
+import { fileSymbol } from './paperId'
 /** Detaliczne obligacje skarbowe (seria = typ + MMRR wykupu). Cena emisyjna 100 zł, okres wg typu. */
 export const BOND_TERM_MONTHS: Record<string, number> = { OTS: 3, ROR: 12, DOR: 24, DOS: 24, TOS: 36, COI: 48, ROS: 72, EDO: 120, ROD: 144 }
 export const BOND_NOMINAL = 100
@@ -5,7 +6,7 @@ const SERIES = /^(OTS|ROR|DOR|DOS|TOS|COI|ROS|EDO|ROD)(\d{2})(\d{2})$/
 
 /** Typ, miesiąc wykupu i szacowany miesiąc zakupu (wykup − okres). null, gdy to nie seria obligacji detalicznych. */
 export function bondInfo(symbol: string): { type: string; maturity: string; bought: string } | null {
-  const m = SERIES.exec(symbol.toUpperCase().trim())
+  const m = SERIES.exec(fileSymbol(symbol).toUpperCase().trim())
   if (!m) return null
   const [, type, mm, yy] = m
   const total = (2000 + +yy) * 12 + (+mm - 1) - BOND_TERM_MONTHS[type]
