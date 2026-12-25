@@ -98,7 +98,7 @@ export const applyTxEdits = (tx: Tx[], edits: Record<string, TxEdit>) =>
   tx.map(t => t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } : t)
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instruments', 'instrumentAnswers'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instrumentAnswers'] as const
 /** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
 export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
   settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
@@ -145,7 +145,8 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const accounts = new Map(accs.map(a => [a.key, a]))
   // #68: symbol o sprzecznej tożsamości nie dostaje wspólnej ceny; rachunek może mieć własną (meta 'accountPrices')
   setAssetNames(snapshots)
-  const conflicts = symbolConflicts(tx, snapshots, separated(setting<Instruments>('instruments', {}), setting<IsinAnswers>('instrumentAnswers', {}), tx, snapshots))
+  const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
+  const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
