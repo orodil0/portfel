@@ -250,7 +250,8 @@ export async function commit(draft: Draft, ctx: ImportContext): Promise<string> 
     }
     if (main && draft.routing !== 'file' && draft.routing !== 'ask') out.label = (await db.accounts.get(main))?.label ?? main
   })
-  if (draft.check?.deferred && ctx.batch) ctx.batch.defer(main, file.name, draft.check.deferred)
+  const later = draft.check?.deferred
+  if (later && ctx.batch && (!later.when || later.when(out.state))) ctx.batch.defer(main, file.name, later)
   return draft.message(out) + (overlapSkipped ? `; ${overlapSkipped} pominięto jako zapisane wcześniej z pliku CSV` : '')
 }
 
@@ -263,13 +264,16 @@ async function stateOf(account: string, withTx: boolean, batch: boolean): Promis
  * więc rachunki z historią sprawdzamy raz, na końcu – także gdy paczka została przerwana.
  */
 export class ImportBatch implements ImportBatchLike {
-  /** Dom → rachunek → plik o najpóźniejszym końcu zakresu. */
-  private checks = new Map<string, Map<string, { file: string; check: DeferredCheck }>>()
+  /** Dom → rachunek → odłożone kontrole według kolejności prób. */
+  private checks = new Map<string, Map<string, Map<number, { file: string; check: DeferredCheck }>>>()
   defer(account: string, file: string, check: DeferredCheck) {
-    const per = this.checks.get(check.name) ?? new Map<string, { file: string; check: DeferredCheck }>()
+    const per = this.checks.get(check.name) ?? new Map<string, Map<number, { file: string; check: DeferredCheck }>>()
     this.checks.set(check.name, per)
-    const cur = per.get(account)
-    if (!cur || check.until > cur.check.until) per.set(account, { file, check })
+    const tries = per.get(account) ?? new Map<number, { file: string; check: DeferredCheck }>()
+    per.set(account, tries)
+    const cur = tries.get(check.order)
+    // z plików o zakresie dat zostaje ten o najpóźniejszym końcu; bez zakresu – ostatnio wczytany
+    if (!cur || check.until === undefined || cur.check.until === undefined || check.until > cur.check.until) tries.set(check.order, { file, check })
   }
   /** Także gdy paczka została przerwana. Błąd kontroli jednego domu nie zatrzymuje pozostałych. */
   async finish(): Promise<string[]> {
@@ -277,13 +281,18 @@ export class ImportBatch implements ImportBatchLike {
     for (const [name, per] of this.checks) {
       try {
         const lines: string[] = []
-        for (const [account, { file, check }] of per) {
+        // rachunki w kolejności pierwszej możliwej próby – wynik nie zależy od kolejności plików w paczce
+        const first = (tries: Map<number, unknown>) => Math.min(...tries.keys())
+        for (const [account, tries] of [...per].sort((a, b) => first(a[1]) - first(b[1]))) {
           const line = await atomic(async () => {
             const state = await stateOf(account, true, false)
-            const res = check.run(state)
-            if (!res) return ''
-            const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
-            return check.line(account, state, res, n)
+            for (const [, { file, check }] of [...tries].sort((a, b) => a[0] - b[0])) {
+              const res = check.run(state)
+              if (!res) continue
+              const n = await recordIssues(file, name, account, res.problems, res.scope ? { account, ...res.scope } : undefined)
+              return check.line(account, state, res, n)
+            }
+            return ''
           })
           if (line) lines.push(line)
         }

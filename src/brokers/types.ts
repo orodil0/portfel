@@ -90,12 +90,19 @@ export interface CheckState {
 }
 /** Wynik kontroli z raportem: różnice i zakres, w którym kontrola faktycznie się odbyła (#10, #53). */
 export interface CheckResult { problems: ImportProblem[]; scope?: { positions: boolean; cash: boolean } }
-/** Kontrola odkładana na koniec paczki plików (raport porównany z pełną historią, niezależnie od kolejności plików). */
+/**
+ * Kontrola odkładana na koniec paczki plików (raport porównany z pełną historią, niezależnie od kolejności plików).
+ * Rachunek jest sprawdzany raz: próbujemy kontroli w kolejności `order`, a pierwsza, która się odbyła, jest jedyną.
+ */
 export interface DeferredCheck {
-  /** Nazwa domu w komunikacie. */
+  /** Nazwa domu w komunikacie i rejestrze. */
   name: string
-  /** Koniec zakresu dat pliku: z kilku plików rachunku liczy się najpóźniejszy. */
-  until: string
+  /** Kolejność prób dla rachunku; z kilku plików o tym samym numerze zostaje jeden (patrz `until`). */
+  order: number
+  /** Koniec zakresu dat pliku: z kilku plików rachunku liczy się najpóźniejszy. Bez zakresu – ostatnio wczytany. */
+  until?: string
+  /** Czy po zapisie pliku kontrolę w ogóle odkładać (np. raport jest ostatnim znanym stanem rachunku). */
+  when?(state: CheckState): boolean
   run(state: CheckState): CheckResult | undefined
   line(account: string, state: CheckState, result: CheckResult, issues: number): string
 }

@@ -2,7 +2,7 @@ import type { ImportProblem, Snapshot, Tx } from '../../core/types'
 import { spinOffProposal } from '../../core/issues'
 import { coverOf } from '../../core/issueClose'
 import { issuesNote } from '../notes'
-import type { BrokerModule, CheckResult, Draft } from '../types'
+import type { BrokerModule, CheckResult, DeferredCheck, Draft } from '../types'
 import { detectMbankCsv, fillDividendNames, mbankPosition, parseMbankCsv } from './csv'
 import { detectMbank, parseMbank } from './pdf'
 import { mbankInfo } from './info'
@@ -19,6 +19,10 @@ export const mbank: BrokerModule = {
 }
 
 const POSITIONS = { positions: true, cash: false }
+/** Ta sama reguła dla raportu wczytanego osobno i w paczce: zapisane transakcje sięgają daty raportu. */
+const reportCheck = (snap: Snapshot, tx: Tx[]): CheckResult | undefined =>
+  (tx.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= snap.asOf.slice(0, 10)) ? { problems: mbankMismatches(snap, tx), scope: POSITIONS } : undefined)
+const batchLine: DeferredCheck['line'] = (account, { snapshot }, res, n) => { const day = snapshot!.asOf.slice(0, 10); return `mBank …${account.slice(-4)}: ${res.problems.length ? `${res.problems.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}` }
 
 /** #10: zapis raportu uruchamia tę samą kontrolę co import historii – gdy historia transakcji sięga daty raportu. */
 function portfolio(text: string): Draft {
@@ -27,8 +31,11 @@ function portfolio(text: string): Draft {
     broker: 'mBank', routing: 'file', idsFrom: 'broker', rows: [], ids: () => [],
     accounts: [{ broker: s.broker, number: s.number, wrapper: s.positions.some(p => p.section?.includes('IKE')) ? 'IKE' : 'Zwykły' }],
     snapshot: s,
-    check: { needsTx: true, run: ({ snapshot: cur, tx }) => cur && cur.asOf === s.asOf && tx.some(t => (t.type === 'BUY' || t.type === 'SELL') && t.date.slice(0, 10) >= s.asOf.slice(0, 10))
-      ? { problems: mbankMismatches(cur, tx), scope: POSITIONS } : undefined },
+    check: { needsTx: true,
+      // w paczce kontrolę robimy po zapisaniu wszystkich plików – historia z tej samej paczki może jeszcze nie być w bazie
+      run: ({ snapshot: cur, tx, batch }) => (!batch && cur && cur.asOf === s.asOf ? reportCheck(cur, tx) : undefined),
+      // sam raport wystarcza, gdy zapisana historia sięga jego daty; pierwszeństwo ma kontrola z pliku historii
+      deferred: { name: 'mBank', order: 1, when: ({ snapshot: cur }) => cur?.asOf === s.asOf, run: ({ snapshot: cur, tx }) => (cur ? reportCheck(cur, tx) : undefined), line: batchLine } },
     message: o => `${s.broker}: raport portfela z ${s.asOf.slice(0, 10)}, ${s.positions.length} pozycji${o.check ? (o.check.problems.length ? `; ${o.check.problems.length} różnic z historią transakcji` : '; zgodne z historią transakcji') + issuesNote(o.issues) : ''}`,
   }
 }
@@ -50,8 +57,7 @@ function history(text: string): Draft {
     check: { needsTx: true,
       // w paczce plików kontrolę robimy raz, po wszystkich: w trakcie raport byłby porównany z niepełną historią
       run: ({ snapshot, tx, batch }) => (!batch && whole ? compare(snapshot, tx) : undefined),
-      ...(whole ? { deferred: { name: 'mBank', until: f.to, run: ({ snapshot, tx }) => compare(snapshot, tx),
-        line: (account, { snapshot }, res, n) => { const day = snapshot!.asOf.slice(0, 10); return `mBank …${account.slice(-4)}: ${res.problems.length ? `${res.problems.length} różnic z raportem z ${day}${issuesNote(n)}` : `historia zgodna z raportem z ${day}`}` } } } : {}) },
+      ...(whole ? { deferred: { name: 'mBank', order: 0, until: f.to, run: ({ snapshot, tx }) => compare(snapshot, tx), line: batchLine } } : {}) },
     message: o => {
       const snap = o.state.snapshot, mism = o.check?.problems ?? []
       const label = whole ? 'historia transakcji' : 'historia finansowa'
