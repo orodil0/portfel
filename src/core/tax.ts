@@ -8,10 +8,13 @@
  * To szacunek, nie doradztwo podatkowe.
  */
 import type { Account, Loss, Price, Tx } from './types'
+import { fileSymbol } from './paperId'
 import { addLot, lotIdOf, takeLots, txOrder, type Lot, splitLots } from './lots'
 import type { FX } from './fx'
+import { sortTx } from './lots'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
+import { settlesNextYear } from './settlement'
 
 export const RATE = 0.19
 const TAXED = new Set(['Zwykły'])
@@ -27,7 +30,11 @@ export interface Sale { year: number; date: string; account: string; broker: str
    * #160: liczba sprzedanych sztuk, dla których w historii nie ma zakupu (brak partii). Ich koszt jest NIEZNANY – w `cost` nie ma go wcale,
    * więc `income` jest zawyżony co najwyżej o przychód z tej części (`missingRevenue`, zł). Zakup z ceną 0 to partia o znanym koszcie 0, nie brak.
    */
-  missing?: number; missingRevenue?: number }
+  missing?: number; missingRevenue?: number
+  /** Dzień rozrachunku, gdy wypada już w następnym roku (sprzedaż z ostatnich sesji roku) – broker wykaże ją zwykle w PIT-8C za ten następny rok. */
+  settles?: string }
+/** Sprzedaż z przełomu roku: aplikacja liczy ją w roku transakcji (`year`), rozrachunek wypada w roku następnym (`settles`). */
+export interface YearEdgeSale { date: string; settles: string; account: string; label: string; broker: string; symbol: string; revenue: number; income: number; year: number }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source']
   /** Klucz operacji do decyzji użytkownika zapisanych poza wpisem (A13, A14): identyfikator z importu albo numer wpisu. */
   key?: string
@@ -114,13 +121,13 @@ export class TaxEngine {
   }
 
   /** Zakupy, sprzedaże i podziały w kolejności księgowania – do odtworzenia liczby sztuk na dany dzień. */
-  trades(): Tx[] { return this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT').sort(txOrder) }
+  trades(): Tx[] { return sortTx(this.tx.filter(t => t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT')) }
   wrapper = (acc: string) => this.accounts.get(acc)?.wrapper ?? 'Zwykły'
   label = (acc: string) => this.accounts.get(acc)?.label?.trim() || acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]
 
   private run() {
-    const tx = [...this.tx].sort(txOrder) // wspólna kolejność i księga partii z wykresem wartości (#63)
+    const tx = sortTx([...this.tx]) // wspólna kolejność i księga partii z wykresem wartości (#63)
     for (const r of tx) {
       const key = `${r.account}§${r.symbol}`
       if (r.name && r.symbol) this.names.set(r.symbol, r.name)
@@ -135,11 +142,12 @@ export class TaxEngine {
         for (const u of used) { cost += u.qty * u.unitPln; costCcy = costCcy === null || u.currency !== r.currency ? null : costCcy + u.qty * u.unitCcy }
         const first: string | undefined = used[0]?.date
         if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
-        const revenue = r.quantity * r.price * rate, fee = r.fee * rate
+        const revenue = r.quantity * r.price * rate, fee = r.fee * rate, settles = settlesNextYear(r)
         this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
           symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate, ...(picked ? { picked } : {}),
           revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee,
-          ...(need > EPS ? { missing: +need.toFixed(9), missingRevenue: revenue * Math.min(1, need / r.quantity) } : {}) })
+          ...(need > EPS ? { missing: +need.toFixed(9), missingRevenue: revenue * Math.min(1, need / r.quantity) } : {}),
+          ...(settles ? { settles } : {}) })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
         // #107: dane zapisane przed kontrolą – kwota przy podziale nie tworzy gotówki; ostrzegamy zamiast dopisywać operację za użytkownika
@@ -273,7 +281,7 @@ export class TaxEngine {
   private divProposal(g: { account: string; symbol: string | null; gross: number; wht: number; currencies: Set<string>; payouts: number }): readonly [DivSource | null, string] {
     const isin = g.symbol ? this.isinOf(g.account, g.symbol) : null
     if (isin) return [isin.startsWith('PL') ? 'PL' : 'zagranica', `ISIN (kraj ${isin.slice(0, 2)})`]
-    const suffix = g.symbol?.match(FOREIGN_SUFFIX)?.[0]
+    const suffix = (g.symbol ? fileSymbol(g.symbol) : undefined)?.match(FOREIGN_SUFFIX)?.[0]
     if (suffix) return ['zagranica', `giełda zagraniczna (${suffix})`]
     if (g.symbol?.endsWith('.PL')) {
       const share = g.wht / g.gross, pct = `${(Math.round(share * 1000) / 10).toString().replace('.', ',')}%`
@@ -348,6 +356,17 @@ export class TaxEngine {
       uncosted: s.filter(x => x.missing).length, uncostedRevenue: s.reduce((a, x) => a + (x.missingRevenue ?? 0), 0), lossUsage, lossPending, lossWarnings: chain.warnings(year) }
   }
 
+  /**
+   * Sprzedaże na rachunkach opodatkowanych, których rok zależy od przyjętej daty przychodu: `out` – policzone w `year` (dzień transakcji),
+   * a rozliczone dopiero w roku następnym; `into` – z ostatnich sesji roku poprzedniego, rozliczone w `year`. Liczenie się nie zmienia,
+   * to lista do porównania z PIT-8C.
+   */
+  yearEdge(year: number): { out: YearEdgeSale[]; into: YearEdgeSale[] } {
+    const pick = (y: number): YearEdgeSale[] => this.sales.filter(x => x.year === y && x.settles && TAXED.has(x.wrapper))
+      .map(x => ({ date: x.date, settles: x.settles!, account: x.account, label: this.label(x.account), broker: x.broker, symbol: x.symbol, revenue: x.revenue, income: x.income, year: y }))
+    return { out: pick(year), into: pick(year - 1) }
+  }
+
   byBroker(year: number) {
     const m = new Map<string, { broker: string; revenue: number; cost: number; income: number; /** #160: sprzedaże bez znanego kosztu. */ uncosted: number }>()
     for (const s of this.sales.filter(x => x.year === year && TAXED.has(x.wrapper))) {
@@ -392,6 +411,8 @@ export class TaxEngine {
     // 14: podatek roku przed i po sprzedaży; zmiana = po − przed (co do grosza)
     const taxBefore = this.pit38(year).taxTotal, taxAfter = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal : taxBefore
     const taxDelta = taxAfter - taxBefore
-    return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr } }
+    // sprzedaż z ostatnich sesji roku: rozrachunek w następnym roku – podatek liczony tu dla roku transakcji może dotyczyć roku następnego
+    const settles = TAXED.has(wrapper) ? settlesNextYear({ date: on, symbol, currency }) : null
+    return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr }, settles }
   }
 }

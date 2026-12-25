@@ -4,7 +4,7 @@
  *  – surowe (archiwum GPW): kurs sprzed podziału jest w starych sztukach, w dniu podziału skacze o krotność;
  *  – skorygowane (Yahoo, z listą `splits`): kurs sprzed podziału jest już przeliczony na nowe sztuki.
  */
-import { qtyAfter, txOrder } from './lots'
+import { qtyAfter, sortTx } from './lots'
 import type { Tx } from './types'
 
 export interface SplitEvent { date: string; /** ile nowych sztuk za 1 starą */ ratio: number }
@@ -100,7 +100,7 @@ export const hintKey = (h: { account: string; symbol: string; date: string }) =>
 export function splitHints(tx: Tx[], symbol: string, pending: SplitEvent[], keep: (account: string) => boolean, dismissed: string[] = []): SplitHint[] {
   const out: SplitHint[] = []
   if (!pending.length) return out
-  const mine = tx.filter(t => t.symbol === symbol && keep(t.account)).sort(txOrder)
+  const mine = sortTx(tx.filter(t => t.symbol === symbol && keep(t.account)))
   for (const account of new Set(mine.map(t => t.account))) for (const e of pending) {
     const before = mine.filter(t => t.account === account && day(t.date) < e.date)
     const held = before.reduce((q, t) => qtyAfter(q, t), 0)

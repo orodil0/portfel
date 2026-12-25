@@ -2,7 +2,7 @@
  * Najwcześniejszy dzień, od którego da się policzyć wartość portfela w czasie (okres „Max” i przycinanie wybranego początku).
  * Zasięg notowań ogranicza tylko historię, w której są papiery do wyceny: sama gotówka i wyceny z raportów nie potrzebują notowań (#93).
  */
-import { qtyAfter, txOrder } from './lots'
+import { qtyAfter, sortTx } from './lots'
 import type { Tx } from './types'
 
 /**
@@ -13,7 +13,7 @@ import type { Tx } from './types'
 export function pricedFrom(tx: Tx[], keep: (account: string) => boolean): { from?: string; symbols: Set<string> } {
   const qty = new Map<string, number>(), symbols = new Set<string>()
   let from: string | undefined
-  const rows = tx.filter(t => keep(t.account) && !!t.symbol && (t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT')).sort(txOrder)
+  const rows = sortTx(tx.filter(t => keep(t.account) && !!t.symbol && (t.type === 'BUY' || t.type === 'SELL' || t.type === 'SPLIT')))
   for (let i = 0; i < rows.length; i++) {
     const t = rows[i], k = `${t.account}§${t.symbol}`, day = t.date.slice(0, 10)
     qty.set(k, t.type === 'BUY' ? (qty.get(k) ?? 0) + t.quantity : t.type === 'SELL' ? (qty.get(k) ?? 0) - t.quantity : qtyAfter(qty.get(k) ?? 0, t))

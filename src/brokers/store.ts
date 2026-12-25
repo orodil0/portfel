@@ -1,9 +1,7 @@
 import { db, getMeta } from '../db'
 import { hash } from './hash'
 import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from '../core/types'
-import { openingChanges } from '../core/opening'
-import { bookTx } from '../core/bookDay'
-import { safeEdit } from '../core/validate'
+import { ledger, openingFor, type Reading } from '../core/ledger'
 import { rowProposal } from '../core/issues'
 import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
 import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
@@ -147,15 +145,15 @@ export async function openingInTx(targets: string[]): Promise<{ changed: number;
   let changed = 0
   const made: string[] = []
   if (!targets.length) return { changed, made }
-  const edits = await getMeta<Record<string, object>>('txEdits', {})
+  const reading: Reading = { txEdits: await getMeta<unknown>('txEdits', {}), symbolSplits: await getMeta<unknown>('symbolSplits', {}) }
   for (const to of [...new Set(targets)]) {
     const snap = await db.snapshots.get(to)
     if (!snap) continue
     // odczyt w pętli: bilans poprzedniego rachunku jest już zapisany
     const raw = await db.tx.toArray()
-    const tx = bookTx(raw.map(t => (t.extId && edits[t.extId] ? { ...t, ...safeEdit(edits[t.extId]), edited: true } as Tx : t)))
+    const tx = ledger(raw, reading)
     const had = raw.some(t => t.account === to && t.source === 'opening')
-    const c = openingChanges(snap, tx, true)
+    const c = openingFor(snap, tx, true, reading)
     const n = c.add.length + c.update.length + c.remove.length
     if (!n) continue
     if (c.remove.length) await db.tx.bulkDelete(c.remove)

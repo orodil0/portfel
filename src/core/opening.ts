@@ -10,7 +10,7 @@
  * tuż przed pierwszą operacją na papierze i oznaczenie do potwierdzenia (weryfikacja audytora w #3).
  * Papier sprzedany po raporcie i nieobecny w kolejnym raporcie nadal potrzebuje bilansu – inaczej sprzedaż straciłaby koszt.
  */
-import { qtyAfter, txOrder } from './lots'
+import { qtyAfter, sortTx } from './lots'
 import { BOND_NOMINAL, bondInfo } from './bonds'
 import type { Snapshot, Tx } from './types'
 
@@ -22,7 +22,7 @@ const isOpening = (t: Tx) => t.source === 'opening'
 export function ledgerAt(tx: Tx[], account: string, asOf: string) {
   const qty = new Map<string, number>()
   let cash = 0
-  for (const t of [...tx].sort(txOrder)) { // kolejność ma znaczenie przy podziale akcji
+  for (const t of sortTx([...tx])) { // kolejność ma znaczenie przy podziale akcji
     if (t.account !== account || isOpening(t) || t.date > asOf) continue
     if (t.type === 'BUY') { qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + t.quantity); if (t.currency === 'PLN') cash -= t.quantity * t.price + t.fee }
     else if (t.type === 'SELL') { qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) - t.quantity); if (t.currency === 'PLN') cash += t.quantity * t.price - t.fee }
@@ -35,7 +35,7 @@ export function ledgerAt(tx: Tx[], account: string, asOf: string) {
 /** Papiery, których ilość w historii do chwili raportu spada poniżej zera (sprzedaż bez zakupu) – z datą pierwszej operacji. */
 export function gapsBefore(tx: Tx[], account: string, asOf: string) {
   const run = new Map<string, number>(), first = new Map<string, string>(), gap = new Map<string, string>()
-  for (const t of [...tx].sort(txOrder)) {
+  for (const t of sortTx([...tx])) {
     if (t.account !== account || isOpening(t) || t.date > asOf || (t.type !== 'BUY' && t.type !== 'SELL' && t.type !== 'SPLIT')) continue
     if (!first.has(t.symbol!)) first.set(t.symbol!, t.date)
     const q = qtyAfter(run.get(t.symbol!) ?? 0, t)
@@ -44,6 +44,8 @@ export function gapsBefore(tx: Tx[], account: string, asOf: string) {
   }
   return gap
 }
+/** Wpis bilansu z datą późniejszą niż raport (cofnięcie importu przywróciło starszy) – inaczej sprzedaże sprzed tej daty nie mają pokrycia. Daty poprawionej przez użytkownika nie ruszamy. */
+const late = (t: Tx, asOf: string) => t.date > asOf && !t.handEdited && !t.edited
 const before = (iso: string) => new Date(Date.parse(iso) - 1000).toISOString()
 
 export interface OpeningChanges { add: Tx[]; update: { id: number; changes: Partial<Tx> }[]; remove: number[] }
@@ -80,6 +82,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
       if (Math.abs(keep.quantity - need) > EPS) ch.quantity = need
       if (keep.extId !== openingId(s.account, symbol)) ch.extId = openingId(s.account, symbol)
       if (gap && keep.date >= gap) ch.date = before(gap) // zakup musi poprzedzać sprzedaż
+      else if (late(keep, s.asOf)) ch.date = s.asOf
       // #55: starszy bilans zapisał koszt w zł jako cenę w walucie wyceny (np. 30 „EUR” zamiast 30 zł) – nietknięty wpis poprawiamy na zł
       if (a.cost !== null && a.c !== 'PLN' && keep.currency === a.c && a.q > EPS && Math.abs(keep.price - a.cost / a.q) < 1e-6) ch.currency = 'PLN'
       if (Object.keys(ch).length) out.update.push({ id: keep.id!, changes: ch }) // cenę i datę mógł poprawić użytkownik – zostają
@@ -106,7 +109,7 @@ export function openingChanges(s: Snapshot, tx: Tx[], create: boolean): OpeningC
   else if (Math.abs(adj) < 0.005) { if (ck) out.remove.push(ck.id!) }
   else {
     const type = adj > 0 ? 'DEPOSIT' : 'WITHDRAWAL'
-    if (ck) { if (Math.abs(ck.amount - adj) >= 0.005 || ck.type !== type) out.update.push({ id: ck.id!, changes: { amount: adj, type } }) }
+    if (ck) { if (Math.abs(ck.amount - adj) >= 0.005 || ck.type !== type || late(ck, s.asOf)) out.update.push({ id: ck.id!, changes: { amount: adj, type, ...(late(ck, s.asOf) ? { date: s.asOf } : {}) } }) }
     else out.add.push({ account: s.account, date: s.asOf, type, quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: adj, source: 'opening',
       extId: openingId(s.account, null), note: `bilans otwarcia – wolne środki z raportu (${s.cash!.toFixed(2)} zł)` })
   }
