@@ -1,5 +1,5 @@
 /** 14: kafelek podatku, „Optymalizuj” i symulacja sprzedaży pokazują tę samą obniżkę; kafelek ma stały zakres. Dane fikcyjne. */
-import { test, expect, start, tab, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx, open } from './helpers'
 
 const Y = new Date().getFullYear()
 const Z = acc(1, 'Zwykły'), IKE = acc(2, 'Moje IKE', { wrapper: 'IKE' })
@@ -51,4 +51,31 @@ test('14: widok samego IKE – kafelek podatku pokazuje zakres zamiast kwoty', a
   await page.getByRole('combobox').first().selectOption({ label: 'Zwykły' })
   await expect(tile.locator('b')).toHaveText('796,00 zł')
   await expect(tile).toContainText('wszystkie rachunki zwykłe, nie tylko ten widok')
+})
+
+test('symulator: wybrana pozycja znika z listy po zmianie rodzaju rachunku w drugiej karcie – zostaje pierwsza dostępna ze swoją ilością i ceną', async ({ page, context }) => {
+  const day = '2026-01-10'
+  await start(page, {
+    accounts: [acc(1, 'Pierwszy'), acc(2, 'Drugi')],
+    tx: [tx('Test|1', day, 'BUY', { symbol: 'AAA', quantity: 3, price: 100 }), tx('Test|2', day, 'BUY', { symbol: 'BBB', quantity: 7, price: 200 })],
+    prices: [{ symbol: 'AAA', price: 110, currency: 'PLN', asOf: day, source: 'ręcznie' }, { symbol: 'BBB', price: 220, currency: 'PLN', asOf: day, source: 'ręcznie' }],
+  })
+  await tab(page, /Optymalizuj/)
+  const sim = page.locator('.card', { has: page.getByRole('heading', { name: 'Co jeśli sprzedam?' }) })
+  const pick = sim.getByLabel('Pozycja')
+  // wybieramy drugą pozycję z listy (mniejszą)
+  await expect(pick.locator('option').nth(1)).toContainText('AAA')
+  await pick.selectOption({ label: await pick.locator('option').nth(1).innerText() })
+  await expect(sim.getByLabel('Ilość')).toHaveValue('3')
+
+  const other = await context.newPage()
+  await open(other)
+  await tab(other, /Więcej/)
+  await other.getByLabel('Rodzaj rachunku Pierwszy').selectOption('IKE')
+
+  await expect(pick.locator('option')).toHaveCount(1)
+  await expect(pick.locator('option:checked')).toContainText('BBB')
+  await expect(sim.getByLabel('Ilość')).toHaveValue('7')
+  await expect(sim.getByLabel(/^Cena/)).toHaveValue('220')
+  await expect(sim.locator('[data-sim-none]')).toHaveCount(0)
 })

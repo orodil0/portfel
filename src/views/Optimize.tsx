@@ -13,16 +13,19 @@ export function Optimize({ m }: { m: Model }) {
   // 14: ta sama funkcja silnika co kafelek podatku na pulpicie – różnica dwóch wyliczeń PIT-38, nie 19% z kwoty strat
   const hv = m.engine.harvest(YEAR, m.holdings)
   const today = localDay()
-  const [sel, setSel] = useState(0)
+  const [picked, setSel] = useState('')
   // sprzedaż na IKE/IKZE/OKI nie wchodzi do PIT-38 – symulator obejmuje tylko pozycje na rachunkach zwykłych
   const sellable = m.holdings.filter(h => h.wrapper === 'Zwykły')
-  const h = sellable[sel]
+  // wybór trzymamy po rachunku i symbolu, nie po numerze na liście: lista może się skrócić, gdy widok jest otwarty (np. zmiana rodzaju rachunku w drugiej karcie)
+  const idOf = (x: { account: string; symbol: string }) => `${x.account}|${x.symbol}`
+  const h = sellable.find(x => idOf(x) === picked) ?? sellable[0]
+  const sel = h ? idOf(h) : ''
   const [q, setQ] = useState<number | ''>('')
   const [price, setPrice] = useState<number | ''>('')
   // #165: przeglądarka przy błędnym zapisie (np. „1e999”, „1e”) oddaje pusty tekst – odróżniamy go od pustego pola przez validity.badInput
   const [qBad, setQBad] = useState(false)
   const [pBad, setPBad] = useState(false)
-  useEffect(() => { setQ(h?.quantity ?? ''); setPrice(h?.price ?? ''); setQBad(false); setPBad(false) }, [sel, h?.account, h?.symbol])
+  useEffect(() => { setSel(sel); setQ(h?.quantity ?? ''); setPrice(h?.price ?? ''); setQBad(false); setPBad(false) }, [sel])
   // #74: pozycja znana tylko z raportu nie ma partii zakupu – zamiast „brakuje sztuk w rejestrze” wyjaśniamy to przed symulacją
   const reportOnly = !!h?.fromReport
   // #165: błędna ilość lub cena = komunikat przy polu i żadnych kwot; cena 0 jest jawnie dozwolona (sprzedaż za zero), puste pole to brak ceny
@@ -47,8 +50,8 @@ export function Optimize({ m }: { m: Model }) {
             <div className="right"><b className={sign(x.gain)}>{zl(x.gain)}</b><div className="small muted">podatek {zl(x.gain! * 0.19)}</div></div></div>))}</div></div>
       <div className="card"><h3>Co jeśli sprzedam?</h3>
         {!h ? <p className="small muted" data-sim-none>Nie masz pozycji na rachunkach zwykłych. Sprzedaż na IKE, IKZE i OKI nie wchodzi do PIT-38, więc nie ma tu czego liczyć.</p> : <>
-          <label>Pozycja<select value={sel} onChange={e => setSel(+e.target.value)}>
-            {sellable.map((x, i) => <option key={i} value={i}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
+          <label>Pozycja<select value={sel} onChange={e => setSel(e.target.value)}>
+            {sellable.map(x => <option key={idOf(x)} value={idOf(x)}>{symLabel(x.symbol)} – {x.label} ({qty(x.quantity)})</option>)}</select></label>
           <div className="two">
             <label>Ilość<input key={'q' + sel} type="number" inputMode="decimal" onInput={e => setQBad(e.currentTarget.validity.badInput)} value={q} max={h?.quantity} aria-invalid={!!qErr} aria-describedby={qErr ? 'sym-q-err' : undefined} onChange={e => setQ(e.target.value === '' ? '' : +e.target.value)} />{qErr && <span id="sym-q-err" className="small neg" role="alert">{qErr}</span>}</label>
             <label>Cena ({h?.priceCurrency ?? '?'})<input key={'p' + sel} type="number" inputMode="decimal" onInput={e => setPBad(e.currentTarget.validity.badInput)} value={price} aria-invalid={!!pErr} aria-describedby={pErr ? 'sym-p-err' : undefined} onChange={e => setPrice(e.target.value === '' ? '' : +e.target.value)} />{pErr && <span id="sym-p-err" className="small neg" role="alert">{pErr}</span>}</label>
