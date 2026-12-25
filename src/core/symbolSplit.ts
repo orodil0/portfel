@@ -9,6 +9,7 @@
  * dla danych bez ISIN. Dane, których żadna reguła nie obejmuje, zostają przy symbolu – aplikacja niczego nie zgaduje.
  */
 import { openingId } from './opening'
+import { qtyAfter, txOrder } from './lots'
 import { PART_MARK } from './paperId'
 import { bondInfo } from './bonds'
 import type { Instruments } from './instruments'
@@ -264,13 +265,23 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     // były we wspólnym wpisie. Dostaje z niego własny wpis – z tą samą datą – inaczej rozdział zostawiłby sprzedaż bez kosztu.
     // Koszt: to, co zostaje z kosztu wspólnego wpisu po wycenie waloru przy symbolu; gdy tego nie da się policzyć – cena wspólna.
     const shown = new Set(mapped?.positions.map(p => p.symbol) ?? [])
-    const ops = paperTx(others, after).slice().sort((a, b) => a.date.localeCompare(b.date))
-    const short = (id: string) => { let net = 0, worst = 0; for (const t of ops) if (t.symbol === id) { if (t.type === 'BUY') net += t.quantity; else if (t.type === 'SELL') net -= t.quantity; worst = Math.max(worst, -net) } return worst }
+    const ops = paperTx(others, after).slice().sort(txOrder)
+    // największy niedobór w czasie, w jednostkach z dnia wspólnego wpisu: podział akcji po tym dniu mnoży sztuki z bilansu,
+    // więc niedobór po podziale 1:2 pokrywa połowa tylu sztuk sprzed podziału
+    const from = main.date
+    const short = (id: string) => { let run = 0, factor = 1, worst = 0
+      for (const t of ops) if (t.symbol === id) { if (t.type === 'SPLIT' && t.quantity > 0 && t.date > from) factor *= t.quantity; run = qtyAfter(run, t); worst = Math.max(worst, -run / factor) }
+      return worst }
     const carve = split.filter(id => !shown.has(id)).map(id => [id, Math.min(short(id), main!.quantity)] as const).filter(([, q]) => q > 1e-9)
     const total = carve.reduce((a, [, q]) => a + q, 0)
     if (!total || total > main.quantity + 1e-9) continue
     const left = main.quantity - total, rest = main.quantity * main.price - left * (repriced ? unit! : main.price)
-    const exact = repriced && carve.length === 1 && rest >= 0
+    // reszta kosztu jest wiarygodna tylko wtedy, gdy wspólny wpis ma dokładnie tyle sztuk, ile potrzebują oba walory; wpis
+    // zniekształcony wcześniej (np. podział akcji jednego waloru objął przed rozdziałem oba) nie daje podstawy do wyliczenia
+    let mainNeed = 0, mainFactor = 1, run = 0
+    for (const t of ops) if (t.symbol === symbol && (!snap || t.date <= snap.asOf)) { if (t.type === 'SPLIT' && t.quantity > 0 && t.date > from) mainFactor *= t.quantity; run = qtyAfter(run, t) }
+    if (mapped) mainNeed = Math.max(0, (mapped.positions.filter(p => p.symbol === symbol).reduce((q, p) => q + p.quantity, 0) - run) / mainFactor)
+    const exact = repriced && carve.length === 1 && rest >= 0 && Math.abs(mainNeed - left) < 1e-6
     if (!exact && repriced) kept++
     for (const [id, q] of carve) add.push({ account, date: main.date, type: 'BUY', symbol, ...(main.name !== undefined ? { name: main.name } : {}), quantity: q, price: exact ? rest / total : main.price, currency: main.currency, fee: 0, amount: 0,
       source: 'opening', extId: openingId(account, id), ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { handEdited: true as const } : {}) })
