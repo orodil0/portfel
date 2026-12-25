@@ -1,6 +1,6 @@
 import { db, getMeta } from '../db'
 import { hash } from './hash'
-import type { Account, ImportIssue, ImportProblem, Snapshot, Tx } from '../core/types'
+import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/types'
 import { ledger, openingFor, type Reading } from '../core/ledger'
 import { rowProposal } from '../core/issues'
 import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
