@@ -205,9 +205,9 @@ const STASHED = ['price', 'date', 'currency', 'note'] as const
  * średnią ważoną kosztu i najwcześniejszą datą. Działa bez raportu. `tx`, `snapshots` – dane z bazy.
  */
 export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplits, after: SymbolSplits, symbol: string, edited: (t: Tx) => boolean):
-  { update: { id: number; changes: Partial<Tx> }[]; remove: number[]; openings: Record<string, OpeningStash>; kept: number } {
+  { update: { id: number; changes: Partial<Tx> }[]; remove: number[]; add: Tx[]; openings: Record<string, OpeningStash>; kept: number } {
   const was = own(before, symbol), now = own(after, symbol)
-  const openings: Record<string, OpeningStash> = { ...(was?.openings ?? {}) }, update = new Map<number, Partial<Tx>>(), remove: number[] = []
+  const openings: Record<string, OpeningStash> = { ...(was?.openings ?? {}) }, update = new Map<number, Partial<Tx>>(), remove: number[] = [], add: Tx[] = []
   let kept = 0
   const set = (t: Tx, ch: Partial<Tx>) => update.set(t.id!, { ...update.get(t.id!), ...ch })
   const mine = tx.filter(t => t.source === 'opening' && t.type === 'BUY' && t.symbol === symbol && t.id !== undefined && !!t.extId)
@@ -248,10 +248,28 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     if (snap && papers.length === 1) { set(main, { extId: openingId(account, split[0]!) }); continue }
     // treść sprzed rozdziału zapamiętujemy raz – kolejne poprawki decyzji jej nie nadpisują
     if (!stash) openings[joint] = { price: main.price, date: main.date, currency: main.currency, ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { hand: true as const } : {}) }
-    const unit = snap && papers.includes(symbol) && !bondInfo(symbol) ? reportUnit(paperSnapshots([snap], after)[0]!, symbol) : null
-    if (edited(main) || unit === null) { kept++; continue }
-    if (Math.abs(unit - main.price) > 1e-12) set(main, { price: unit })
+    const mapped = snap ? paperSnapshots([snap], after)[0]! : undefined
+    const unit = mapped && papers.includes(symbol) && !bondInfo(symbol) ? reportUnit(mapped, symbol) : null
+    const repriced = !edited(main) && unit !== null
+    if (!repriced) kept++
+    else if (Math.abs(unit - main.price) > 1e-12) set(main, { price: unit })
+    // Wydzielony walor, którego raport już nie pokazuje (sprzedany), a którego sprzedaże nie mają pokrycia w zakupach: jego sztuki
+    // były we wspólnym wpisie. Dostaje z niego własny wpis – z tą samą datą – inaczej rozdział zostawiłby sprzedaż bez kosztu.
+    // Koszt: to, co zostaje z kosztu wspólnego wpisu po wycenie waloru przy symbolu; gdy tego nie da się policzyć – cena wspólna.
+    const shown = new Set(mapped?.positions.map(p => p.symbol) ?? [])
+    const ops = paperTx(others, after).slice().sort((a, b) => a.date.localeCompare(b.date))
+    const short = (id: string) => { let net = 0, worst = 0; for (const t of ops) if (t.symbol === id) { if (t.type === 'BUY') net += t.quantity; else if (t.type === 'SELL') net -= t.quantity; worst = Math.max(worst, -net) } return worst }
+    const carve = split.filter(id => !shown.has(id)).map(id => [id, Math.min(short(id), main!.quantity)] as const).filter(([, q]) => q > 1e-9)
+    const total = carve.reduce((a, [, q]) => a + q, 0)
+    if (!total || total > main.quantity + 1e-9) continue
+    const left = main.quantity - total, rest = main.quantity * main.price - left * (repriced ? unit! : main.price)
+    const exact = repriced && carve.length === 1 && rest >= 0
+    if (!exact && repriced) kept++
+    for (const [id, q] of carve) add.push({ account, date: main.date, type: 'BUY', symbol, ...(main.name !== undefined ? { name: main.name } : {}), quantity: q, price: exact ? rest / total : main.price, currency: main.currency, fee: 0, amount: 0,
+      source: 'opening', extId: openingId(account, id), ...(main.note !== undefined ? { note: main.note } : {}), ...(main.handEdited ? { handEdited: true as const } : {}) })
+    // z raportem liczbę sztuk wpisu waloru przy symbolu uzgodni bilans otwarcia; bez raportu odejmujemy wydzielone sztuki tutaj
+    if (!snap) set(main, { quantity: left })
   }
   // decyzja nie trzyma zapamiętanych wpisów rachunków, na których wspólnego wpisu już nie ma i nie będzie
-  return { update: [...update].filter(([id]) => !remove.includes(id)).map(([id, changes]) => ({ id, changes })), remove, openings, kept }
+  return { update: [...update].filter(([id]) => !remove.includes(id)).map(([id, changes]) => ({ id, changes })), remove, add, openings, kept }
 }
