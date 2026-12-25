@@ -9,7 +9,7 @@
  * Model pracuje na jednym zapisie: czas ścienny w Polsce. Dane w bazie i w kopii zostają bez zmian – przeliczenie
  * odbywa się przy odczycie, a prawdziwa chwila zostaje w polu `at` (formularze edycji pracują na niej).
  */
-import type { Tx } from './types'
+import type { Snapshot, Tx } from './types'
 
 const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Warsaw', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -21,6 +21,15 @@ export function warsawWall(iso: string): string {
   const ms = String(new Date(t).getUTCMilliseconds()).padStart(3, '0')
   return `${p.year}-${p.month}-${p.day}T${p.hour === '24' ? '00' : p.hour}:${p.minute}:${p.second}.${ms}Z`
 }
+
+/**
+ * Chwila raportu w zegarze operacji z modelu (`bookTx`). Raport niesie chwilę UTC, a operacje z plików i wpisane ręcznie są w modelu
+ * w czasie polskim – porównanie wprost liczyło operację z ostatnich 1–2 godzin przed raportem jako późniejszą niż raport.
+ * Raport XTB (godzina z pliku wprost, jak jego operacje) i stan wpisany ręcznie (koniec dnia) zostają bez zmian.
+ * Do porównań z datami operacji; `asOf` w bazie i na ekranie się nie zmienia.
+ */
+export const reportCut = (s: Pick<Snapshot, 'asOf' | 'broker' | 'manual'>): string =>
+  (s.manual || s.broker === 'XTB' || !s.asOf.endsWith('Z') ? s.asOf : warsawWall(s.asOf))
 
 const pad = (n: number) => String(n).padStart(2, '0')
 /**

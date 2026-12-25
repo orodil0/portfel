@@ -6,6 +6,7 @@ import { db, setMeta } from '../src/db'
 import { buildModel, modelInputs, reconcile, type Model } from '../src/model'
 import { performance } from '../src/core/performance'
 import { qtyAfter, txOrder } from '../src/core/lots'
+import { reportCut } from '../src/core/bookDay'
 import type { Snapshot, Tx } from '../src/core/types'
 
 const TABLES = ['tx', 'accounts', 'prices', 'losses', 'snapshots'] as const
@@ -65,7 +66,7 @@ const cycle = async () => buildModel(db, await modelInputs())
 function reconLedgerOld(m: Model, s: Snapshot) {
   const qty = new Map<string, number>(); let cash = 0
   for (const t of [...m.tx].sort(txOrder)) {
-    if (t.account !== s.account || t.date > s.asOf) continue
+    if (t.account !== s.account || t.date > reportCut(s)) continue
     if (t.type === 'BUY' || t.type === 'SELL') {
       qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
       if (t.currency === 'PLN' && t.source !== 'opening') cash += t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee

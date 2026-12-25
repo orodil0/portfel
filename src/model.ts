@@ -7,6 +7,7 @@ import { readRegistry } from './brokers/instruments'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
 import { db, getMeta, setMeta, type PortfelDB } from './db'
+import { reportCut } from './core/bookDay'
 import { applyTxEdits, ledger, openingFor, reports as reportView, splitsOf, type Reading, type TxEdit } from './core/ledger'
 import { paperAccountSettings, paperNames, paperPrices, quoteSymbols, splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
 import { fileSymbol, setPaperNames } from './core/paperId'
@@ -230,17 +231,17 @@ export function reconcile(m: Model): ReconRow[] {
     if (reportOnly.has(s.account)) continue // liczony wprost z raportu, dopóki nie ma operacji
     const label = m.engine.label(s.account)
     const qty = new Map<string, number>()
-    const mine = ledger.get(s.account) ?? []
+    const mine = ledger.get(s.account) ?? [], cut = reportCut(s)
     let cash = 0
     for (const t of mine) {
-      if (t.date > s.asOf) continue
+      if (t.date > cut) continue
       if (t.type === 'BUY' || t.type === 'SELL') {
         qty.set(t.symbol!, (qty.get(t.symbol!) ?? 0) + (t.type === 'BUY' ? t.quantity : -t.quantity))
         if (t.currency === 'PLN' && t.source !== 'opening') cash += t.type === 'BUY' ? -(t.quantity * t.price + t.fee) : t.quantity * t.price - t.fee
       } else if (t.type === 'SPLIT') qty.set(t.symbol!, qtyAfter(qty.get(t.symbol!) ?? 0, t))
       else if (t.currency === 'PLN') cash += t.amount
     }
-    const gaps = gapsBefore(mine, s.account, s.asOf)
+    const gaps = gapsBefore(mine, s.account, cut)
     const rep = new Map<string, number>()
     for (const p of s.positions) rep.set(p.symbol, (rep.get(p.symbol) ?? 0) + p.quantity)
     for (const [symbol, q] of qty) if (q < -1e-9 && !rep.has(symbol)) rep.set(symbol, 0)

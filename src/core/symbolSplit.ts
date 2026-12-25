@@ -9,6 +9,7 @@
  * dla danych bez ISIN. Dane, których żadna reguła nie obejmuje, zostają przy symbolu – aplikacja niczego nie zgaduje.
  */
 import { openingId } from './opening'
+import { reportCut } from './bookDay'
 import { qtyAfter, txOrder } from './lots'
 import { PART_MARK } from './paperId'
 import { bondInfo } from './bonds'
@@ -276,7 +277,7 @@ export function openingPlan(tx: Tx[], snapshots: Snapshot[], before: SymbolSplit
     const total = carve.reduce((a, [, q]) => a + q, 0)
     if (!total || total > main.quantity + 1e-9) continue
     let mainNeed = 0, mainFactor = 1, run = 0
-    for (const t of ops) if (t.symbol === symbol && (!snap || t.date <= snap.asOf)) { if (t.type === 'SPLIT' && t.quantity > 0 && t.date > from) mainFactor *= t.quantity; run = qtyAfter(run, t) }
+    for (const t of ops) if (t.symbol === symbol && (!snap || t.date <= reportCut(snap))) { if (t.type === 'SPLIT' && t.quantity > 0 && t.date > from) mainFactor *= t.quantity; run = qtyAfter(run, t) }
     // `unit` to cena sztuki z raportu, a wpis ma sztuki sprzed podziałów akcji waloru przy symbolu
     const left = main.quantity - total, rest = main.quantity * main.price - left * (repriced ? unit! * mainFactor : main.price)
     // reszta kosztu jest wiarygodna tylko wtedy, gdy wspólny wpis ma dokładnie tyle sztuk, ile potrzebują oba walory; wpis
