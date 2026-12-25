@@ -49,6 +49,35 @@ describe('etap 1: kontrola mBank po całej paczce', () => {
   })
 })
 
+describe('etap 1: raport PDF w paczce', () => {
+  const pdf = () => {
+    const body = ['eMAKLER - Portfel', 'Nr rachunku BM - 11112222', 'Data - 31.12.2025', 'ALFA WWA-GPW 5 60,00 PLN 300,00 PLN'].join('\n')
+    return { name: 'portfel.pdf', size: body.length, lastModified: 0, arrayBuffer: async () => new TextEncoder().encode(body).buffer } as unknown as File
+  }
+  const later = () => db.tx.add({ account: 'mBank|11112222', date: '2026-01-10T10:00:00.000Z', type: 'BUY', symbol: 'ALFA', quantity: 1, price: 50, currency: 'PLN', fee: 0, amount: -50, source: 'manual' } as any)
+  const history = () => csv('h2025.csv', '2025', ['12.05.2025 10:00:00;ALFA;WWA-GPW;K;5;50,00;PLN;3,00;PLN;250,00;PLN'])
+
+  it('raport i historia w jednej paczce: jeden komunikat o zgodności, żadnej różnicy po drodze', async () => {
+    await later()
+    const batch = new ImportBatch()
+    await importFile(pdf(), { batch })
+    expect(await db.issues.count()).toBe(0)
+    await importFile(history(), { batch })
+    expect(await batch.finish()).toEqual(['mBank …2222: historia zgodna z raportem z 2025-12-31'])
+    expect(await db.issues.count()).toBe(0)
+  })
+  it('sam raport w paczce: kontrola, gdy zapisana historia sięga jego daty; bez niej brak kontroli', async () => {
+    const empty = new ImportBatch()
+    await importFile(pdf(), { batch: empty })
+    expect(await empty.finish()).toEqual([])
+    await later()
+    const batch = new ImportBatch()
+    await importFile(pdf(), { batch })
+    expect((await batch.finish())[0]).toContain('1 różnic')
+    expect((await open()).length).toBe(1)
+  })
+})
+
 describe('etap 1: ISIN, komunikat XTB, schematy mapowania', () => {
   it('„wycena na dzień” nie gubi ISIN z raportu instrumentów – w obu kolejnościach', async () => {
     const [instr, wycena] = ['pko_instrumenty.pdf', 'pko_wycena.pdf'].map(n => importSet().find(f => f.name === n)!)
@@ -74,6 +103,16 @@ describe('etap 1: ISIN, komunikat XTB, schematy mapowania', () => {
     copy.settings.manualMappings.zly = { at: 5 }
     await importAll(copy)
     expect((await db.meta.get('manualMappings'))!.value).toEqual({ a: schema })
+  })
+  it('schemat z wadliwym polem odpada przy przywracaniu, dobry zostaje', async () => {
+    const good = { ...schema, mapping: { ...schema.mapping, fields: { data: { col: 0 }, typ: { value: 'BUY' } } } }
+    await db.meta.put({ key: 'manualMappings', value: { dobry: good } })
+    const copy: any = JSON.parse(JSON.stringify(await exportAll()))
+    await db.meta.clear()
+    for (const [name, typ] of [['napis', 'BUY'], ['pusty', null], ['ujemny', { col: -1 }], ['inny', {}]] as const)
+      copy.settings.manualMappings[name] = { ...good, mapping: { ...good.mapping, fields: { typ } } }
+    await importAll(copy)
+    expect((await db.meta.get('manualMappings'))!.value).toEqual({ dobry: good })
   })
   it('kopia bez schematów nie kasuje tych z urządzenia', async () => {
     const copy = JSON.parse(JSON.stringify(await exportAll()))
