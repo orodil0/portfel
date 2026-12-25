@@ -11,9 +11,11 @@
  *    korekty, zaznaczenia). Cofnięcie przelicza plan w transakcji i przy różnicy niczego nie zapisuje.
  */
 import { db, getMeta, setMeta } from './db'
-import { applyOpening, buildModel, editTx, readModelData, type ModelData, type TxEdit } from './model'
+import { applyOpening, buildModel, readModelData, type ModelData, type TxEdit } from './model'
+import { ledger, openingFor } from './core/ledger'
+import type { SymbolSplits } from './core/symbolSplit'
 import { performance } from './core/performance'
-import { openingChanges, type OpeningChanges } from './core/opening'
+import type { OpeningChanges } from './core/opening'
 import { undoneAfter, type UndoneMap } from './core/undone'
 import type { Account, Snapshot, Tx } from './core/types'
 
@@ -53,7 +55,7 @@ export async function previewAccountChoice(input: ChoiceInput): Promise<ChoicePr
     const tx = [...data.tx, ...input.draft.map(x => ({ ...x, account: t.key }))]
     const joined = await valueOf({ ...data, tx }, today)
     const snap = data.snapshots.find(s => s.account === t.key)
-    const reconciled = snap ? await valueOf({ ...data, tx: withOpening(tx, openingChanges(snap, editTx(tx, data), true)) }, today) : joined
+    const reconciled = snap ? await valueOf({ ...data, tx: withOpening(tx, openingFor(snap, ledger(tx, { txEdits: data.settings.txEdits, symbolSplits: data.settings.symbolSplits }), true, { symbolSplits: data.settings.symbolSplits })) }, today) : joined
     targets.push({ key: t.key, label: t.label, reconciled, joined, excluded: reconciled - joined })
   }
   return { now, separate, targets }
@@ -82,7 +84,7 @@ const maybe = (t: Tx, link: ImportLink) => t.account === link.to && t.source ===
  * Co zmieni cofnięcie powiązania. `tx` – wiersze z bazy (bez korekt), `pick` – identyfikatory niepewnych operacji zaznaczonych do usunięcia.
  * Bilans liczony jest tak jak „Utwórz bilans”: z operacji po korektach wpisów.
  */
-export function undoPlan(link: ImportLink, tx: Tx[], snap: Snapshot | undefined, links: ImportLink[], pick: number[] = [], edits: Edits = {}): UndoPlan {
+export function undoPlan(link: ImportLink, tx: Tx[], snap: Snapshot | undefined, links: ImportLink[], pick: number[] = [], edits: Edits = {}, symbolSplits: SymbolSplits = {}): UndoPlan {
   const mine = tx.filter(t => t.account === link.to)
   const uncertain = mine.filter(t => maybe(t, link))
   const chosen = new Set(pick)
@@ -99,7 +101,7 @@ export function undoPlan(link: ImportLink, tx: Tx[], snap: Snapshot | undefined,
   // zostają inne operacje (późniejsze korekty, inne pliki, niezaznaczone niepewne) albo bilans o nieustalonym pochodzeniu:
   // istniejący bilans uzgadniamy z raportem, żeby suma nie zależała od usuniętych wierszy
   const keep = Object.fromEntries(Object.entries(edits).filter(([id]) => !orphan.includes(id)))
-  return { remove, uncertain, openingRemoved: [], opening: snap ? openingChanges(snap, editTx(rest, { settings: { txEdits: keep } }), false) : null,
+  return { remove, uncertain, openingRemoved: [], opening: snap ? openingFor(snap, ledger(rest, { txEdits: keep, symbolSplits }), false, { symbolSplits }) : null,
     openingStays: made ? 0 : openings.length, edits: orphan, kept: others.length }
 }
 
@@ -146,10 +148,10 @@ export interface UndoPreview {
 }
 export interface BalanceItem { name: string; /** Liczba sztuk; brak dla wolnych środków. */ quantity?: number; value: number; currency: string }
 /** Wpisy, które dodałby „Utwórz bilans” na rachunku z ręcznym stanem i operacjami bez bilansu; null – nie dotyczy albo nic do dodania. */
-export function missingOpening(account: string, tx: Tx[], snap: Snapshot | undefined, edits: Edits = {}): { changes: OpeningChanges; items: BalanceItem[] } | null {
+export function missingOpening(account: string, tx: Tx[], snap: Snapshot | undefined, edits: Edits = {}, symbolSplits: SymbolSplits = {}): { changes: OpeningChanges; items: BalanceItem[] } | null {
   const mine = tx.filter(t => t.account === account)
   if (!snap || !mine.length || mine.some(t => t.source === 'opening')) return null
-  const changes = openingChanges(snap, editTx(tx, { settings: { txEdits: edits } }), true)
+  const changes = openingFor(snap, ledger(tx, { txEdits: edits, symbolSplits }), true, { symbolSplits })
   if (!changes.add.length) return null
   const name = (symbol?: string) => snap.positions.find(p => p.symbol === symbol)?.name ?? symbol ?? ''
   return { changes, items: changes.add.map(t => (t.type === 'BUY' ? { name: name(t.symbol), quantity: t.quantity, value: t.quantity * t.price, currency: t.currency }
@@ -158,8 +160,8 @@ export function missingOpening(account: string, tx: Tx[], snap: Snapshot | undef
 /** #72: „Utwórz bilans” z karty cofnięcia – w transakcji przelicza wpisy i przy różnicy względem podglądu (np. zmiana w drugiej karcie) niczego nie zapisuje. */
 export async function createBalance(account: string, print: string): Promise<number> {
   return db.transaction('rw', db.tx, db.snapshots, db.meta, async () => {
-    const [tx, snaps, edits] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), getMeta<Edits>('txEdits', {})])
-    const miss = missingOpening(account, tx, snaps.find(s => s.account === account), edits)
+    const [tx, snaps, edits, splits] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), getMeta<Edits>('txEdits', {}), getMeta<SymbolSplits>('symbolSplits', {})])
+    const miss = missingOpening(account, tx, snaps.find(s => s.account === account), edits, splits)
     if (!miss || JSON.stringify(miss.changes) !== print) throw new BalanceChanged()
     return applyOpening(miss.changes)
   })
@@ -179,11 +181,12 @@ export async function previewUndo(from: string, to: string, pick: number[] = [])
   const links = await getMeta<ImportLink[]>(LINKS_KEY, []), link = links.find(l => l.from === from && l.to === to)
   if (!link) return null
   const edits = (data.settings.txEdits as Edits) ?? {}
-  const p = undoPlan(link, data.tx, data.snapshots.find(s => s.account === to), links, pick, edits)
+  const splits = (data.settings.symbolSplits as SymbolSplits) ?? {}
+  const p = undoPlan(link, data.tx, data.snapshots.find(s => s.account === to), links, pick, edits, splits)
   const gone = new Set([...p.remove, ...p.openingRemoved].map(t => t.id!))
   const tx = data.tx.filter(t => !gone.has(t.id!))
   const settings = { ...data.settings, txEdits: Object.fromEntries(Object.entries(edits).filter(([id]) => !p.edits.includes(id))) }
-  const snap = data.snapshots.find(x => x.account === to), miss = missingOpening(to, data.tx, snap, edits)
+  const snap = data.snapshots.find(x => x.account === to), miss = missingOpening(to, data.tx, snap, edits, splits)
   return { now: await valueOf(data, today), after: await valueOf({ ...data, settings, tx: p.opening ? withOpening(tx, p.opening) : tx }, today), ...view(link, p, pick, edits),
     ...(miss ? { balance: { asOf: snap!.asOf, after: await valueOf({ ...data, tx: withOpening(data.tx, miss.changes) }, today), items: miss.items, print: JSON.stringify(miss.changes) } } : {}) }
 }
@@ -209,7 +212,7 @@ export async function undoImportLink(from: string, to: string, pick: number[], p
     const links = await getMeta<ImportLink[]>(LINKS_KEY, []), link = links.find(l => l.from === from && l.to === to)
     if (!link) throw new UndoPlanChanged(true)
     const edits = await getMeta<Edits>('txEdits', {})
-    const all = await db.tx.toArray(), p = undoPlan(link, all, await db.snapshots.get(to), links, pick, edits)
+    const all = await db.tx.toArray(), p = undoPlan(link, all, await db.snapshots.get(to), links, pick, edits, await getMeta<SymbolSplits>('symbolSplits', {}))
     if (planPrint(link, p, pick, edits) !== print) throw new UndoPlanChanged()
     await db.tx.bulkDelete([...p.remove, ...p.openingRemoved].map(t => t.id!))
     if (p.opening) await applyOpening(p.opening)

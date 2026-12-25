@@ -12,9 +12,10 @@
  */
 import type { Table } from 'dexie'
 import { db, getMeta, setMeta } from './db'
-import { buildModel, editTx, readModelData, type ModelData } from './model'
+import { buildModel, readModelData, type ModelData } from './model'
+import { ledger, openingFor, type Reading } from './core/ledger'
 import { qtyAfter, txOrder } from './core/lots'
-import { needsAutoOpening, openingChanges, type OpeningChanges } from './core/opening'
+import { needsAutoOpening, type OpeningChanges } from './core/opening'
 import { undoneAfter, type UndoneMap } from './core/undone'
 import { UNDONE_KEY } from './importLink'
 import { performance } from './core/performance'
@@ -199,9 +200,9 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     for (const t of kept) gone.delete(t.id!)
     const rest = all.filter(t => !gone.has(t.id!)).map(t => txBefore.get(t.id!) ?? t)
     if (!rest.some(t => t.source === 'opening')) continue
-    const edits = await getMeta<Record<string, unknown>>('txEdits', {})
-    const booked = editTx(rest, { settings: { txEdits: edits } })
-    const changes = openingChanges(snap, booked, needsAutoOpening(snap, booked))
+    const reading: Reading = { txEdits: await getMeta<unknown>('txEdits', {}), symbolSplits: await getMeta<unknown>('symbolSplits', {}) }
+    const booked = ledger(rest, reading)
+    const changes = openingFor(snap, booked, needsAutoOpening(snap, booked), reading)
     if (!kept.length && !changes.add.length && !changes.update.length && !changes.remove.length) continue
     balances.push({ account, kept, changes, imports: kept.length ? [...new Set(others.flatMap(t => t.imports ?? []))].filter(x => x !== e.id).sort() : [] })
     restore.push('bilans otwarcia zostanie uzgodniony z raportem')
@@ -214,11 +215,15 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   for (const c of revert) if (c.table === 'tx') { const cur = await db.tx.get(c.key as number); if (cur?.symbol) pairs.add(`${cur.account}\n${cur.symbol}`) }
   const negative: Plan['negative'] = []
   if (pairs.size) {
-    const edits = await getMeta<Record<string, unknown>>('txEdits', {})
+    const reading: Reading = { txEdits: await getMeta<unknown>('txEdits', {}), symbolSplits: await getMeta<unknown>('symbolSplits', {}) }
     const accounts = [...new Set([...pairs].map(k => k.split('\n')[0]!))]
     const left = (await db.tx.where('account').anyOf(accounts).toArray()).filter(t => !gone.has(t.id!)).map(t => txBack.get(t.id!) ?? t)
-    const booked = editTx(left, { settings: { txEdits: edits } }).sort(txOrder)
-    for (const k of [...pairs].sort()) {
+    const read = ledger(left, reading)
+    // #68: symbol z pliku może oznaczać dwa walory – ilość sprawdzamy dla każdego waloru, na który rozchodzą się operacje symbolu
+    const papers = new Set<string>()
+    left.forEach((t, i) => { if (t.symbol && pairs.has(`${t.account}\n${t.symbol}`)) papers.add(`${t.account}\n${read[i]!.symbol}`) })
+    const booked = [...read].sort(txOrder)
+    for (const k of [...papers].sort()) {
       const [key, symbol] = k.split('\n') as [string, string]
       const q = booked.filter(t => t.account === key && t.symbol === symbol).reduce((s, t) => qtyAfter(s, t), 0)
       if (q < -1e-9) negative.push({ key, symbol, quantity: Math.round(q * 1e8) / 1e8 })
