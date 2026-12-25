@@ -36,5 +36,5 @@ Nazwy są w `src/ui/labels.ts`, formaty liczb w `src/fmt.ts`. Nowy widok bierze 
 
 ## Jak używać
 
-- Nazwy miar: `MEASURES` i funkcje `valueLabel`, `trackedLabel`, `versus`, `periodLabel` z `src/ui/labels.ts`.
+- Nazwy miar: `MEASURES` i funkcje `valueLabel`, `versus`, `periodLabel` z `src/ui/labels.ts`.
 - Nie formatuj procentów ani kwot ręcznie (`toFixed`) w widokach – użyj funkcji z `src/fmt.ts`, inaczej reguła zera i znak minus nie zadziałają.
