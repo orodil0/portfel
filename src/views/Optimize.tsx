@@ -41,6 +41,7 @@ export function Optimize({ m }: { m: Model }) {
           <div className="kpi"><span>Straty do realizacji</span><b className="neg">{zl(losses.reduce((s, h) => s + h.gain!, 0))}</b></div>
           <div className="kpi hl" data-harvest><span>Maks. oszczędność</span><b>{zl(hv.saving)}</b><span className="muted small">podatek {YEAR}: {zl(hv.taxBefore)} → {zl(hv.taxAfter)}</span></div>
         </div>
+        {hv.later.count > 0 && <p className="small warn" data-harvest-later>{hv.later.count === 1 ? 'Strata jednej pozycji' : `Straty ${hv.later.count} pozycji`} ({zl(-hv.later.losses)}) nie {hv.later.count === 1 ? 'obniży' : 'obniżą'} już podatku za {YEAR} r.: sprzedaż dzisiaj rozliczy się w {YEAR + 1} r. i tam będzie policzona. Oszczędność powyżej {hv.count > 0 ? 'obejmuje tylko pozostałe pozycje' : 'wynosi więc 0 zł'}.</p>}
         {hv.unpriced > 0 && <p className="small warn" data-harvest-unpriced>Pominięto: {hv.unpriced} {hv.unpriced === 1 ? 'pozycja' : 'pozycji'} bez ceny – bez wyceny nie wiadomo, czy to zysk, czy strata.</p>}
         {today > `${YEAR}-12-15` && today <= `${YEAR}-12-31` && <p className="small warn" data-year-end>{yearEndHint(YEAR, sellable)}</p>}
         <p className="small muted">Realizacja straty przed końcem roku obniża podatek do wysokości tegorocznego dochodu. W Polsce nie ma reguły wash-sale – można sprzedać i odkupić

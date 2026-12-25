@@ -503,17 +503,24 @@ export class TaxEngine {
   }
 
   /**
-   * 14: o ile realizacja wszystkich strat niezrealizowanych obniży podatek roku. Jedno źródło dla kafelka na pulpicie i karty „Optymalizuj”:
+   * 14: o ile realizacja strat niezrealizowanych obniży podatek roku. Jedno źródło dla kafelka na pulpicie i karty „Optymalizuj”:
    * harvest = pit38(rok).taxTotal − pit38(rok, −L).taxTotal, gdzie L to suma strat pozycji z wyceną na rachunkach opodatkowanych
    * (bez pozycji z raportu – nie mają partii zakupu). Różnica dwóch pełnych wyliczeń, więc uwzględnia zaokrąglenia zeznania
    * i odliczenie strat z lat ubiegłych (A02).
+   * Liczą się tylko pozycje, których sprzedaż z dnia `on` rozliczy się jeszcze w roku `year` – ta sama reguła co w symulatorze:
+   * po ostatniej sesji rozliczanej w roku sprzedaż należy do roku następnego i podatku tego roku nie obniży (`later`).
    */
-  harvest(year: number, holdings: { wrapper: string; gain: number | null; fromReport?: unknown }[]) {
+  harvest(year: number, holdings: { wrapper: string; gain: number | null; fromReport?: unknown; symbol?: string; priceCurrency?: string | null }[], on = localDay()) {
     const own = holdings.filter(h => TAXED.has(h.wrapper) && !h.fromReport)
     const losing = own.filter(h => h.gain !== null && h.gain < 0)
-    const losses = -losing.reduce((s, h) => s + h.gain!, 0)
+    const inYear = (h: (typeof own)[number]) => +settlementOf({ date: on, symbol: h.symbol, currency: h.priceCurrency ?? 'PLN' }).slice(0, 4) === year
+    const now = losing.filter(inYear), after = losing.filter(h => !inYear(h))
+    const sum = (list: typeof own) => list.reduce((s, h) => s - h.gain!, 0)
+    const losses = sum(now)
     const taxBefore = this.pit38(year).taxTotal, taxAfter = losses > 0 ? this.pit38(year, -losses).taxTotal : taxBefore
-    return { losses, count: losing.length, unpriced: own.filter(h => h.gain === null).length, taxBefore, taxAfter, saving: Math.max(0, taxBefore - taxAfter) }
+    return { losses, count: now.length, unpriced: own.filter(h => h.gain === null).length, taxBefore, taxAfter, saving: Math.max(0, taxBefore - taxAfter),
+      /** Straty pozycji, których sprzedaż rozliczy się już po roku `year`. */
+      later: { losses: sum(after), count: after.length } }
   }
 
   /** Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot. */
