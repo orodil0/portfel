@@ -7,6 +7,9 @@
 import Dexie from 'dexie'
 import { CACHE_KEYS, KEEP_IF_ABSENT, KEEP_SETTINGS_IF_ABSENT, SETTINGS_KEYS, TABLES, checkBackup, type BackupCheck } from './core/backup'
 import { setAssetNames } from './core/assetId'
+import { setPaperNames } from './core/paperId'
+import { SPLITS_KEY, paperNames, quoteSymbols, type SymbolSplits } from './core/symbolSplit'
+import { setQuoteSymbols } from './feedData'
 import { PortfelDB, db, importAll, writeBackup, type RestoreOptions } from './db'
 import { buildModel } from './model'
 
@@ -88,8 +91,12 @@ export async function trialRestore(d: unknown, opt: RestoreOptions = {}, source:
   } finally {
     temp.close()
     try { await Dexie.delete(temp.name) } catch { /* zostanie usunięta przez cleanupTrials */ }
-    // nazwy aktywów są wspólne dla całej aplikacji – po próbie wracają do stanu aktywnej bazy
-    try { setAssetNames(await source.snapshots.toArray()) } catch { /* baza aktywna niedostępna: nazwy odświeży następne przeliczenie */ }
+    // nazwy aktywów i wydzielonych walorów są wspólne dla całej aplikacji – po próbie wracają do stanu aktywnej bazy
+    try {
+      setAssetNames(await source.snapshots.toArray())
+      const splits = ((await source.meta.get(SPLITS_KEY))?.value ?? {}) as SymbolSplits
+      setPaperNames(paperNames(splits)); setQuoteSymbols(quoteSymbols(splits))
+    } catch { /* baza aktywna niedostępna: nazwy odświeży następne przeliczenie */ }
   }
 }
 

@@ -10,8 +10,9 @@ import { validUndone } from './undone'
 import { wealthProblems } from './wealth'
 import { JOURNAL_KEY, validJournal } from './importJournal'
 import { INSTRUMENTS_KEY, validInstruments } from './instruments'
-import { SPLITS_KEY, validSplits } from './symbolSplit'
+import { SPLITS_KEY, collisionText, collisions, validSplits, type SymbolSplits } from './symbolSplit'
 import { ANSWERS_KEY, validAnswers } from './isinQuestions'
+import type { Snapshot, Tx } from './types'
 
 export const BACKUP_VERSION = 2
 
@@ -154,6 +155,8 @@ export interface BackupCheck {
   settings: Record<string, unknown> | null
   /** Ustawienia, których wartość spoza zakresu pominięto przy wczytaniu (opisy dla użytkownika). */
   repaired: string[]
+  /** Uwagi o danych w kopii, które nie blokują przywrócenia. */
+  warnings: string[]
   /** Korekty wpisów z importu bez odpowiadającej im operacji w tej kopii (osierocone) – zostają, ale nic nie zmieniają do ponownego importu pliku źródłowego. */
   orphanEdits: string[]
 }
@@ -198,7 +201,10 @@ export function checkBackup(d: unknown): BackupCheck {
     if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
     orphanEdits = orphans(d.settings.txEdits, d.tx as Record<string, unknown>[])
   }
-  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, splits: d[SPLITS_SECTION] !== undefined, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
+  const list = <T,>(t: string) => (Array.isArray(d[t]) ? d[t] as T[] : [])
+  const manual = new Set(list<{ key: string; manual?: boolean }>('accounts').filter(a => a.manual).map(a => a.key))
+  const warnings = collisions(list<Tx>('tx'), list<Snapshot>('snapshots'), manual, (d[SPLITS_SECTION] ?? {}) as SymbolSplits).map(collisionText)
+  return { warnings, version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, splits: d[SPLITS_SECTION] !== undefined, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
 }
 
 /** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */
