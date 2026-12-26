@@ -51,7 +51,9 @@ const FLOW_KIND = { 'wpłata': 'deposit', 'przelew': 'transfer', 'przeniesienie'
 
 export function createHost(deps: HostDeps): HostApi {
   const now = () => deps.now?.() ?? new Date().toISOString()
-  const yearNow = () => +now().slice(0, 4)
+  // dzień użytkownika, nie dzień UTC: tuż po północy czasu lokalnego to już nowy dzień (i 1 stycznia nowy rok) – tak samo liczy ekran
+  const today = () => localDay(new Date(now()))
+  const yearNow = () => +today().slice(0, 4)
   // stan jest liczony raz na model i zakres – moduł może pytać przy każdym rysowaniu
   const cache = new WeakMap<Model, Map<string, PortfolioSnapshot>>()
   const rates = new WeakMap<Model, FX>()
@@ -97,7 +99,7 @@ export function createHost(deps: HostDeps): HostApi {
         const h = m.holdings.find(x => x.account === rq.account && x.symbol === rq.symbol)
         const price = rq.price ?? h?.price, currency = rq.currency ?? h?.priceCurrency
         if (price === null || price === undefined || !currency) throw new Error(`Brak ceny dla ${rq.symbol} – podaj cenę i walutę sprzedaży.`)
-        const r = m.engine.simulateSale(rq.account, rq.symbol, rq.quantity, price, currency, rq.date ?? now())
+        const r = m.engine.simulateSale(rq.account, rq.symbol, rq.quantity, price, currency, rq.date ?? today(), today())
         return freeze({ revenuePln: r.revenue, costPln: r.cost, gainPln: r.gain, taxDelta: r.taxDelta, taxed: r.wrapper === TAXED,
           lots: r.used.map(u => ({ date: u.date, quantity: u.qty, costPln: u.cost })), short: r.short, rate: r.fx.rate, rateSource: r.fx.source })
       },

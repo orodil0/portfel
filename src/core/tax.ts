@@ -1,7 +1,8 @@
 /**
  * Silnik podatkowy (stan prawny 2026 – weryfikuj co roku):
  * - FIFO w ramach rachunku (art. 24 ust. 10 i art. 30b ust. 7 ustawy o PIT); sprzedaż XTB ze wskazaną pozycją zdejmuje tę pozycję,
- * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach,
+ * - kurs średni NBP z dnia roboczego przed transakcją (art. 11a), prowizje w kosztach; sprzedaż na rachunku opodatkowanym: rok i kurs
+ *   według dnia rozrachunku (przeniesienie własności, art. 17 ust. 1ab pkt 1) – core/settlement.ts; kurs zakupu według dnia transakcji,
  * - IKE/IKZE/OKI poza PIT-38,
  * - strata: 5 kolejnych lat, do 50% straty w roku albo jednorazowo do 5 mln zł; strata z historii dopiero po potwierdzeniu (core/losses.ts),
  * - dywidendy zagraniczne: 19% minus podatek u źródła, osobno dla każdej wypłaty (art. 30a ust. 9).
@@ -14,7 +15,8 @@ import type { FX } from './fx'
 import { sortTx } from './lots'
 import { CARRY_YEARS, MIN_LOSS, lossChain, lossConflict, lossItems, type LossItem } from './losses'
 import { feeIsCost, feeKey, feeKindOf, type FeeKind } from './fees'
-import { settlesNextYear } from './settlement'
+import { settlementOf } from './settlement'
+import { localDay } from './day'
 
 export const RATE = 0.19
 const TAXED = new Set(['Zwykły'])
@@ -31,9 +33,16 @@ export interface Sale { year: number; date: string; account: string; broker: str
    * więc `income` jest zawyżony co najwyżej o przychód z tej części (`missingRevenue`, zł). Zakup z ceną 0 to partia o znanym koszcie 0, nie brak.
    */
   missing?: number; missingRevenue?: number
-  /** Dzień rozrachunku, gdy wypada już w następnym roku (sprzedaż z ostatnich sesji roku) – broker wykaże ją zwykle w PIT-8C za ten następny rok. */
-  settles?: string }
-/** Sprzedaż z przełomu roku: aplikacja liczy ją w roku transakcji (`year`), rozrachunek wypada w roku następnym (`settles`). */
+  /**
+   * Rachunek opodatkowany: dzień rozrachunku (przeniesienia własności). Z niego są rok podatkowy (`year`) i kurs NBP sprzedaży (`rate`).
+   * Na pozostałych rachunkach pola nie ma – rok i kurs są z dnia transakcji.
+   */
+  settle?: string
+  /** Dzień rozrachunku, gdy wypada w innym roku niż transakcja (sprzedaż z ostatnich sesji roku) – sprzedaż należy do tego następnego roku. */
+  settles?: string
+  /** Rozrachunek jeszcze nie nastąpił: kurs NBP jest wstępny (ostatni znany), właściwa tabela dopiero się ukaże. */
+  rateOpen?: boolean }
+/** Sprzedaż z przełomu roku: zlecenie w jednym roku, rozrachunek w następnym. `year` – rok podatkowy (rok rozrachunku). */
 export interface YearEdgeSale { date: string; settles: string; account: string; label: string; broker: string; symbol: string; revenue: number; income: number; year: number }
 export interface CashEv { year: number; date: string; account: string; wrapper: string; type: Tx['type']; symbol?: string; amount: number; currency: string; pln: number; source?: Tx['source']
   /** Klucz operacji do decyzji użytkownika zapisanych poza wpisem (A13, A14): identyfikator z importu albo numer wpisu. */
@@ -134,8 +143,20 @@ export class TaxEngine {
   label = (acc: string) => this.accounts.get(acc)?.label?.trim() || acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]
 
+  /**
+   * Kurs NBP sprzedaży na rachunku opodatkowanym – jedno miejsce dla zapisanej sprzedaży i dla symulacji, żeby ta sama sprzedaż
+   * miała ten sam kurs przed zapisem i po nim. Po rozrachunku: tabela z dnia roboczego przed rozrachunkiem. Rozrachunek przed nami
+   * (`open`): właściwej tabeli może jeszcze nie być – kurs wstępny, ostatni znany na dziś.
+   */
+  private saleRate(currency: string, day: string, settle: string, today: string) {
+    const open = settle > today
+    const fx = !open ? this.fx.lookup(currency, settle) : today >= day ? this.fx.lookup(currency, today, false) : this.fx.lookup(currency, day)
+    return { ...fx, open: open && currency.toUpperCase() !== 'PLN' }
+  }
+
   private run() {
     const tx = sortTx([...this.tx]) // wspólna kolejność i księga partii z wykresem wartości (#63)
+    const today = localDay()
     for (const r of tx) {
       const key = `${r.account}§${r.symbol}`
       if (r.name && r.symbol) this.names.set(r.symbol, r.name)
@@ -144,18 +165,21 @@ export class TaxEngine {
         const total = r.quantity * r.price + r.fee
         addLot(this.lots, key, { date: r.date, qty: r.quantity, unitPln: (total * rate) / r.quantity, unitCcy: total / r.quantity, currency: r.currency, id: lotIdOf(r) })
       } else if (r.type === 'SELL') {
-        const rate = this.fx.rate(r.currency, r.date)
+        // rachunek opodatkowany: przychód powstaje w dniu rozrachunku – stamtąd rok i kurs NBP (dzień roboczy przed rozrachunkiem)
+        const taxed = TAXED.has(this.wrapper(r.account)), day = r.date.slice(0, 10)
+        const settle = taxed ? settlementOf(r) : day
+        const { rate, open } = taxed ? this.saleRate(r.currency, day, settle, today) : { rate: this.fx.rate(r.currency, r.date), open: false }
         const { used, missing: need, picked } = takeLots(this.lots, key, r.quantity, this.fifoOnly ? undefined : lotIdOf(r))
         let cost = 0, costCcy: number | null = 0
         for (const u of used) { cost += u.qty * u.unitPln; costCcy = costCcy === null || u.currency !== r.currency ? null : costCcy + u.qty * u.unitCcy }
         const first: string | undefined = used[0]?.date
         if (need > EPS) this.warnings.push(`${this.label(r.account)} ${r.symbol}: sprzedaż ${+need.toFixed(6)} szt. bez kupna w rejestrze (${r.date.slice(0, 10)}) – dodaj bilans otwarcia; koszt przyjęto 0.`)
-        const revenue = r.quantity * r.price * rate, fee = r.fee * rate, settles = settlesNextYear(r)
-        this.sales.push({ year: +r.date.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
+        const revenue = r.quantity * r.price * rate, fee = r.fee * rate
+        this.sales.push({ year: +settle.slice(0, 4), date: r.date, account: r.account, broker: this.broker(r.account), wrapper: this.wrapper(r.account),
           symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate, ...(picked ? { picked } : {}),
           revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee,
           ...(need > EPS ? { missing: +need.toFixed(9), missingRevenue: revenue * Math.min(1, need / r.quantity) } : {}),
-          ...(settles ? { settles } : {}) })
+          ...(taxed ? { settle } : {}), ...(settle.slice(0, 4) !== day.slice(0, 4) ? { settles: settle } : {}), ...(open ? { rateOpen: true } : {}) })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
         // #107: dane zapisane przed kontrolą – kwota przy podziale nie tworzy gotówki; ostrzegamy zamiast dopisywać operację za użytkownika
@@ -469,13 +493,12 @@ export class TaxEngine {
   }
 
   /**
-   * Sprzedaże na rachunkach opodatkowanych, których rok zależy od przyjętej daty przychodu: `out` – policzone w `year` (dzień transakcji),
-   * a rozliczone dopiero w roku następnym; `into` – z ostatnich sesji roku poprzedniego, rozliczone w `year`. Liczenie się nie zmienia,
-   * to lista do porównania z PIT-8C.
+   * Sprzedaże na rachunkach opodatkowanych z przełomu roku (zlecenie w jednym roku, rozrachunek w następnym). Liczą się w roku rozrachunku:
+   * `out` – zlecone w `year`, policzone w `year + 1`; `into` – zlecone w `year − 1`, policzone w `year`.
    */
   yearEdge(year: number): { out: YearEdgeSale[]; into: YearEdgeSale[] } {
-    const pick = (y: number): YearEdgeSale[] => this.sales.filter(x => x.year === y && x.settles && TAXED.has(x.wrapper))
-      .map(x => ({ date: x.date, settles: x.settles!, account: x.account, label: this.label(x.account), broker: x.broker, symbol: x.symbol, revenue: x.revenue, income: x.income, year: y }))
+    const pick = (y: number): YearEdgeSale[] => this.sales.filter(x => x.settles && x.year === y + 1 && TAXED.has(x.wrapper))
+      .map(x => ({ date: x.date, settles: x.settles!, account: x.account, label: this.label(x.account), broker: x.broker, symbol: x.symbol, revenue: x.revenue, income: x.income, year: x.year }))
     return { out: pick(year), into: pick(year - 1) }
   }
 
@@ -490,21 +513,31 @@ export class TaxEngine {
   }
 
   /**
-   * 14: o ile realizacja wszystkich strat niezrealizowanych obniży podatek roku. Jedno źródło dla kafelka na pulpicie i karty „Optymalizuj”:
+   * 14: o ile realizacja strat niezrealizowanych obniży podatek roku. Jedno źródło dla kafelka na pulpicie i karty „Optymalizuj”:
    * harvest = pit38(rok).taxTotal − pit38(rok, −L).taxTotal, gdzie L to suma strat pozycji z wyceną na rachunkach opodatkowanych
    * (bez pozycji z raportu – nie mają partii zakupu). Różnica dwóch pełnych wyliczeń, więc uwzględnia zaokrąglenia zeznania
    * i odliczenie strat z lat ubiegłych (A02).
+   * Liczą się tylko pozycje, których sprzedaż z dnia `on` rozliczy się jeszcze w roku `year` – ta sama reguła co w symulatorze:
+   * po ostatniej sesji rozliczanej w roku sprzedaż należy do roku następnego i podatku tego roku nie obniży (`later`).
    */
-  harvest(year: number, holdings: { wrapper: string; gain: number | null; fromReport?: unknown }[]) {
+  harvest(year: number, holdings: { wrapper: string; gain: number | null; fromReport?: unknown; symbol?: string; priceCurrency?: string | null }[], on = localDay()) {
     const own = holdings.filter(h => TAXED.has(h.wrapper) && !h.fromReport)
     const losing = own.filter(h => h.gain !== null && h.gain < 0)
-    const losses = -losing.reduce((s, h) => s + h.gain!, 0)
+    const inYear = (h: (typeof own)[number]) => +settlementOf({ date: on, symbol: h.symbol, currency: h.priceCurrency ?? 'PLN' }).slice(0, 4) === year
+    const now = losing.filter(inYear), after = losing.filter(h => !inYear(h))
+    const sum = (list: typeof own) => list.reduce((s, h) => s - h.gain!, 0)
+    const losses = sum(now)
     const taxBefore = this.pit38(year).taxTotal, taxAfter = losses > 0 ? this.pit38(year, -losses).taxTotal : taxBefore
-    return { losses, count: losing.length, unpriced: own.filter(h => h.gain === null).length, taxBefore, taxAfter, saving: Math.max(0, taxBefore - taxAfter) }
+    return { losses, count: now.length, unpriced: own.filter(h => h.gain === null).length, taxBefore, taxAfter, saving: Math.max(0, taxBefore - taxAfter),
+      /** Straty pozycji, których sprzedaż rozliczy się już po roku `year`. */
+      later: { losses: sum(after), count: after.length } }
   }
 
-  /** Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot. */
-  simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = new Date().toISOString()) {
+  /**
+   * Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot.
+   * `on` – dzień sprzedaży (domyślnie dzisiejszy dzień użytkownika, ten sam co w `harvest`), `today` – dzień, na który znane są kursy.
+   */
+  simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = localDay(), today = localDay()) {
     if (!Number.isFinite(qty) || qty <= 0) throw new RangeError('Ilość do sprzedaży musi być liczbą większą od zera.')
     if (!Number.isFinite(price) || price < 0) throw new RangeError('Cena sprzedaży musi być liczbą nie mniejszą od zera.')
     const q = this.lots.get(`${account}§${symbol}`) ?? []
@@ -515,16 +548,18 @@ export class TaxEngine {
       const take = Math.min(need, l.qty)
       cost += take * l.unitPln; used.push({ date: l.date, qty: take, cost: take * l.unitPln }); need -= take
     }
-    const fxr = this.fx.lookup(currency, on), rate = fxr.rate
+    const wrapper = this.wrapper(account), day = on.slice(0, 10)
+    // rachunek opodatkowany: sprzedaż należy do roku rozrachunku – z ostatnich sesji roku zmienia podatek roku następnego.
+    // Kurs wybiera ta sama funkcja co dla zapisanej sprzedaży: przed rozrachunkiem jest wstępny (`fx.open`).
+    const settle = TAXED.has(wrapper) ? settlementOf({ date: day, symbol, currency }) : day
+    const fxr = TAXED.has(wrapper) ? this.saleRate(currency, day, settle, today) : { ...this.fx.lookup(currency, on), open: false }, rate = fxr.rate
     const revenue = (qty - need) * price * rate
     const gain = revenue - cost
-    const wrapper = this.wrapper(account)
-    const year = +on.slice(0, 4)
+    const year = +settle.slice(0, 4)
     // 14: podatek roku przed i po sprzedaży; zmiana = po − przed (co do grosza)
     const taxBefore = this.pit38(year).taxTotal, taxAfter = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal : taxBefore
     const taxDelta = taxAfter - taxBefore
-    // sprzedaż z ostatnich sesji roku: rozrachunek w następnym roku – podatek liczony tu dla roku transakcji może dotyczyć roku następnego
-    const settles = TAXED.has(wrapper) ? settlesNextYear({ date: on, symbol, currency }) : null
-    return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr }, settles }
+    const settles = year !== +day.slice(0, 4) ? settle : null
+    return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr }, settle, settles }
   }
 }
