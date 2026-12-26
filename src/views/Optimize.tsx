@@ -12,8 +12,9 @@ export function Optimize({ m }: { m: Model }) {
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
   const losses = taxed.filter(h => h.gain! < 0)
   // 14: ta sama funkcja silnika co kafelek podatku na pulpicie – różnica dwóch wyliczeń PIT-38, nie 19% z kwoty strat
-  const hv = m.engine.harvest(YEAR, m.holdings)
+  // jeden dzień (dzień użytkownika) dla oszczędności, wskazówki końca roku i symulatora – po północy wszystkie trzy wskazują ten sam rok
   const today = localDay()
+  const hv = m.engine.harvest(YEAR, m.holdings, today)
   const [picked, setSel] = useState('')
   // sprzedaż na IKE/IKZE/OKI nie wchodzi do PIT-38 – symulator obejmuje tylko pozycje na rachunkach zwykłych
   const sellable = m.holdings.filter(h => h.wrapper === 'Zwykły')
@@ -32,7 +33,7 @@ export function Optimize({ m }: { m: Model }) {
   // #165: błędna ilość lub cena = komunikat przy polu i żadnych kwot; cena 0 jest jawnie dozwolona (sprzedaż za zero), puste pole to brak ceny
   const qErr = qBad ? 'To nie jest poprawna liczba.' : q === '' ? null : !Number.isFinite(q) || q <= 0 ? 'Ilość musi być większa od zera.' : null
   const pErr = pBad ? 'To nie jest poprawna liczba.' : price === '' ? null : !Number.isFinite(price) || price < 0 ? 'Cena nie może być ujemna.' : null
-  const sim = h && !reportOnly && q !== '' && price !== '' && !qErr && !pErr ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN') : null
+  const sim = h && !reportOnly && q !== '' && price !== '' && !qErr && !pErr ? m.engine.simulateSale(h.account, h.symbol, +q, +price, h.priceCurrency ?? 'PLN', today, today) : null
   return (
     <>
       <div className="card"><p><b>{YEAR}:</b> dochód ze zbycia {p.uncosted > 0 && '≤ '}{zl(p.income)}, podatek {p.uncosted > 0 && '≤ '}{zl(p.taxTotal)}.</p>
@@ -74,7 +75,7 @@ export function Optimize({ m }: { m: Model }) {
           {sim && sim.short <= 1e-9 && sim.fx.source !== 'pln' && sim.fx.source !== 'nbp' && <p className="small warn" id="symulacja-kurs">Szacunek: {sim.fx.source === 'fallback'
             ? `brak kursu NBP ${sim.fx.currency}, użyto kursu zapasowego ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })} z ustawień (Dane i ustawienia)`
             : `brak kursu NBP ${sim.fx.currency} z ostatniego dnia, użyto najbliższego znanego z ${date(sim.fx.day!)}: ${sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}`}. Przychód, dochód i zmiana podatku są przybliżone.</p>}
-          {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className="small muted">Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).</p>}
+          {sim && sim.short <= 1e-9 && sim.fx.source === 'nbp' && sim.fx.currency !== 'PLN' && <p className={sim.fx.open ? 'small warn' : 'small muted'} data-sim-rate>Kurs {sim.fx.currency}: tabela NBP z {date(sim.fx.day!)} ({sim.fx.rate.toLocaleString('pl-PL', { maximumFractionDigits: 4 })}).{sim.fx.open && ` Szacunek: to kurs wstępny, ostatni znany. Właściwy będzie z dnia roboczego przed rozrachunkiem (${date(sim.settle)}), więc przychód, dochód i zmiana podatku mogą się jeszcze zmienić – tak samo jak po zapisaniu tej sprzedaży.`}</p>}
           {sim && sim.short > 1e-9 && <p className="small warn">Brakuje {qty(sim.short)} szt. w rejestrze, więc przychodu, dochodu i zmiany podatku nie pokazuję (byłyby zaniżone) – uzupełnij historię.</p>}
           {sim && sim.used.length > 0 && <p className="small muted">Partie zakupu (FIFO): {sim.used.map(u => `${qty(u.qty)} z ${date(u.date)}`).join(', ')}</p>}
         </>}

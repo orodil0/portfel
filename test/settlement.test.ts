@@ -192,3 +192,49 @@ describe('#68: rozdzielenie walorów pod jednym symbolem nie zmienia rynku, dnia
     expect(settlesNextYear({ date: '2025-12-30', symbol: 'ABC.DE~DE0000000002', currency: 'USD' })).toBe('2026-01-02')
   })
 })
+
+describe('symulacja i zapis tej samej sprzedaży walutowej: ten sam kurs, rok i wynik', () => {
+  const account: Account = { key: 'Test|1', broker: 'Test', number: '1', label: 'Test', wrapper: 'Zwykły' }
+  const accounts = new Map([[account.key, account]])
+  const b = { account: account.key, quantity: 1, fee: 0, amount: 0, source: 'manual' as const, currency: 'USD' }
+  const buy = (symbol: string): Tx => ({ ...b, date: '2026-06-10T12:00:00', type: 'BUY', symbol, price: 100 })
+  const sell = (symbol: string): Tx => ({ ...b, date: '2026-06-15T16:30:00', type: 'SELL', symbol, price: 100 })
+  const tables = { '2026-06-09': 4, '2026-06-12': 3.9, '2026-06-15': 4.1 }
+  /** Symulacja przed zapisem i ta sama sprzedaż po zapisie – na tej samej pamięci kursów. */
+  const both = (symbol: string, usd: Record<string, number>) => {
+    const sim = new TaxEngine([buy(symbol)], accounts, new FX({ USD: usd }, {}), new Map(), [], {}).simulateSale(account.key, symbol, 1, 100, 'USD')
+    const [s] = new TaxEngine([buy(symbol), sell(symbol)], accounts, new FX({ USD: usd }, {}), new Map(), [], {}).sales
+    return { sim: { settle: sim.settle, year: sim.year, rate: sim.fx.rate, gain: +sim.gain.toFixed(2), open: sim.fx.open }, saved: { settle: s.settle, year: s.year, rate: s.rate, gain: +s.income.toFixed(2), open: !!s.rateOpen } }
+  }
+  const at = (now: string, run: () => void) => { vi.useFakeTimers({ now: new Date(now) }); try { run() } finally { vi.useRealTimers() } }
+
+  it('15.06 o 16:30, rozrachunek 16.06: obie drogi biorą dostępną tabelę z 15.06 (4,10) jako kurs wstępny – wynik +10 zł, nie −10 zł', () => at('2026-06-15T16:30:00', () => {
+    const r = both('B.US', tables)
+    expect(r.saved).toEqual({ settle: '2026-06-16', year: 2026, rate: 4.1, gain: 10, open: true })
+    expect(r.sim).toEqual(r.saved)
+  }))
+  it('brak dzisiejszej tabeli: obie drogi biorą ostatnią znaną (3,90), obie oznaczone jako szacunek', () => at('2026-06-15T09:00:00', () => {
+    const { '2026-06-15': _today, ...earlier } = tables
+    const r = both('B.US', earlier)
+    expect(r.saved).toMatchObject({ rate: 3.9, gain: -10, open: true })
+    expect(r.sim).toEqual(r.saved)
+  }))
+  it('rozrachunek w dniu transakcji (papier spoza sesji): kurs z dnia roboczego przed nim (3,90), bez oznaczenia szacunku', () => at('2026-06-15T16:30:00', () => {
+    const r = both('@Lokata', tables)
+    expect(r.saved).toEqual({ settle: '2026-06-15', year: 2026, rate: 3.9, gain: -10, open: false })
+    expect(r.sim).toEqual(r.saved)
+  }))
+  it('po rozrachunku (17.06) zapisana sprzedaż ma kurs z 15.06 i nie jest już szacunkiem – taki sam, jaki pokazywała symulacja', () => at('2026-06-17T10:00:00', () => {
+    const [s] = new TaxEngine([buy('B.US'), sell('B.US')], accounts, new FX({ USD: tables }, {}), new Map(), [], {}).sales
+    expect([s.rate, s.rateOpen, +s.income.toFixed(2)]).toEqual([4.1, undefined, 10])
+  }))
+  it('symulacja bez podanego dnia liczy od dnia użytkownika, tego samego co oszczędność: 28.12 o 23:59 rok 2026, 29.12 o 00:30 i 01:01 rok 2027', () => {
+    const pln = { ...b, currency: 'PLN' }
+    const e = () => new TaxEngine([{ ...pln, date: '2026-01-05', type: 'BUY', symbol: 'B.PL', price: 200 }], accounts, new FX({}, {}), new Map(), [], {})
+    const h = { wrapper: 'Zwykły', gain: -100, symbol: 'B.PL', priceCurrency: 'PLN' }
+    for (const [now, year, later] of [['2026-12-28T23:59:00', 2026, 0], ['2026-12-29T00:30:00', 2027, 1], ['2026-12-29T01:01:00', 2027, 1]] as const) at(now, () => {
+      expect([now, e().simulateSale(account.key, 'B.PL', 1, 100, 'PLN').year]).toEqual([now, year])
+      expect([now, e().harvest(2026, [h]).later.count]).toEqual([now, later])
+    })
+  })
+})

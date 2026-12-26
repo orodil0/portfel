@@ -143,6 +143,17 @@ export class TaxEngine {
   label = (acc: string) => this.accounts.get(acc)?.label?.trim() || acc.replace('|', ' …').replace(/(\d{4})$/, '$1')
   broker = (acc: string) => acc.split('|')[0]
 
+  /**
+   * Kurs NBP sprzedaży na rachunku opodatkowanym – jedno miejsce dla zapisanej sprzedaży i dla symulacji, żeby ta sama sprzedaż
+   * miała ten sam kurs przed zapisem i po nim. Po rozrachunku: tabela z dnia roboczego przed rozrachunkiem. Rozrachunek przed nami
+   * (`open`): właściwej tabeli może jeszcze nie być – kurs wstępny, ostatni znany na dziś.
+   */
+  private saleRate(currency: string, day: string, settle: string, today: string) {
+    const open = settle > today
+    const fx = !open ? this.fx.lookup(currency, settle) : today >= day ? this.fx.lookup(currency, today, false) : this.fx.lookup(currency, day)
+    return { ...fx, open: open && currency.toUpperCase() !== 'PLN' }
+  }
+
   private run() {
     const tx = sortTx([...this.tx]) // wspólna kolejność i księga partii z wykresem wartości (#63)
     const today = localDay()
@@ -156,9 +167,8 @@ export class TaxEngine {
       } else if (r.type === 'SELL') {
         // rachunek opodatkowany: przychód powstaje w dniu rozrachunku – stamtąd rok i kurs NBP (dzień roboczy przed rozrachunkiem)
         const taxed = TAXED.has(this.wrapper(r.account)), day = r.date.slice(0, 10)
-        const settle = taxed ? settlementOf(r) : day, open = settle > today
-        // rozrachunek przed nami: właściwej tabeli NBP może jeszcze nie być – kurs wstępny, ostatni znany na dziś
-        const rate = !taxed ? this.fx.rate(r.currency, r.date) : open ? this.fx.rate(r.currency, today >= day ? today : day, today < day) : this.fx.rate(r.currency, settle)
+        const settle = taxed ? settlementOf(r) : day
+        const { rate, open } = taxed ? this.saleRate(r.currency, day, settle, today) : { rate: this.fx.rate(r.currency, r.date), open: false }
         const { used, missing: need, picked } = takeLots(this.lots, key, r.quantity, this.fifoOnly ? undefined : lotIdOf(r))
         let cost = 0, costCcy: number | null = 0
         for (const u of used) { cost += u.qty * u.unitPln; costCcy = costCcy === null || u.currency !== r.currency ? null : costCcy + u.qty * u.unitCcy }
@@ -169,7 +179,7 @@ export class TaxEngine {
           symbol: r.symbol ?? '?', quantity: r.quantity, revenue, cost: cost + fee, income: revenue - cost - fee, firstLot: first, currency: r.currency, rate, ...(picked ? { picked } : {}),
           revenueCcy: r.quantity * r.price, costCcy: costCcy === null || need > EPS ? null : costCcy + r.fee, incomeCcy: costCcy === null || need > EPS ? null : r.quantity * r.price - costCcy - r.fee,
           ...(need > EPS ? { missing: +need.toFixed(9), missingRevenue: revenue * Math.min(1, need / r.quantity) } : {}),
-          ...(taxed ? { settle } : {}), ...(settle.slice(0, 4) !== day.slice(0, 4) ? { settles: settle } : {}), ...(open && r.currency.toUpperCase() !== 'PLN' ? { rateOpen: true } : {}) })
+          ...(taxed ? { settle } : {}), ...(settle.slice(0, 4) !== day.slice(0, 4) ? { settles: settle } : {}), ...(open ? { rateOpen: true } : {}) })
       } else if (r.type === 'SPLIT') {
         splitLots(this.lots, key, r.quantity) // podział akcji: więcej sztuk, ten sam koszt i data nabycia
         // #107: dane zapisane przed kontrolą – kwota przy podziale nie tworzy gotówki; ostrzegamy zamiast dopisywać operację za użytkownika
@@ -523,8 +533,11 @@ export class TaxEngine {
       later: { losses: sum(after), count: after.length } }
   }
 
-  /** Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot. */
-  simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = new Date().toISOString()) {
+  /**
+   * Symulacja sprzedaży. Ilość musi być skończona i dodatnia, cena skończona i nieujemna (cena 0 jest dozwolona – sprzedaż za zero); inaczej RangeError, bez żadnych kwot.
+   * `on` – dzień sprzedaży (domyślnie dzisiejszy dzień użytkownika, ten sam co w `harvest`), `today` – dzień, na który znane są kursy.
+   */
+  simulateSale(account: string, symbol: string, qty: number, price: number, currency: string, on = localDay(), today = localDay()) {
     if (!Number.isFinite(qty) || qty <= 0) throw new RangeError('Ilość do sprzedaży musi być liczbą większą od zera.')
     if (!Number.isFinite(price) || price < 0) throw new RangeError('Cena sprzedaży musi być liczbą nie mniejszą od zera.')
     const q = this.lots.get(`${account}§${symbol}`) ?? []
@@ -535,18 +548,18 @@ export class TaxEngine {
       const take = Math.min(need, l.qty)
       cost += take * l.unitPln; used.push({ date: l.date, qty: take, cost: take * l.unitPln }); need -= take
     }
-    const fxr = this.fx.lookup(currency, on), rate = fxr.rate
+    const wrapper = this.wrapper(account), day = on.slice(0, 10)
+    // rachunek opodatkowany: sprzedaż należy do roku rozrachunku – z ostatnich sesji roku zmienia podatek roku następnego.
+    // Kurs wybiera ta sama funkcja co dla zapisanej sprzedaży: przed rozrachunkiem jest wstępny (`fx.open`).
+    const settle = TAXED.has(wrapper) ? settlementOf({ date: day, symbol, currency }) : day
+    const fxr = TAXED.has(wrapper) ? this.saleRate(currency, day, settle, today) : { ...this.fx.lookup(currency, on), open: false }, rate = fxr.rate
     const revenue = (qty - need) * price * rate
     const gain = revenue - cost
-    const wrapper = this.wrapper(account)
-    // rachunek opodatkowany: sprzedaż należy do roku rozrachunku – z ostatnich sesji roku zmienia podatek roku następnego.
-    // Kurs jest wstępny (ostatni znany): właściwy będzie z dnia roboczego przed rozrachunkiem.
-    const settle = TAXED.has(wrapper) ? settlementOf({ date: on, symbol, currency }) : on.slice(0, 10)
     const year = +settle.slice(0, 4)
     // 14: podatek roku przed i po sprzedaży; zmiana = po − przed (co do grosza)
     const taxBefore = this.pit38(year).taxTotal, taxAfter = TAXED.has(wrapper) ? this.pit38(year, gain).taxTotal : taxBefore
     const taxDelta = taxAfter - taxBefore
-    const settles = year !== +on.slice(0, 4) ? settle : null
+    const settles = year !== +day.slice(0, 4) ? settle : null
     return { revenue, cost, gain, taxDelta, taxBefore, taxAfter, year, used, short: need, wrapper, fx: { currency: currency.toUpperCase(), ...fxr }, settle, settles }
   }
 }

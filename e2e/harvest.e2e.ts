@@ -97,6 +97,27 @@ test('koniec roku, portfel mieszany 30.12: strata z GPW przechodzi na 2027, stra
   await expect(page.locator('[data-harvest-later]')).toContainText(/Strata jednej pozycji \(.?100,00 zł\).*obejmuje tylko pozostałe pozycje/)
 })
 
+for (const [when, year] of [['2026-12-28T23:59:00+01:00', 2026], ['2026-12-29T00:30:00+01:00', 2027], ['2026-12-29T01:01:00+01:00', 2027]] as const) {
+  test(`po północy jeden dzień dla całego ekranu: ${when.slice(0, 16)} w Warszawie – oszczędność, wskazówka i symulator wskazują rok ${year}`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(when))
+    await start(page, {
+      accounts: [Z],
+      tx: [
+        { id: 1, ...tx(Z.key, '2026-01-03', 'BUY', { symbol: 'A.PL', quantity: 1, price: 100 }) },
+        { id: 2, ...tx(Z.key, '2026-01-04', 'SELL', { symbol: 'A.PL', quantity: 1, price: 200 }) },
+        { id: 3, ...tx(Z.key, '2026-01-05', 'BUY', { symbol: 'B.PL', quantity: 1, price: 200 }) }],
+      prices: [{ symbol: 'B.PL', price: 100, currency: 'PLN', asOf: '2026-12-23T16:00:00.000Z', source: 'ręcznie' }],
+    })
+    await tab(page, /Optymalizuj/)
+    const sim = page.locator('.card', { has: page.getByRole('heading', { name: 'Co jeśli sprzedam?' }) })
+    await expect(page.locator('[data-harvest] b')).toHaveText(year === 2026 ? '19,00 zł' : '0,00 zł')
+    await expect(page.locator('[data-harvest-later]')).toHaveCount(year === 2026 ? 0 : 1)
+    await expect(sim.locator('[data-sim-before]')).toContainText(`Podatek ${year} przed`)
+    await expect(sim.locator('[data-sim-delta] b')).toHaveText(year === 2026 ? '−19,00 zł' : '0,00 zł')
+    await expect(sim.locator('[data-sim-settles]')).toHaveCount(year === 2026 ? 0 : 1)
+  })
+}
+
 test('14: widok samego IKE – kafelek podatku pokazuje zakres zamiast kwoty', async ({ page }) => {
   await start(page, data())
   await page.getByRole('combobox').first().selectOption({ label: 'Moje IKE (IKE)' })
