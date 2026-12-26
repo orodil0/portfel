@@ -1,3 +1,4 @@
+import { setPaperNames } from '../src/core/paperId'
 /** #68 wariant B: rozdział dwóch walorów spod jednego symbolu jako decyzja nakładana przy odczycie. Dane fikcyjne. */
 import 'fake-indexeddb/auto'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -274,6 +275,9 @@ it('drugi walor ma własną cenę: nie dziedziczy ceny symbolu, a walor przy sym
 
 it('symbol z pliku decyduje o rozpoznaniu waloru (giełda, źródło dywidendy), ustawienia są osobne; etykieta pokazuje nazwę', async () => {
   const id = partId('XYZ.DE', B)
+  // sam znak „~” nie robi z symbolu waloru – dopiero zapisana decyzja (#295)
+  expect([isPartId(id), fileSymbol(id)]).toEqual([false, id])
+  setPaperNames([[id, 'Drugi fundusz'], [partId('VWCE.DE', B), 'inny']])
   expect([fileSymbol(id), fileSymbol('XYZ.DE'), isPartId(id), isPartId('XYZ.DE'), isPartId('~x')]).toEqual(['XYZ.DE', 'XYZ.DE', true, false, false])
   expect(classify(id, 'X', 'EUR').market).toBe(classify('XYZ.DE', 'X', 'EUR').market)
   expect(classify(id, 'X', 'EUR', { 'XYZ.DE': { sector: 'wspólny' } }).sector).not.toBe('wspólny')
@@ -294,7 +298,7 @@ it('notowania: wydzielony walor korzysta tylko z własnego symbolu notowań, nig
   const idx = { updated: '2026-12-24', items: [{ id: 'ABC.WA', label: 'ABC' }, { id: 'ABD.WA', label: 'ABD' }] } as any
   expect(feedLookup(idx).find('ABC')).toBe('ABC.WA')
   await db.meta.put({ key: 'feedIndex', value: idx })
-  setQuoteSymbols(new Map())
+  setPaperNames([[P, 'ABC drugi']]); setQuoteSymbols(new Map())
   expect(await feedIdOf(P)).toBeNull()
   setQuoteSymbols(new Map([[P, 'ABD']]))
   expect([await feedIdOf('ABC'), await feedIdOf('ABD'), await feedIdOf(P)]).toEqual(['ABC.WA', 'ABD.WA', 'ABD.WA'])

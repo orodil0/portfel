@@ -9,9 +9,12 @@ import { lossProblems } from './losses'
 import { validUndone } from './undone'
 import { wealthProblems } from './wealth'
 import { JOURNAL_KEY, validJournal } from './importJournal'
-import { INSTRUMENTS_KEY, validInstruments } from './instruments'
-import { SPLITS_KEY, validSplits } from './symbolSplit'
-import { ANSWERS_KEY, validAnswers } from './isinQuestions'
+import { INSTRUMENTS_KEY, instrumentFacts, validInstruments, type Instruments } from './instruments'
+import { symbolConflicts } from './identity'
+import { ledger } from './ledger'
+import { SPLITS_KEY, collisionText, collisions, validSplits, type SymbolSplits } from './symbolSplit'
+import { ANSWERS_KEY, separatedIsins, validAnswers, type IsinAnswers } from './isinQuestions'
+import type { Snapshot, Tx } from './types'
 
 export const BACKUP_VERSION = 2
 
@@ -154,6 +157,8 @@ export interface BackupCheck {
   settings: Record<string, unknown> | null
   /** Ustawienia, których wartość spoza zakresu pominięto przy wczytaniu (opisy dla użytkownika). */
   repaired: string[]
+  /** Uwagi o danych w kopii, które nie blokują przywrócenia. */
+  warnings: string[]
   /** Korekty wpisów z importu bez odpowiadającej im operacji w tej kopii (osierocone) – zostają, ale nic nie zmieniają do ponownego importu pliku źródłowego. */
   orphanEdits: string[]
 }
@@ -198,7 +203,25 @@ export function checkBackup(d: unknown): BackupCheck {
     if (ep.length) throw new Error(`Uszkodzona kopia: ${ep.slice(0, 5).join('; ')}${ep.length > 5 ? ` (i ${ep.length - 5} więcej)` : ''}.`)
     orphanEdits = orphans(d.settings.txEdits, d.tx as Record<string, unknown>[])
   }
-  return { version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, splits: d[SPLITS_SECTION] !== undefined, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
+  const list = <T,>(t: string) => (Array.isArray(d[t]) ? d[t] as T[] : [])
+  const manual = new Set(list<{ key: string; manual?: boolean }>('accounts').filter(a => a.manual).map(a => a.key))
+  const splits = (d[SPLITS_SECTION] ?? {}) as SymbolSplits, snapshots = list<Snapshot>('snapshots')
+  const warnings = [...collisions(list<Tx>('tx'), snapshots, manual, splits).map(collisionText), ...isinWarnings(d, list<Tx>('tx'), snapshots, splits, settings?.txEdits)]
+  return { warnings, version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, splits: d[SPLITS_SECTION] !== undefined, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
+}
+
+/**
+ * #68: symbole z kopii, pod którymi są dwa różne numery ISIN, a kopia nie ma ich rozdziału. Tak samo jak po przywróceniu: liczą się
+ * operacje i raporty, a odpowiedź „dwa różne papiery” obejmuje też ISIN znany już tylko ze spisu walorów.
+ */
+function isinWarnings(d: Record<string, unknown>, stored: Tx[], snapshots: Snapshot[], splits: SymbolSplits, txEdits: unknown): string[] {
+  const tx = ledger(stored, { txEdits: txEdits ?? {}, symbolSplits: {} })
+  const answers = (d[ANSWERS_SECTION] ?? {}) as IsinAnswers
+  const separated = separatedIsins(instrumentFacts((d[INSTRUMENTS_SECTION] ?? {}) as Instruments, tx, snapshots), answers)
+  return [...symbolConflicts(tx, snapshots, separated).values()]
+    .filter(c => c.isins.length > 1 && !Object.hasOwn(splits, c.symbol))
+    .sort((a, b) => a.symbol.localeCompare(b.symbol))
+    .map(c => `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${c.isins.join(' i ')}. Jedna zapisana cena może dotyczyć tylko jednego z tych papierów. Po przywróceniu możesz je rozdzielić w „Więcej”.`)
 }
 
 /** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */

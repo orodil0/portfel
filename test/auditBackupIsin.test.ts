@@ -1,0 +1,27 @@
+/** #68: podgląd przywracania kopii ostrzega o dwóch ISIN pod jednym symbolem. Dane fikcyjne. */
+import { expect, it } from 'vitest'
+import { checkBackup } from '../src/core/backup'
+
+const A = 'DE0000000001', B = 'DE0000000002'
+const buy = (id: number, isin: string) => ({ id, account: 'X|1', date: `2026-03-0${id}T12:00:00.000Z`, type: 'BUY', symbol: 'ABC', isin, name: 'ABC', quantity: 1, price: 10, currency: 'PLN', fee: 0, amount: 0, source: 'csv' })
+const pos = (isin: string) => ({ symbol: 'ABC', isin, name: 'ABC', quantity: 1, price: 10, currency: 'PLN', value: 10, valueCurrency: 'PLN', cost: 10 })
+const file = (tx: unknown[], snapshots: unknown[] = [], extra: object = {}, version = 2) =>
+  ({ app: 'portfel', version, accounts: [{ key: 'X|1', broker: 'X', number: '1', label: 'X', wrapper: 'Zwykły' }], tx, snapshots, prices: [], losses: [], issues: [], ...(version === 2 ? { settings: {} } : {}), ...extra })
+const report = (...isins: string[]) => ({ account: 'X|1', broker: 'X', number: '1', asOf: '2026-03-09T12:00:00.000Z', positions: isins.map(pos) })
+const warnings = (f: object) => checkBackup(f).warnings
+const split = { symbolSplits: { ABC: { symbol: 'ABC', parts: [{ id: `ABC~${B}`, name: 'Drugi', isins: [B] }], accounts: {}, ops: {}, at: '2026-03-10T10:00:00.000Z' } } }
+
+it('dwa ISIN w operacjach, tylko w raporcie oraz w kopii v1', () => {
+  for (const f of [file([buy(1, A), buy(2, B)]), file([], [report(A, B)]), file([buy(1, A), buy(2, B)], [], {}, 1)]) {
+    expect(warnings(f)).toEqual([expect.stringContaining(`Symbol ABC ma w kopii różne numery ISIN: ${A} i ${B}.`)])
+  }
+})
+it('bez alarmu: ten sam ISIN albo zapisany rozdział', () => {
+  expect(warnings(file([buy(1, A), buy(2, A)], [report(A)]))).toEqual([])
+  expect(warnings(file([buy(1, A), buy(2, B)], [], split))).toEqual([])
+})
+it('odpowiedź „dwa różne” obejmuje ISIN znany tylko ze spisu walorów', () => {
+  const extra = (different: boolean) => ({ instruments: { ABC: [{ field: 'isin', from: 'operacja', value: B, broker: 'X', day: '2025-01-01', imports: ['i1'] }] }, instrumentAnswers: { ABC: { isins: [A, B], different } } })
+  expect(warnings(file([buy(1, A)], [], extra(true)))).toHaveLength(1)
+  expect(warnings(file([buy(1, A)], [], extra(false)))).toEqual([])
+})
