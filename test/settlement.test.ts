@@ -1,3 +1,5 @@
+import { setPaperNames } from '../src/core/paperId'
+import { paperNames, type SymbolSplits } from '../src/core/symbolSplit'
 import { describe, it, expect, vi } from 'vitest'
 import { marketOf, settleDay, settlementOf, settlesNextYear } from '../src/core/settlement'
 
@@ -172,6 +174,7 @@ describe('#68: rozdzielenie walorów pod jednym symbolem nie zmienia rynku, dnia
   const split = (symbol: string, isin: string) => ({ [symbol]: { symbol, parts: [{ id: partId(symbol, isin), name: 'Wydzielony', isins: [isin] }], accounts: {}, ops: {}, at: '2026-01-10T10:00:00.000Z' } })
   const sale = (symbol: string, isin: string, symbolSplits: unknown) => {
     const tx = ledger(stored(symbol, isin), { txEdits: {}, symbolSplits })
+    setPaperNames(paperNames(symbolSplits as SymbolSplits))
     const [s] = new TaxEngine(tx, accounts, new FX({ USD: usd }, {}), new Map(), [], {}).sales
     return { id: s.symbol, market: marketOf(s.symbol, s.currency), settle: s.settle, year: s.year, rate: s.rate, income: +s.income.toFixed(2) }
   }
@@ -187,6 +190,7 @@ describe('#68: rozdzielenie walorów pod jednym symbolem nie zmienia rynku, dnia
     })
   }
   it('wydzielony walor: rynek i papier spoza sesji są czytane z symbolu z pliku', () => {
+    setPaperNames(['ABC.DE~DE0000000002', 'ABC.US~US0000000001', 'ABC~XX0000000001', 'EDO1036~PL0000000001'].map(id => [id, 'x']))
     expect([marketOf('ABC.DE~DE0000000002', 'USD'), marketOf('ABC.US~US0000000001', 'EUR'), marketOf('ABC~XX0000000001', 'USD')]).toEqual(['EU', 'US', 'US'])
     expect(settlementOf({ date: '2026-12-30', symbol: 'EDO1036~PL0000000001', currency: 'PLN' })).toBe('2026-12-30')
     expect(settlesNextYear({ date: '2025-12-30', symbol: 'ABC.DE~DE0000000002', currency: 'USD' })).toBe('2026-01-02')

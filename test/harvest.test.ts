@@ -1,3 +1,4 @@
+import { setPaperNames } from '../src/core/paperId'
 /** 14: jedna funkcja obniżenia podatku (kafelek na pulpicie, „Optymalizuj”, symulacja sprzedaży). Dane fikcyjne, wszystko w PLN. */
 import { describe, it, expect } from 'vitest'
 import { TaxEngine } from '../src/core/tax'
@@ -73,6 +74,7 @@ describe('harvest liczy tylko pozycje, których sprzedaż rozliczy się jeszcze 
     expect(engine().harvest(2026, [pl, us], '2026-12-31')).toMatchObject({ saving: 0, later: { count: 2 } })
   })
   it('wydzielony walor (#68) i papier spoza sesji: rynek z symbolu z pliku; obligacja detaliczna liczy się do końca roku', () => {
+    setPaperNames([['ABC.DE~DE0000000002', 'Wydzielony']])
     const h = engine().harvest(2026, [{ ...us, symbol: 'ABC.DE~DE0000000002' }, { wrapper: 'Zwykły', gain: -100, symbol: 'EDO1036', priceCurrency: 'PLN' }], '2026-12-30')
     expect(h).toMatchObject({ losses: 100, count: 1, later: { count: 1, losses: 300 } })
   })
