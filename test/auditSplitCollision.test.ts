@@ -5,6 +5,11 @@ import { beforeEach, expect, it, vi } from 'vitest'
 declare const process: { env: Record<string, string> }
 process.env.TZ = 'Europe/Warsaw'
 vi.stubGlobal('fetch', async () => { throw new Error('bez sieci') })
+const trial = vi.hoisted(() => ({ fail: false }))
+vi.mock('../src/model', async load => {
+  const real = await load<typeof import('../src/model')>()
+  return { ...real, buildModel: async (...a: Parameters<typeof real.buildModel>) => { const m = await real.buildModel(...a); if (trial.fail) throw new Error('próba przerwana'); return m } }
+})
 const { importFile } = await import('../src/importer')
 const { db, exportAll, getMeta } = await import('../src/db')
 const { buildModel, readModelData } = await import('../src/model')
@@ -89,4 +94,23 @@ it('po cofnięciu rozdziału w starszej wersji (symbol z pliku już zmieniony): 
   expect(await raw()).toEqual(before.filter(t => t[2] !== 'ALFA~2'))
   await imp('b.csv', L('07', 'ALFA~2', 90))
   expect(await raw()).toEqual(before)
+})
+
+for (const fail of [false, true]) it(`próba przywrócenia kopii bez rozdziałów nie zmienia rozpoznawania waloru ani notowań (${fail ? 'przerwana błędem' : 'udana'})`, async () => {
+  const { trialRestore } = await import('../src/restore')
+  const { isPartId } = await import('../src/core/paperId')
+  await db.meta.put({ key: 'feedIndex', value: { updated: '2026-12-25', items: [{ id: 'ALFB.WA', label: 'ALFB' }] } })
+  await imp('a.csv', A)
+  const copy = JSON.parse(JSON.stringify(await exportAll()))
+  const next = await decision('ALFA~2')
+  Object.assign(next.parts[0]!, { quote: 'ALFB' })
+  await save(next)
+  await buildModel(db, await readModelData())
+  const state = async () => [isPartId('ALFA~2'), await feedIdOf('ALFA~2')]
+  expect(await state()).toEqual([true, 'ALFB.WA'])
+  trial.fail = fail
+  if (fail) await expect(trialRestore(copy)).rejects.toThrow('próba przerwana')
+  else await trialRestore(copy)
+  trial.fail = false
+  expect(await state()).toEqual([true, 'ALFB.WA'])
 })
