@@ -25,3 +25,23 @@ it('odpowiedź „dwa różne” obejmuje ISIN znany tylko ze spisu walorów', (
   expect(warnings(file([buy(1, A)], [], extra(true)))).toHaveLength(1)
   expect(warnings(file([buy(1, A)], [], extra(false)))).toEqual([])
 })
+
+const C = 'FR0000000003', id = `ABC~${B}`
+const dec = (isins: string[], ops: Record<string, string> = {}) => ({ symbolSplits: { ABC: { symbol: 'ABC', parts: [{ id, name: 'Drugi', isins }], accounts: {}, ops, at: '2026-03-10T10:00:00.000Z' } } })
+
+it('trzy ISIN, wydzielony jeden: zostają dwa pod symbolem (zakupy i sam raport)', () => {
+  for (const f of [file([buy(1, A), buy(2, B), buy(3, C)], [], dec([B])), file([], [report(A, B, C)], dec([B]))])
+    expect(warnings(f)).toEqual([expect.stringContaining(`Pod symbolem ABC mimo rozdziału zostają w kopii różne numery ISIN: ${A} i ${C}.`)])
+})
+it('bez alarmu: trzy ISIN w pełni rozdzielone albo ręczne przypisanie operacji usuwa konflikt', () => {
+  const two = dec([B]); two.symbolSplits.ABC.parts.push({ id: `ABC~${C}`, name: 'Trzeci', isins: [C] })
+  expect(warnings(file([buy(1, A), buy(2, B), buy(3, C)], [], two))).toEqual([])
+  expect(warnings(file([buy(1, A), buy(2, B), buy(3, A)], [], dec([B])))).toEqual([])
+  expect(warnings(file([buy(1, A), buy(2, B), buy(3, C)], [], dec([B], { '#3': id })))).toEqual([expect.stringContaining(`Wydzielony walor „Drugi” (rozdział ABC) ma w kopii różne numery ISIN: ${B} i ${C}.`)])
+})
+it('wydzielony walor z dwoma ISIN i odpowiedź „dwa różne” razem z rozdziałem', () => {
+  expect(warnings(file([buy(1, B), buy(2, C)], [], dec([B, C])))).toEqual([expect.stringContaining(`${B} i ${C}`)])
+  const fact = (value: string) => ({ field: 'isin', from: 'operacja', value, broker: 'X', day: '2025-01-01', imports: ['i1'] })
+  const extra = { ...dec([B]), instruments: { ABC: [fact(B), fact(C)] }, instrumentAnswers: { ABC: { isins: [A, C], different: true } } }
+  expect(warnings(file([buy(1, A), buy(2, B)], [], extra))).toEqual([expect.stringContaining(`Pod symbolem ABC mimo rozdziału zostają w kopii różne numery ISIN: ${A} i ${C}.`)])
+})
