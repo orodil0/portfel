@@ -32,6 +32,11 @@ export interface SplitPart {
    * Notowań symbolu z pliku nie dziedziczy: należą do waloru, który przy symbolu został.
    */
   quote?: string
+  /**
+   * Identyfikator był wolny, gdy walor zapisano (#295): wszystko, co potem dodano w aplikacji pod nim, należy do tego waloru.
+   * Rozdziały zapisane wcześniej nie mają znacznika i przy cofnięciu pytają o takie wpisy.
+   */
+  free?: true
 }
 export interface SymbolSplit {
   symbol: string
@@ -72,6 +77,28 @@ export function collisions(tx: Tx[], snapshots: Snapshot[], manual: Set<string>,
   const used = fileSymbols(tx, snapshots, manual)
   return parts.filter(p => used.has(p.id))
 }
+/** Wpis dodany w aplikacji pod identyfikatorem waloru sprzed znacznika `free`: nie wiadomo, czy to ten walor, czy osobny papier. */
+export interface Uncertain { key: string; symbol: string; id: string; account: string; tx?: Tx; position?: Snapshot['positions'][number] }
+export function uncertainEntries(tx: Tx[], snapshots: Snapshot[], manual: Set<string>, splits: SymbolSplits): Uncertain[] {
+  const ids = new Map(Object.values(splits).flatMap(s => s.parts.filter(p => !p.free).map(p => [p.id, s.symbol] as const)))
+  if (!ids.size) return []
+  const out = new Map<string, Uncertain>()
+  const stateKey = (account: string, id: string) => `stan:${account}§${id}`
+  for (const top of snapshots) if (manual.has(top.account)) for (let s: Snapshot | undefined = top; s; s = s.previous) for (const p of s.positions) {
+    const symbol = ids.get(p.symbol), key = stateKey(top.account, p.symbol)
+    if (symbol && !out.has(key)) out.set(key, { key, symbol, id: p.symbol, account: top.account, position: p })
+  }
+  for (const t of tx) {
+    const symbol = t.symbol ? ids.get(t.symbol) : undefined
+    // bilans otwarcia ze stanu rachunku ręcznego idzie za tym stanem
+    if (!symbol || !addedInApp(t) || (t.source === 'opening' && out.has(stateKey(t.account, t.symbol!)))) continue
+    out.set(`tx:${opKey(t)}`, { key: `tx:${opKey(t)}`, symbol, id: t.symbol!, account: t.account, tx: t })
+  }
+  return [...out.values()].sort((a, b) => a.key.localeCompare(b.key))
+}
+/** Klucz odpowiedzi, która dotyczy wpisu albo pozycji stanu rachunku ręcznego. */
+export const entryKey = (t: Tx, own: Set<string>) => own.has(`tx:${opKey(t)}`) || (t.source === 'opening' && own.has(`stan:${t.account}§${t.symbol}`))
+export const uncertainText = (u: { symbol: string; id: string }) => `Rozdział ${u.symbol} pochodzi ze starszej wersji, a pod oznaczeniem ${u.id} są wpisy dodane w aplikacji. Nie wiadomo, czy to wydzielony walor, czy osobny papier – „Cofnij rozdział” zapyta o każdy z nich.`
 export const collisionText = (c: { symbol: string; id: string; name: string }) => `Symbol ${c.id} z Twoich plików jest taki sam jak wewnętrzne oznaczenie waloru „${c.name}” z rozdziału ${c.symbol}. Dopóki rozdział trwa, oba są liczone razem. „Cofnij rozdział” zostawia operacje z plików pod ich symbolem.`
 /** Identyfikator wydzielonego waloru: symbol i wyróżnik (zwykle ISIN). */
 export const partId = (symbol: string, mark: string) => `${symbol}${PART_MARK}${mark}`
@@ -95,6 +122,7 @@ export function validSplits(v: unknown): v is SymbolSplits {
     for (const p of s.parts) {
       if (!p || typeof p !== 'object' || !str(p.id) || !str(p.name) || !Array.isArray(p.isins) || !p.isins.every(str)) return false
       if (p.quote !== undefined && (!str(p.quote) || !p.quote.trim() || p.quote.includes(PART_MARK))) return false
+      if (p.free !== undefined && p.free !== true) return false
       // identyfikator zaczyna się od symbolu i znaku rozdziału – nie pomyli się z symbolem z pliku ani z innym rozdziałem
       if (!p.id.startsWith(symbol + PART_MARK) || p.id.length <= symbol.length + 1 || p.id.slice(symbol.length + 1).includes(PART_MARK) || ids.has(p.id)) return false
       for (const i of p.isins) { if (norm(i) !== i || !i || isins.has(i)) return false; isins.add(i) }
