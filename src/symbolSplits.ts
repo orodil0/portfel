@@ -58,6 +58,7 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
   const basis = (await getMeta<Record<string, CostBasis>>(BASIS_KEY, {}))
   /** Czy ręczny koszt pod `key` dotyczy tego składu (bez zapisanego składu: tak). */
   const fits = (key: string, positions: Snapshot['positions']) => !basis[key] || sameBasis(basis[key]!, compositionOf(positions))
+  const carried = (positions: Snapshot['positions']) => positions.some(p => p.costCarried)
   const stored = (account: string) => (id: string) => manual.has(account) && !own.has(`stan:${account}§${id}`)
   const values = new Map<(typeof CLEANED)[number], Record<string, unknown>>()
   for (const k of CLEANED) { const v = (await db.meta.get(k))?.value; values.set(k, v && typeof v === 'object' ? v as Record<string, unknown> : {}) }
@@ -98,7 +99,8 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
       const entered = was.filter(id => has(k, at(id)))
       const known = parts.map(p => {
         const manual = get(k, p.key)
-        if (k === 'reportCosts') return manual !== undefined && (p.cost === null || p.nominal) && fits(p.key, papers.get(p.id)!) ? manual as number : p.cost
+        // ta sama kwota, którą pokazuje model: wpisana w miejsce przejętej też ją zastępuje
+        if (k === 'reportCosts') return manual !== undefined && (p.cost === null || p.nominal || (basis[p.key]?.over && carried(papers.get(p.id)!))) && fits(p.key, papers.get(p.id)!) ? manual as number : p.cost
         return (manual as string | undefined) ?? bondInfo(p.id.split(PART_MARK)[0]!)?.bought ?? null
       })
       // same dane z raportu (albo nic nie wpisano): nie ma czego zapisywać
@@ -110,7 +112,10 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
       if (result === null) change_(k, at(target), null, null, 'unknown')
       else if (result !== undefined) {
         // suma jest sprawdzona tylko, gdy sprawdzona była każda wpisana kwota, z której powstała
-        const of = k !== 'reportCosts' ? undefined : restore ? stash!.of : { ...compositionOf(then.get(target)!), ...(entered.every(id => basis[at(id)]?.checked) ? { checked: true } : {}) }
+        const over = entered.some(id => basis[at(id)]?.over && carried(papers.get(id)!))
+        // przy zastępowaniu suma z częścią wziętą wprost z przejętego kosztu nie jest potwierdzona
+        const checked = entered.every(id => basis[at(id)]?.checked) && !(over && was.some(id => carried(papers.get(id)!) && !(entered.includes(id) && basis[at(id)]?.over)))
+        const of = k !== 'reportCosts' ? undefined : restore ? stash!.of : { ...compositionOf(then.get(target)!), ...(checked ? { checked: true } : {}), ...(over ? { over: true } : {}) }
         change_(k, at(target), result, at(target), restore ? 'restore' : 'sum'); write(k, at(target), result, of)
         if (restore && of && !sameBasis(of, compositionOf(then.get(target) ?? []))) settings[settings.length - 1]!.stale = true
       }

@@ -8,7 +8,7 @@ import type { Holding, TaxEngine } from './tax'
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
 /** #301: skład pozycji, którego dotyczy ręczny koszt: liczba sztuk łącznie i na ISIN. Wycena do niego nie należy. */
-export interface CostBasis { quantity: number; isins: Record<string, number>; /** użytkownik wpisał albo potwierdził kwotę (skład dopisany przez aplikację tego nie ma) */ checked?: boolean }
+export interface CostBasis { quantity: number; isins: Record<string, number>; /** użytkownik wpisał albo potwierdził kwotę (skład dopisany przez aplikację tego nie ma) */ checked?: boolean; /** kwota wpisana w miejsce przejętej z innego raportu – zastępuje ją */ over?: boolean }
 export function compositionOf(positions: { quantity: number; isin?: string }[]): CostBasis {
   const out: CostBasis = { quantity: 0, isins: {} }
   for (const p of positions) {
@@ -54,15 +54,16 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     if (d) h.firstLot = d // data zakupu wpisana przez użytkownika
     const manual = costs?.[costKey(h.account, h.symbol)]
     const of = bases?.[costKey(h.account, h.symbol)]
-    // #301: koszt przejęty z innego raportu przy dwóch ISIN pod symbolem – do sprawdzenia; potwierdzona (albo nowa) kwota go zastępuje
-    const carried = h.gain !== null && !h.costNominal && s.positions.some(p => p.symbol === h.symbol && p.costCarried) && !!doubt?.(s.broker, h.symbol)
-    if (carried) {
-      if (manual !== undefined && of?.checked && sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) { h.cost = manual; h.costManual = true }
-      else { h.costUnchecked = true; h.costDoubt = true }
-    }
-    // #301: inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
-    if (manual !== undefined && (h.gain === null || h.costNominal) && of && !sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) h.costStale = manual
-    else if (manual !== undefined && (h.gain === null || h.costNominal)) { if (of && !of.checked) h.costUnchecked = true; h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
+    // #301: koszt przejęty z innego raportu ustępuje kwocie wpisanej w jego miejsce (`over`); `doubt` decyduje tylko o oznaczeniu
+    const mine = s.positions.filter(p => p.symbol === h.symbol), carried = mine.some(p => p.costCarried)
+    const unknown = h.gain === null || h.costNominal
+    const replaces = manual !== undefined && !unknown && carried && !!of?.over && sameBasis(of, compositionOf(mine))
+    // inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
+    if (manual !== undefined && unknown && of && !sameBasis(of, compositionOf(mine))) h.costStale = manual
+    else if (manual !== undefined && (unknown || replaces)) {
+      if (of && !of.checked) h.costUnchecked = true
+      h.cost = manual; if (h.gain === null) h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown
+    } else if (carried && h.gain !== null && !h.costNominal && doubt?.(s.broker, h.symbol)) { h.costUnchecked = true; h.costDoubt = true }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       // #106: aktywo wyceniane kwotą bez wpisanej kwoty nie bierze wspólnej ceny symbolu (to cena jednej sztuki innego papieru) – zostaje bez wyceny

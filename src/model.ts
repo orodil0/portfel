@@ -162,8 +162,10 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
   const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots, splits))
   // #301: spis walorów czytamy tylko, gdy jakiś raport ma przejęty koszt
-  const doubt = snapshots.some(s => s.positions.some(p => p.costCarried))
-    ? carriedDoubt(splitFacts(await getMeta<Instruments>('instruments', {}), splits), tx, snapshots, isinAnswers) : undefined
+  // liczy się ISIN całego symbolu z pliku: po rozdziale przejęty koszt nadal może pochodzić od drugiego papieru
+  const known = snapshots.some(s => s.positions.some(p => p.costCarried))
+    ? carriedDoubt(await getMeta<Instruments>('instruments', {}), rawTx, rawSnapshots, isinAnswers) : undefined
+  const doubt = known && ((broker: string, symbol: string) => known(broker, fileSymbol(symbol)))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
