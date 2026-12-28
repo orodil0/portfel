@@ -220,14 +220,24 @@ function isinWarnings(d: Record<string, unknown>, stored: Tx[], storedSnapshots:
   const tx = ledger(stored, reading), snapshots = reports(storedSnapshots, reading)
   const facts = instrumentFacts(splitFacts((d[INSTRUMENTS_SECTION] ?? {}) as Instruments, splits), tx, snapshots)
   const separated = separatedIsins(facts, (d[ANSWERS_SECTION] ?? {}) as IsinAnswers)
+  const isinCount = (base: string) => {
+    const inSplit = (s: string | undefined) => !!s && (s === base || partOf(s, splits)?.split.symbol === base)
+    return new Set([
+      ...tx.filter(t => inSplit(t.symbol) && (t.type === 'BUY' || t.type === 'SELL')).map(t => t.isin),
+      ...snapshots.flatMap(s => s.positions).filter(p => inSplit(p.symbol)).map(p => p.isin),
+      ...Object.entries(separated).filter(([s]) => inSplit(s)).flatMap(([, x]) => x),
+    ].map(i => (i ?? '').trim().toUpperCase()).filter(Boolean)).size
+  }
   return [...symbolConflicts(tx, snapshots, separated).values()]
     .filter(c => c.isins.length > 1)
     .sort((a, b) => a.symbol.localeCompare(b.symbol))
     .map(c => {
       const isins = c.isins.join(' i '), price = 'Jedna zapisana cena może dotyczyć tylko jednego z tych papierów.'
       const found = partOf(c.symbol, splits)
-      const limit = c.isins.length > 2 || (!found && Object.hasOwn(splits, c.symbol)) ? ' Ekran rozdziału wydziela tylko jeden dodatkowy walor.' : ''
-      if (found) return `Wydzielony walor „${found.part.name}” (rozdział ${found.split.symbol}) ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu sprawdź i popraw ten rozdział w „Więcej”.`
+      // o tym, czy ekran wystarczy, decyduje liczba numerów w całym rozdziale (symbol i wydzielone walory), nie w jednym walorze
+      const many = isinCount(found?.split.symbol ?? c.symbol) > 2
+      const limit = many ? ' Ekran rozdziału wydziela tylko jeden dodatkowy walor, więc nie wszystkie numery da się rozdzielić.' : ''
+      if (found) return `Wydzielony walor „${found.part.name}” (rozdział ${found.split.symbol}) ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu sprawdź ${many ? '' : 'i popraw '}ten rozdział w „Więcej”.${limit}`
       if (Object.hasOwn(splits, c.symbol)) return `Pod symbolem ${c.symbol} mimo rozdziału zostają w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz uzupełnić istniejący rozdział w „Więcej”.${limit}`
       return `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz je rozdzielić w „Więcej”.${limit}`
     })

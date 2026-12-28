@@ -1,6 +1,6 @@
 import { db, getMeta } from '../db'
 import { hash } from './hash'
-import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/types'
+import type { Account, ImportIssue, ImportProblem, Snapshot, SnapshotPos } from '../core/types'
 import { ledger, openingFor, type Reading } from '../core/ledger'
 import { rowProposal } from '../core/issues'
 import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
@@ -124,7 +124,9 @@ function pricesOf(s: Snapshot) {
   // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
   return [...agg].filter(([, a]) => a.q && !a.unknown).map(([symbol, a]) => ({ symbol, price: a.v / a.q, currency: a.c, asOf: s.asOf, source: s.broker }))
 }
-/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza) i ISIN (gdy dla symbolu jest jeden). */
+/** Dwa różne znane numery ISIN to dwa papiery; brak numeru (PKO „wycena na dzień”) niczego nie wyklucza. */
+export const isinClash = (a: SnapshotPos, b: SnapshotPos) => !!a.isin && !!b.isin && a.isin.trim().toUpperCase() !== b.isin.trim().toUpperCase()
+/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza, a ISIN nie przeczy) i ISIN (gdy dla symbolu jest jeden). */
 function fillCosts(into: Snapshot, from: Snapshot) {
   for (const p of into.positions) {
     if (!p.isin) {
@@ -132,7 +134,9 @@ function fillCosts(into: Snapshot, from: Snapshot) {
       if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
     }
     if (p.cost !== null) continue
-    const q = from.positions.find(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null)
+    const same = from.positions.filter(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null && !isinClash(p, x))
+    // kilka pozycji o tym samym symbolu i ilości: najpierw ta ze zgodnym numerem
+    const q = same.find(x => !!x.isin && !!p.isin) ?? same[0]
     if (q) { p.cost = q.cost; p.costCarried = true }
   }
 }

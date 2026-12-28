@@ -24,7 +24,7 @@ import { TX_PL, type Account, type ImportIssue, type Price, type Snapshot, type 
 import { hash } from './brokers/hash'
 import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
-import { UNDONE_FIXED } from './brokers/store'
+import { UNDONE_FIXED, isinClash } from './brokers/store'
 import { ECHO_TABLES } from './core/importJournal'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
@@ -264,7 +264,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const positions = snap.positions.map(p => {
       if (p.costCarried && e.costs?.some(a => same(a, p)) && !stated(p)) { gone.push(p.symbol); touched = true; const { costCarried: _c, ...rest } = p; return { ...rest, cost: null } }
       // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt podaje też inny wczytany raport
-      const had = p.cost === null ? cur?.positions.find(q => q.symbol === p.symbol && q.costCarried && Math.abs(q.quantity - p.quantity) < 1e-9 && stated(q)) : undefined
+      const had = p.cost === null ? cur?.positions.find(q => q.symbol === p.symbol && q.costCarried && Math.abs(q.quantity - p.quantity) < 1e-9 && !isinClash(p, q) && stated(q)) : undefined
       if (had) { touched = true; return { ...p, cost: had.cost, costCarried: true } }
       return p
     })
