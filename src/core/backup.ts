@@ -12,7 +12,7 @@ import { JOURNAL_KEY, validJournal } from './importJournal'
 import { INSTRUMENTS_KEY, instrumentFacts, validInstruments, type Instruments } from './instruments'
 import { symbolConflicts } from './identity'
 import { ledger } from './ledger'
-import { SPLITS_KEY, collisionText, collisions, validSplits, type SymbolSplits } from './symbolSplit'
+import { SPLITS_KEY, collisionText, collisions, uncertainEntries, uncertainText, validSplits, type SymbolSplits } from './symbolSplit'
 import { ANSWERS_KEY, separatedIsins, validAnswers, type IsinAnswers } from './isinQuestions'
 import type { Snapshot, Tx } from './types'
 
@@ -206,7 +206,7 @@ export function checkBackup(d: unknown): BackupCheck {
   const list = <T,>(t: string) => (Array.isArray(d[t]) ? d[t] as T[] : [])
   const manual = new Set(list<{ key: string; manual?: boolean }>('accounts').filter(a => a.manual).map(a => a.key))
   const splits = (d[SPLITS_SECTION] ?? {}) as SymbolSplits, snapshots = list<Snapshot>('snapshots')
-  const warnings = [...collisions(list<Tx>('tx'), snapshots, manual, splits).map(collisionText), ...isinWarnings(d, list<Tx>('tx'), snapshots, splits, settings?.txEdits)]
+  const warnings = [...collisions(list<Tx>('tx'), snapshots, manual, splits).map(collisionText), ...new Set(uncertainEntries(list<Tx>('tx'), snapshots, manual, splits).map(uncertainText)), ...isinWarnings(d, list<Tx>('tx'), snapshots, splits, settings?.txEdits)]
   return { warnings, version, exportedAt: typeof d.exportedAt === 'string' ? d.exportedAt : undefined, counts, missing, settings, orphanEdits, repaired, splits: d[SPLITS_SECTION] !== undefined, journal: d[JOURNAL_SECTION] !== undefined, instruments: d[INSTRUMENTS_SECTION] !== undefined, answers: d[ANSWERS_SECTION] !== undefined }
 }
 

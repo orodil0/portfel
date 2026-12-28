@@ -2,7 +2,7 @@
 import { useState } from 'react'
 import { db, getMeta } from '../db'
 import { useLive, type Model } from '../model'
-import { freePartId, previewSymbolSplit, saveSymbolSplit, readSplits, type SplitEffect, type SymbolSplit } from '../symbolSplits'
+import { freePartId, previewSymbolSplit, saveSymbolSplit, readSplits, type Choices, type SplitEffect, type SymbolSplit } from '../symbolSplits'
 import { collisions, collisionText, opKey } from '../core/symbolSplit'
 import { INSTRUMENTS_KEY, validIsin, type Instruments } from '../core/instruments'
 import { symLabel, isAssetId } from '../core/assetId'
@@ -38,9 +38,13 @@ function factsOf(d: Data, symbol: string) {
 
 const opText = (t: Tx) => `${date(t.date)} ${TX_PL[t.type]}${t.quantity ? ` ${qty(t.quantity)} szt.` : ''}${t.price ? ` po ${n2(t.price)} ${t.currency}` : t.amount ? ` ${n2(t.amount)} ${t.currency}` : ''}`
 
+const settingAt = (key: string, label: (a: string) => string) => key.includes('§') ? `(${label(key.slice(0, key.lastIndexOf('§')))} · ${key.slice(key.lastIndexOf('§') + 1)})` : `(${key})`
+const settingValue = (v: unknown): string => v === null || v === undefined ? 'brak' : typeof v === 'number' ? n2(v) : typeof v !== 'object' ? String(v)
+  : 'price' in v ? `${n2((v as { price: number }).price)} ${(v as { currency?: string }).currency ?? ''}`.trim() : Object.values(v).filter(x => typeof x !== 'object').join(', ')
+
 const pair = (before: string, after: string) => <td className="r" style={{ whiteSpace: 'nowrap' }}><div className="muted">{before}</div><b>{after}</b></td>
 
-function Effect({ e, label }: { e: SplitEffect; label: (a: string) => string }) {
+function Effect({ e, label, onChoice }: { e: SplitEffect; label: (a: string) => string; onChoice?: (key: string, v: 'part' | 'own') => void }) {
   const keys = [...new Set([...e.holdings.before, ...e.holdings.after].map(r => `${r.account}\n${r.symbol}`))].sort()
   const at = (rows: SplitEffect['holdings']['before'], k: string) => rows.find(r => `${r.account}\n${r.symbol}` === k)
   const year = new Date().getFullYear()
@@ -60,6 +64,12 @@ function Effect({ e, label }: { e: SplitEffect; label: (a: string) => string }) 
     {e.openings > 0 && <p>Bilans otwarcia zostanie uzgodniony z raportem osobno dla każdego waloru (wpisów: {e.openings}).</p>}
     {e.openingsToCheck > 0 && <p className="warn">⚠ Wspólny wpis bilansu otwarcia ({e.openingsToCheck}) ma koszt, którego nie da się rozdzielić. Po zapisie sprawdź go w Historii.</p>}
     {e.droppedPrices > 0 && <p className="warn">⚠ Zostaną usunięte zapisane ceny znikającego waloru: {e.droppedPrices}.</p>}
+    {e.settings.map(c => <p key={`${c.setting}:${c.key}`} className="warn" data-setting={c.setting}>⚠ {c.to ? `Przejdzie pod symbol ${e.symbol}` : 'Zostanie usunięte'}: {c.label} {settingAt(c.key, label)} – {settingValue(c.value)}{'kept' in c ? ` (przy symbolu ${e.symbol} zostaje ${settingValue(c.kept)})` : ''}.</p>)}
+    {e.uncertain.length > 0 && <fieldset data-uncertain><legend>Wpisy dodane w aplikacji – do czego należą?</legend>
+      <div className="muted">Ten rozdział pochodzi ze starszej wersji i nie wiadomo, czy te wpisy dotyczą wydzielonego waloru. Osobny papier zachowuje symbol, cenę i ustawienia.</div>
+      {e.uncertain.map(u => { const text = `${label(u.account)} · ${u.id} · ${u.tx ? opText(u.tx) : `stan rachunku: ${qty(u.position!.quantity)} szt.`}`
+        return <div key={u.key} className="row"><span>{text}</span><select aria-label={`Do czego należy: ${text}`} value={u.choice ?? ''} onChange={ev => onChoice?.(u.key, ev.target.value as 'part' | 'own')}>
+          <option value="" disabled>wybierz</option><option value="part">należy do wydzielonego waloru</option><option value="own">osobny papier</option></select></div> })}</fieldset>}
     {e.notInherited.length > 0 && <p className="warn">⚠ Drugi walor nie przejmuje ustawień symbolu {e.symbol}: {e.notInherited.join(', ')}. Ustaw je dla niego osobno.</p>}
   </div>)
 }
@@ -119,12 +129,14 @@ function Undo({ symbol, label, onClose }: { symbol: string; label: (a: string) =
   const [effect, setEffect] = useState<SplitEffect | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [choices, setChoices] = useState<Choices>({})
   const run = async (f: () => Promise<void>) => { setBusy(true); setErr(null); try { await f() } catch (e) { setEffect(null); setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
   return (<div className="split-editor" data-symbol={symbol}>
     <p>Cofnięcie rozdziału <b>{symbol}</b> łączy oba walory z powrotem pod jednym symbolem.</p>
-    <p>{!effect && <><button onClick={() => run(async () => setEffect(await previewSymbolSplit(symbol, null)))} disabled={busy}>Pokaż skutek cofnięcia</button>{' '}</>}<button onClick={onClose}>Anuluj</button></p>
+    <p>{!effect && <><button onClick={() => run(async () => setEffect(await previewSymbolSplit(symbol, null, choices)))} disabled={busy}>Pokaż skutek cofnięcia</button>{' '}</>}<button onClick={onClose}>Anuluj</button></p>
     {err && <p className="warn" role="alert">⚠ {err}</p>}
-    {effect && <><Effect e={effect} label={label} /><p><button className="primary" disabled={busy} onClick={() => run(async () => { await saveSymbolSplit(symbol, null, effect.print); onClose() })}>Potwierdź cofnięcie</button></p></>}
+    {effect && <><Effect e={effect} label={label} onChoice={(key, v) => { const next = { ...choices, [key]: v }; setChoices(next); void run(async () => setEffect(await previewSymbolSplit(symbol, null, next))) }} />
+      <p><button className="primary" disabled={busy || effect.uncertain.some(u => !u.choice)} onClick={() => run(async () => { await saveSymbolSplit(symbol, null, effect.print, choices); onClose() })}>Potwierdź cofnięcie</button></p></>}
   </div>)
 }
 
