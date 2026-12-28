@@ -28,7 +28,7 @@ export function sameBasis(a: CostBasis, b: CostBasis): boolean {
 /** Kategoria aktywa wpisanego kwotą w stanie ręcznym. */
 export const AMOUNT_ASSET = 'Aktywo (kwota)'
 
-export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>, bases?: Record<string, CostBasis>): Holding[] {
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>, bases?: Record<string, CostBasis>, doubt?: (broker: string, symbol: string) => boolean): Holding[] {
   const agg = new Map<string, Holding>()
   /** Wartość pozycji w walucie raportu – cena jednostkowa ma tę samą walutę co etykieta (#55). */
   const ccyValue = new Map<string, number>(), mixed = new Set<string>()
@@ -54,6 +54,12 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     if (d) h.firstLot = d // data zakupu wpisana przez użytkownika
     const manual = costs?.[costKey(h.account, h.symbol)]
     const of = bases?.[costKey(h.account, h.symbol)]
+    // #301: koszt przejęty z innego raportu przy dwóch ISIN pod symbolem – do sprawdzenia; potwierdzona (albo nowa) kwota go zastępuje
+    const carried = h.gain !== null && !h.costNominal && s.positions.some(p => p.symbol === h.symbol && p.costCarried) && !!doubt?.(s.broker, h.symbol)
+    if (carried) {
+      if (manual !== undefined && of?.checked && sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) { h.cost = manual; h.costManual = true }
+      else { h.costUnchecked = true; h.costDoubt = true }
+    }
     // #301: inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
     if (manual !== undefined && (h.gain === null || h.costNominal) && of && !sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) h.costStale = manual
     else if (manual !== undefined && (h.gain === null || h.costNominal)) { if (of && !of.checked) h.costUnchecked = true; h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }

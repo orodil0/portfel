@@ -191,8 +191,8 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
   const [val, setVal] = useState<Record<string, string>>({})
   const [mode, setMode] = useState<Record<string, 'total' | 'unit'>>({})
   const [err, setErr] = useState<string | null>(null)
-  if (!rows.length && !manual.length) return null
-  const unchecked = manual.filter(h => h.costUnchecked)
+  const unchecked = holdings.filter(h => h.costUnchecked)
+  if (!rows.length && !manual.length && !unchecked.length) return null
   const k = (h: Holding) => costKey(h.account, h.symbol)
   const save = async (h: Holding) => {
     const v = num(val[k(h)] ?? '')
@@ -224,8 +224,9 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
         {err && <p className="small">⚠ {err}</p>}
       </>}
       {unchecked.length > 0 && <div id="niesprawdzone-koszty">
-        <p className="small">Te kwoty wpisano, zanim aplikacja zaczęła pilnować, ilu sztuk dotyczą. Zysk jest z nich liczony jak dotąd. Sprawdź, czy każda to koszt wszystkich obecnych sztuk, i potwierdź ją albo wpisz nową.</p>
-        {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.</span>
+        {unchecked.some(h => !h.costDoubt) && <p className="small">Kwoty wpisane ręcznie zanim aplikacja zaczęła pilnować, ilu sztuk dotyczą. Zysk jest z nich liczony jak dotąd. Sprawdź, czy każda to koszt wszystkich obecnych sztuk, i potwierdź ją albo wpisz nową.</p>}
+        {unchecked.some(h => h.costDoubt) && <p className="small">Koszty przejęte z innego raportu, choć pod tym symbolem znamy więcej niż jeden numer ISIN, więc mogą dotyczyć innego papieru. Potwierdź kwotę albo wpisz właściwą.</p>}
+        {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.{h.costDoubt && ' (przejęty z innego raportu)'}</span>
           <span><button onClick={() => saveReportCost(h.account, h.symbol, h.cost)}>Potwierdź</button>{' '}
             <input type="text" inputMode="decimal" aria-label={`Nowy koszt ${symLabel(h.symbol)}`} placeholder="nowa kwota" value={val[k(h)] ?? ''}
               onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 110 }} />{' '}

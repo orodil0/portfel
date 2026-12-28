@@ -65,6 +65,8 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   costManual?: boolean
   /** Ręczny koszt, którego użytkownik nie potwierdził przy zapisanym składzie (sprzed tej kontroli albo ze starszej kopii) – liczony, ale oznaczony. */
   costUnchecked?: boolean
+  /** Niesprawdzony jest koszt z raportu (przejęty między raportami przy dwóch ISIN), nie kwota wpisana ręcznie. */
+  costDoubt?: boolean
   /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana. 'lots' = dwa ISIN na tym samym rachunku (niepewne też partie). */
   ambiguous?: 'price' | 'lots' }
 /** Wykorzystanie jednej straty z lat ubiegłych w rozliczeniu roku. */

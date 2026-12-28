@@ -57,6 +57,8 @@ export interface Performance {
   unpricedCost: number
   /** Suma wniesionych pieniędzy i papierów (podstawa % wyniku). */
   paidIn: number
+  /** Wynik / zysk niezrealizowany zawiera niesprawdzony ręczny koszt (#301). */
+  unchecked?: boolean; uncheckedUnrealized?: boolean
   parts: { realized: number; unrealized: number; dividends: number; interest: number; fees: number; taxes: number; other: number }
   /** #93: wpłaty i wypłaty potwierdzone z datą późniejszą niż ostatnia wycena rachunku – poza kapitałem i wynikiem do czasu nowszego stanu. */
   pendingCapital: { account: string; date: string; amount: number; asOf: string }[]
@@ -160,7 +162,9 @@ export function performance(engine: TaxEngine, tx: Tx[], holdings: Holding[], fx
   // „inne” to reszta ze ZNANYCH składników: koszt pozycji bez ceny nie jest różnicą kursową (#161)
   parts.other = result + unpricedCost - (parts.realized + parts.unrealized + parts.dividends + parts.interest + parts.fees + parts.taxes)
   const rate: XirrResult | { rate: null; reason?: undefined } = incomplete || uncosted ? { rate: null } : xirrResult(flows)
-  return { deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
+  // #301: czy wynik (albo jego część niezrealizowana) liczony jest z niesprawdzonego kosztu
+  const unchecked = known.some(h => h.costUnchecked), uncheckedUnrealized = mine.some(h => h.costUnchecked && (known.includes(h) || cap.has(h.account)))
+  return { ...(unchecked ? { unchecked } : {}), ...(uncheckedUnrealized ? { uncheckedUnrealized } : {}), deposits, withdrawals, transfersIn, openingInKind, netInvested, holdingsValue, cashValue, endValue, missingPrices,
     // % liczony od sumy wniesionych pieniędzy (wpłaty, przelewy z zewnątrz, papiery wniesione) – od wpłat netto wychodziłby
     // absurd, gdy prawie wszystko już wypłacono (np. −5 tys. zł przy 5 tys. zł netto = −99,9%)
     result, resultPct: paidIn > 0 && !incomplete && !uncosted ? (result / paidIn) * 100 : null, paidIn, xirr: rate.rate, ...(rate.reason && !incomplete && !uncosted ? { xirrReason: rate.reason } : {}), incomplete, uncosted, uncostedRevenue, unpricedCost, parts, cash, pendingCapital,

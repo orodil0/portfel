@@ -6,6 +6,7 @@ import { SMALL_SHARE, accountRows, mapTiles, tileWeights, type AccountRow, type 
 import { inCcy, zl, zl0, pct as pc, sign as cls } from '../fmt'
 import { squarify } from './treemap'
 import { useSort } from './sort'
+import { UncheckedNote } from './Unchecked'
 
 const signed = (v: number, f: (x: number) => string) => (v < -0.005 ? '−' : v > 0.005 ? '+' : '') + f(Math.abs(v) < 0.005 ? 0 : Math.abs(v))
 const tone = (v: number | null) => (v === null ? 'none' : v < -0.005 ? 'down' : v > 0.005 ? 'up' : 'none')
@@ -45,6 +46,7 @@ export function AccountsMap({ m, keep }: { m: Model; keep: (a: string) => boolea
   return (
     <div className="card" id="mapa-rachunkow"><h3>Mapa rachunków</h3>
       <p className="small muted" style={{ marginTop: 0 }}>Wartość rachunku (z gotówką), od początku historii.</p>
+      <UncheckedNote show={o.rows.some(r => r.unchecked)} />
       {(tiles.length > 0 || rest) && <div className="treemap acc" role="group" aria-label={about}>
         {tiles.map((r, i) => { const q = rects[i], small = q.w * q.h < 600, k = 0.4, c = r.status === 'ok' ? tone(r.profit) : 'none'; return (
           <div key={r.account} data-account={r.name} className={`tile ${c}${k > 0.45 && c !== 'none' ? ' strong' : ''}`} onClick={() => show([r.account])} role="button" tabIndex={0} onKeyDown={key([r.account])}

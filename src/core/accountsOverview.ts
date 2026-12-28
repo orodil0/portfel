@@ -34,6 +34,8 @@ export interface AccountRow {
   gap: string[]
   /** #160: sprzedaże bez zakupu w historii (koszt nieznany). */
   uncosted: number
+  /** #301: zysk rachunku liczony z niesprawdzonego kosztu. */
+  unchecked?: boolean
   /** Udział w wartości wszystkich pokazanych rachunków (0–1). */
   share: number
 }
@@ -65,7 +67,7 @@ export function accountRows(m: OverviewInput, keep: (account: string) => boolean
       account: a.key, name: m.engine.label(a.key), kind: m.engine.wrapper(a.key), value: p.endValue, missingPrices: p.missingPrices, currency, valueCcy, status,
       netInvested: ok ? p.netInvested : null, profit: ok ? p.result : null,
       xirr: ok ? p.xirr : null, undated: p.xirrExcluded.includes(a.key),
-      pending: p.pendingCapital.reduce((s, f) => s + f.amount, 0), gap, uncosted: p.uncosted, share: 0,
+      pending: p.pendingCapital.reduce((s, f) => s + f.amount, 0), gap, uncosted: p.uncosted, share: 0, ...(ok && p.unchecked ? { unchecked: true } : {}),
     }
   }).sort((a, b) => b.value - a.value || a.name.localeCompare(b.name, 'pl'))
   const shown = new Set(rows.map(r => r.account)), covered = new Set(rows.filter(r => r.status === 'ok').map(r => r.account))
