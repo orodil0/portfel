@@ -12,9 +12,11 @@ import { db, getMeta } from './db'
 import { buildModel, readModelData, type Model, type ModelData } from './model'
 import { ledger, openingFor, type Reading } from './core/ledger'
 import { needsAutoOpening, type OpeningChanges } from './core/opening'
-import { SPLITS_KEY, addedInApp, fileSymbols, entryKey, openingPlan, partId, uncertainEntries, unassigned, validSplits, type SymbolSplit, type SymbolSplits, type Unassigned, type Uncertain } from './core/symbolSplit'
+import { SPLITS_KEY, addedInApp, fileSymbols, entryKey, openingPlan, partId, positionPapers, uncertainEntries, unassigned, validSplits, type Grouped, type SymbolSplit, type SymbolSplits, type Unassigned, type Uncertain } from './core/symbolSplit'
 import type { Price, Snapshot, Tx } from './core/types'
 import { ACCOUNT_KEYED, SYMBOL_KEYED } from './core/assetId'
+import { BOND_NOMINAL, bondInfo } from './core/bonds'
+import { PART_MARK } from './core/paperId'
 import { hash } from './brokers/hash'
 import { stable } from './brokers/journal'
 
@@ -28,35 +30,125 @@ const SETTING_LABEL: Record<(typeof PAPER_SETTINGS)[number], string> = { classOv
 const CLEANED = [...PAPER_SETTINGS, ...ACCOUNT_KEYED] as const
 const CLEANED_LABEL: Record<(typeof CLEANED)[number], string> = { ...SETTING_LABEL, reportCosts: 'ręczny koszt', reportDates: 'data zakupu', accountPrices: 'cena dla rachunku' }
 
-/** Ustawienie znikającego waloru: `to` – klucz, pod który wraca (null = jest usuwane); `kept` – wartość, która tam już jest i zostaje. */
-export interface SettingChange { setting: (typeof CLEANED)[number]; label: string; key: string; value: unknown; to: string | null; kept?: unknown }
-/** Wszystko, co cofnięcie usuwa albo przenosi poza operacjami: liczone tak samo dla podglądu i w transakcji zapisu. */
-interface Cleanup { prices: Price[]; settings: SettingChange[] }
-async function cleanupPlan(drop: string[], symbol: string): Promise<Cleanup> {
-  if (!drop.length) return { prices: [], settings: [] }
-  const prices = (await db.prices.bulkGet(drop)).filter((p): p is Price => !!p)
-  const settings: SettingChange[] = []
+/**
+ * Zmiana jednego ustawienia. `value` – dotychczasowa wartość (przy `note` 'sum' i 'restore' – nowa). `to` – klucz, pod który trafia
+ * (null = przestaje obowiązywać). `note`: 'sum' suma kosztów (data: najwcześniejsza) obu walorów, 'stash' odłożone w decyzji do
+ * cofnięcia, 'restore' przywrócone z decyzji, 'lost' odłożone, które już nie wróci, 'unknown' – koszt całej pozycji będzie nieznany.
+ */
+export interface SettingChange { setting: (typeof CLEANED)[number]; label: string; key: string; value: unknown; to: string | null; kept?: unknown; note?: 'sum' | 'stash' | 'restore' | 'lost' | 'unknown' }
+/** Wszystko, co zmiana rozdziału usuwa albo zapisuje poza operacjami: jeden plan dla podglądu, modelu „po” i zapisu. */
+interface Cleanup { prices: Price[]; settings: SettingChange[]; patch: { setting: (typeof CLEANED)[number]; key: string; value?: unknown }[]; grouped: Record<string, Grouped> }
+/** Koszt z raportu dla pozycji waloru (obligacje detaliczne bez kosztu: nominał); null = raport go nie zna. */
+function reportCost(positions: Snapshot['positions']): { cost: number | null; nominal: boolean } {
+  let cost: number | null = 0, nominal = false
+  for (const p of positions) {
+    const bond = p.cost === null && p.valueCurrency === 'PLN' ? bondInfo(p.symbol) : null
+    if (bond) nominal = true
+    const c = bond ? p.quantity * BOND_NOMINAL : p.cost
+    cost = c === null || cost === null ? null : cost + c
+  }
+  return { cost, nominal }
+}
+async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change, raw: Snapshot[], manual: Set<string>): Promise<Cleanup> {
+  const { drop, after, own } = change
+  // `raw` – stany sprzed zmiany (z pozycjami pod oznaczeniami walorów), `change.snapshots` – po niej
+  const stored = (account: string) => (id: string) => manual.has(account) && !own.has(`stan:${account}§${id}`)
+  const values = new Map<(typeof CLEANED)[number], Record<string, unknown>>()
+  for (const k of CLEANED) { const v = (await db.meta.get(k))?.value; values.set(k, v && typeof v === 'object' ? v as Record<string, unknown> : {}) }
+  const has = (k: (typeof CLEANED)[number], key: string) => Object.prototype.hasOwnProperty.call(values.get(k), key)
+  const get = (k: (typeof CLEANED)[number], key: string) => (has(k, key) ? values.get(k)![key] : undefined)
+  const settings: SettingChange[] = [], patch: Cleanup['patch'] = [], handled = new Set<string>()
+  const grouped: Record<string, Grouped> = { ...before[symbol]?.grouped }
+  const change_ = (setting: (typeof CLEANED)[number], key: string, value: unknown, to: string | null, note?: SettingChange['note']) => settings.push({ setting, label: CLEANED_LABEL[setting], key, value, to, ...(note ? { note } : {}) })
+  const lost = (account: string, g: Grouped, fields: (keyof Grouped)[] = ['cost', 'date']) => { for (const f of fields) if (g[f] !== undefined) change_(f === 'cost' ? 'reportCosts' : 'reportDates', `${account}§${symbol}`, g[f], null, 'lost') }
+  const remove = (k: (typeof CLEANED)[number], key: string) => { patch.push({ setting: k, key }); handled.add(`${k}|${key}`) }
+  const write = (k: (typeof CLEANED)[number], key: string, value: unknown) => { patch.push({ setting: k, key, value }); handled.add(`${k}|${key}`) }
+
+  const later = new Map(change.snapshots.map(s => [s.account, s]))
+  const content = (ps: Snapshot['positions'] | undefined) => (ps ?? []).map(p => stable([p.isin ?? '', p.quantity, p.value])).sort().join()
+  for (const snap of raw) {
+    const account = snap.account, at = (id: string) => `${account}§${id}`
+    const papers = positionPapers(snap, symbol, before[symbol], stored(account)), then = positionPapers(later.get(account) ?? snap, symbol, after[symbol], stored(account))
+    const was = [...papers.keys()], will = [...then.keys()]
+    if (was.length === 1 && will.length > 1) {
+      // pozycja dzieli się na walory: koszt całości nie należy do żadnego z nich
+      for (const [k, field] of [['reportCosts', 'cost'], ['reportDates', 'date']] as const) {
+        // kwota całości: wpisana dla tego waloru albo (gdy całość należy do wydzielonego) przy symbolu, skąd za nim szła
+        const key = has(k, at(was[0]!)) ? at(was[0]!) : has(k, at(symbol)) ? at(symbol) : null
+        if (!key) continue
+        grouped[account] = { ...grouped[account], [field]: get(k, key) }
+        change_(k, key, get(k, key), null, 'stash'); remove(k, key)
+      }
+      continue
+    }
+    // walor, którego skład się zmienia, traci swój koszt i datę – dotyczyły innych pozycji
+    if (was.length > 1 && will.length > 1) for (const id of was) if (will.includes(id) && content(papers.get(id)) !== content(then.get(id)))
+      for (const k of ['reportCosts', 'reportDates'] as const) if (has(k, at(id))) { change_(k, at(id), get(k, at(id)), null); remove(k, at(id)) }
+    if (was.length < 2 || will.length !== 1) continue
+    // pozycja znów jest jedna: koszt i data liczone dla całości
+    const target = will[0]!, stash = grouped[account]
+    const parts = was.map(id => ({ id, key: at(id), ...reportCost(papers.get(id)!) }))
+    for (const [k, field] of [['reportCosts', 'cost'], ['reportDates', 'date']] as const) {
+      const entered = was.filter(id => has(k, at(id)))
+      const known = parts.map(p => {
+        const manual = get(k, p.key)
+        if (k === 'reportCosts') return manual !== undefined && (p.cost === null || p.nominal) ? manual as number : p.cost
+        return (manual as string | undefined) ?? bondInfo(p.id.split(PART_MARK)[0]!)?.bought ?? null
+      })
+      // same dane z raportu (albo nic nie wpisano): nie ma czego zapisywać
+      const restore = !entered.length && stash?.[field] !== undefined
+      const result = restore ? stash![field]! : !entered.length ? undefined : known.some(v => v === null) ? null
+        : k === 'reportCosts' ? Math.round((known as number[]).reduce((a, b) => a + b, 0) * 100) / 100 : (known as string[]).sort()[0]!
+      if (!restore && stash?.[field] !== undefined) lost(account, stash, [field])
+      for (const id of entered) { if (id !== target || result === null) { change_(k, at(id), get(k, at(id)), null); remove(k, at(id)) } }
+      if (result === null) change_(k, at(target), null, null, 'unknown')
+      else if (result !== undefined) { change_(k, at(target), result, at(target), restore ? 'restore' : 'sum'); write(k, at(target), result) }
+    }
+    delete grouped[account]
+    // cena jednego waloru nie wycenia pozycji z dwoma
+    for (const id of was) if (id !== symbol && id !== target && has('accountPrices', at(id))) { change_('accountPrices', at(id), get('accountPrices', at(id)), null); remove('accountPrices', at(id)) }
+  }
+  // cofnięcie usuwa decyzję – odłożone kwoty, których nie ma już do czego przywrócić, przepadają i podgląd o tym mówi
+  if (!after[symbol]) for (const [account, g] of Object.entries(grouped)) lost(account, g)
+
+  const prices = drop.length ? (await db.prices.bulkGet(drop)).filter((p): p is Price => !!p) : []
   for (const k of CLEANED) {
-    const v = (await db.meta.get(k))?.value as Record<string, unknown> | undefined
-    if (!v || typeof v !== 'object') continue
-    const taken = new Set(Object.keys(v))
-    for (const [key, value] of Object.entries(v)) {
+    const taken = new Set(Object.keys(values.get(k)!))
+    for (const [key, value] of Object.entries(values.get(k)!)) {
       const id = drop.find(g => key === g || key.endsWith(`§${g}`))
-      if (!id) continue
+      if (!id || handled.has(`${k}|${key}`)) continue
       // ustawienie rachunku (koszt, data, cena) wraca pod symbol z pliku, jeśli ten nie ma własnego
       const back = key === id ? null : `${key.slice(0, -id.length)}${symbol}`
-      const to = back && !taken.has(back) ? back : null
+      const to = back && !taken.has(back) && !handled.has(`${k}|${back}`) ? back : null
       if (to) taken.add(to)
-      settings.push({ setting: k, label: CLEANED_LABEL[k], key, value, to, ...(back && !to ? { kept: v[back] ?? null } : {}) })
+      settings.push({ setting: k, label: CLEANED_LABEL[k], key, value, to, ...(back && !to ? { kept: values.get(k)![back] ?? null } : {}) })
+      patch.push({ setting: k, key })
+      if (to) patch.push({ setting: k, key: to, value })
     }
   }
-  return { prices, settings }
+  return { prices, settings, patch, grouped: after[symbol] ? grouped : {} }
+}
+/** Ustawienia po wykonaniu planu (tylko te, których plan dotyka). */
+function patched(current: Record<string, unknown>, patch: Cleanup['patch']): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {}
+  for (const c of patch) {
+    const v = out[c.setting] ??= { ...(current[c.setting] as Record<string, unknown> | undefined) }
+    if (c.value === undefined) delete v[c.key]; else v[c.key] = c.value
+  }
+  return out
+}
+/** Odłożone kwoty należą do decyzji – zapisujemy je razem z nią. */
+function withGrouped(after: SymbolSplits, symbol: string, grouped: Record<string, Grouped>): SymbolSplits {
+  if (!after[symbol]) return after
+  const { grouped: _old, ...rest } = after[symbol]!
+  return { ...after, [symbol]: { ...rest, ...(Object.keys(grouped).length ? { grouped } : {}) } }
 }
 /** Znacznik `free` nadaje tylko zapis nowego waloru; przy poprawce decyzji zostaje taki, jaki był. */
 function marked(before: SymbolSplits, next: SymbolSplit | null): SymbolSplit | null {
   if (!next) return null
-  const old = before[next.symbol]?.parts ?? []
-  return { ...next, parts: next.parts.map(p => { const { free: _free, ...rest } = p, was = old.find(x => x.id === p.id); return !was || was.free ? { ...rest, free: true } : rest }) }
+  const prior = before[next.symbol], old = prior?.parts ?? []
+  const { costsOk: _ok, grouped: _grouped, ...rest } = next
+  return { ...rest, ...(!prior || prior.costsOk ? { costsOk: true as const } : {}), ...(prior?.grouped ? { grouped: prior.grouped } : {}), parts: next.parts.map(p => { const { free: _free, ...rest } = p, was = old.find(x => x.id === p.id); return !was || was.free ? { ...rest, free: true } : rest }) }
 }
 
 /** Dane zmieniły się od wyświetlenia podglądu: nic nie zapisano. */
@@ -64,6 +156,13 @@ export class SplitChanged extends Error {
   constructor() { super('Dane zmieniły się od wyświetlenia podglądu. Nic nie zmieniono – sprawdź nowy podgląd i zdecyduj jeszcze raz.'); this.name = 'SplitChanged' }
 }
 
+/** „Sprawdziłem”: koszt przy wspólnym symbolu dotyczy tylko waloru przy symbolu (rozdział sprzed #301). */
+export async function confirmCosts(symbol: string): Promise<void> {
+  await db.transaction('rw', db.meta, async () => {
+    const all = ((await db.meta.get(SPLITS_KEY))?.value ?? {}) as SymbolSplits
+    if (all[symbol]) await db.meta.put({ key: SPLITS_KEY, value: { ...all, [symbol]: { ...all[symbol]!, costsOk: true } } })
+  })
+}
 export const readSplits = () => getMeta<SymbolSplits>(SPLITS_KEY, {})
 
 /** Decyzje po zmianie dla jednego symbolu: `next` = nowa albo poprawiona decyzja, null = cofnięcie rozdziału. */
@@ -100,7 +199,8 @@ interface Change { tx: Tx[]; update: { id: number; changes: Partial<Tx> }[]; add
   /** Te z nich, których nie używa niezależny papier z plików – ich ceny i ustawienia są usuwane. */ drop: string[]
   /** Decyzje do zapisania – z zapamiętanymi cenami wspólnych wpisów bilansu. */ after: SymbolSplits
   /** Wspólne wpisy bilansu, których kosztu nie dało się rozdzielić. */ kept: number
-  /** Wpisy, o które trzeba zapytać przed cofnięciem. */ uncertain: Uncertain[] }
+  /** Wpisy, o które trzeba zapytać przed cofnięciem. */ uncertain: Uncertain[]
+  /** Klucze wpisów uznanych za osobny papier. */ own: Set<string> }
 /**
  * Zmiany w zapisanych wpisach BILANSU OTWARCIA, które wynikają ze zmiany decyzji: koszt wpisu z raportu (średnia obu walorów albo
  * koszt jednego) i uzgodnienie ilości z raportem osobno dla każdego waloru. `tx` w wyniku – operacje z bazy po tych zmianach.
@@ -156,10 +256,10 @@ function openingChange(raw: Tx[], snapshots: Snapshot[], txEdits: unknown, befor
   }
   const kept = fresh.filter(t => !remove.includes(t.id)).map(t => { const { id, ...row } = { ...t, ...update.find(u => u.id === t.id)?.changes }; return row as Tx })
   return { tx: tx.map(t => (t.id !== undefined && t.id < 0 ? (({ id: _id, ...row }) => row as Tx)(t) : t)), update: update.filter(u => u.id > 0 && !remove.includes(u.id)), add: [...kept, ...add],
-    remove: [...new Set(remove)].filter(id => id > 0), after, kept: priced.kept, snapshots, put, gone, drop, uncertain }
+    remove: [...new Set(remove)].filter(id => id > 0), after, kept: priced.kept, snapshots, put, gone, drop, uncertain, own }
 }
 
-export interface PaperRow { account: string; symbol: string; name?: string; quantity: number; /** Koszt nabycia w zł. */ cost: number }
+export interface PaperRow { account: string; symbol: string; name?: string; quantity: number; /** Koszt nabycia w zł; null = nieznany. */ cost: number | null }
 export interface YearRow { year: number; income: number; tax: number }
 export interface SplitEffect {
   symbol: string
@@ -187,7 +287,7 @@ export interface SplitEffect {
   print: string
 }
 
-const rowsOf = (m: Model, ids: Set<string>): PaperRow[] => m.holdings.filter(h => ids.has(h.symbol)).map(h => ({ account: h.account, symbol: h.symbol, ...(h.name ? { name: h.name } : {}), quantity: h.quantity, cost: h.cost }))
+const rowsOf = (m: Model, ids: Set<string>): PaperRow[] => m.holdings.filter(h => ids.has(h.symbol)).map(h => ({ account: h.account, symbol: h.symbol, ...(h.name ? { name: h.name } : {}), quantity: h.quantity, cost: h.costUnknown ? null : h.cost }))
   .sort((a, b) => a.account.localeCompare(b.account) || a.symbol.localeCompare(b.symbol))
 const yearsOf = (m: Model, now: number) => new Map(m.engine.taxYears(now).map(y => { const p = m.engine.pit38(y); return [y, { year: y, income: p.income, tax: p.taxTotal }] as const }))
 const cents = (v: number) => Math.round(v * 100) / 100
@@ -207,12 +307,13 @@ async function effectOf(data: ModelData, symbol: string, wanted: SymbolSplit | n
   const fresh = (next?.parts ?? []).filter(p => !(before[symbol]?.parts ?? []).some(x => x.id === p.id))
   if (fresh.length) { const used = await usedIds(data.tx, data.snapshots); for (const p of fresh) if (used(p.id)) throw TAKEN(p.id) }
   const change = openingChange(data.tx, data.snapshots, data.settings.txEdits, before, withSplit(before, symbol, next), symbol, manualKeys(data.accounts), choices), after = change.after
-  const cleanup = await cleanupPlan(change.drop, symbol)
+  const cleanup = await cleanupPlan(symbol, before, change, data.snapshots, manualKeys(data.accounts))
+  const saved = withGrouped(after, symbol, cleanup.grouped)
   // najpierw stan po zmianie, na końcu obecny: budowa modelu ustawia nazwy i symbole notowań walorów, a podgląd nie może ich zmienić
   // (dlatego wszystko, co liczy się ze stanu po zmianie, powstaje przed budową obecnego)
   const ids = new Set([symbol, ...(before[symbol]?.parts ?? []).map(p => p.id), ...(next?.parts ?? []).map(p => p.id)])
   const now = new Date().getFullYear()
-  const ma = await buildModel(db, { ...data, tx: change.tx, snapshots: change.snapshots, settings: { ...data.settings, symbolSplits: after } })
+  const ma = await buildModel(db, { ...data, tx: change.tx, snapshots: change.snapshots, settings: { ...data.settings, ...patched(data.settings, cleanup.patch), symbolSplits: saved } })
   const ya = yearsOf(ma, now), ra = rowsOf(ma, ids)
   const mb = await buildModel(db, data), yb = yearsOf(mb, now)
   const years = [...new Set([...yb.keys(), ...ya.keys()])].sort().map(year => ({ year, before: yb.get(year) ?? { year, income: 0, tax: 0 }, after: ya.get(year) ?? { year, income: 0, tax: 0 } }))
@@ -247,7 +348,7 @@ export async function saveSymbolSplit(symbol: string, wanted: SymbolSplit | null
     const next = marked(before, wanted)
     const change = openingChange(tx, snapshots, txEdits?.value, before, withSplit(before, symbol, next), symbol, manualKeys(await db.accounts.toArray()), choices), after = change.after
     for (const p of next?.parts ?? []) if (!(before[symbol]?.parts ?? []).some(x => x.id === p.id) && (await usedIds(tx, snapshots))(p.id)) throw TAKEN(p.id)
-    const cleanup = await cleanupPlan(change.drop, symbol)
+    const cleanup = await cleanupPlan(symbol, before, change, snapshots, manualKeys(await db.accounts.toArray()))
     if (inputsOf(tx, snapshots, txEdits?.value, before, next, symbol, change, cleanup) !== first.inputs) throw new SplitChanged()
     if (change.remove.length) await db.tx.bulkDelete(change.remove)
     for (const u of change.update) await db.tx.update(u.id, u.changes)
@@ -255,14 +356,11 @@ export async function saveSymbolSplit(symbol: string, wanted: SymbolSplit | null
     if (change.put.length) await db.snapshots.bulkPut(change.put)
     // cena i ustawienia znikającego waloru: bez decyzji nic ich nie używa, a zostałyby w kopii zapasowej
     if (cleanup.prices.length) await db.prices.bulkDelete(cleanup.prices.map(p => p.symbol))
-    for (const k of CLEANED) {
-      const mine = cleanup.settings.filter(c => c.setting === k)
-      if (!mine.length) continue
-      const value = { ...((await db.meta.get(k))!.value as Record<string, unknown>) }
-      for (const c of mine) { delete value[c.key]; if (c.to) value[c.to] = c.value }
-      await db.meta.put({ key: k, value })
-    }
-    if (Object.keys(after).length) await db.meta.put({ key: SPLITS_KEY, value: after }); else await db.meta.delete(SPLITS_KEY)
+    const current: Record<string, unknown> = {}
+    for (const k of CLEANED) current[k] = (await db.meta.get(k))?.value
+    for (const [k, value] of Object.entries(patched(current, cleanup.patch))) await db.meta.put({ key: k, value })
+    const saved = withGrouped(after, symbol, cleanup.grouped)
+    if (Object.keys(saved).length) await db.meta.put({ key: SPLITS_KEY, value: saved }); else await db.meta.delete(SPLITS_KEY)
   })
   return first.effect
 }

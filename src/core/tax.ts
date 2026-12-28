@@ -54,7 +54,9 @@ export interface FeeRow { key: string; date: string; account: string; label: str
   /** Wchodzi do kosztów PIT-38. */ cost: boolean; /** Decyzja użytkownika (brak = reguła domyślna). */ chosen?: boolean }
 export interface Holding { account: string; broker: string; label: string; wrapper: string; symbol: string; name?: string; quantity: number; cost: number; value: number | null; price: number | null; priceCurrency: string | null; priceAsOf: string | null; firstLot: string; gain: number | null; gainPct: number | null
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
-  fromReport?: string; category?: string
+  fromReport?: string
+  /** Raport nie podaje kosztu i nikt go nie wpisał – `cost` to tylko zastępcza wartość pozycji. */
+  costUnknown?: boolean; category?: string
   /** Koszt policzony z ceny emisyjnej obligacji (liczba × 100 zł), bo raport go nie podaje. */
   costNominal?: boolean
   /** Koszt wpisany ręcznie przez użytkownika (pozycja tylko z raportu). */

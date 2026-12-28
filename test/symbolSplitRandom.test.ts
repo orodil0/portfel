@@ -44,7 +44,7 @@ it('losowe: rozdział i natychmiastowe cofnięcie = stan sprzed; podgląd = skut
    else if(k<0.72){ const o=(await db.tx.toArray()).filter(t=>t.source==='opening'&&t.type==='BUY'); if(o.length){ const t=o[Math.floor(r()*o.length)]!; await db.tx.update(t.id!,{price:33,handEdited:true}); log.push('ręcznie '+t.extId) } }
    else if(k<0.8){ await db.snapshots.clear(); log.push('bez raportu') }
    else { const d=on?null:decision(); const p=await previewSymbolSplit('ABC',d); await saveSymbolSplit('ABC',d,p.print); on=!on; log.push(on?'ROZDZIAŁ':'COFNIĘCIE')
-    const got=JSON.stringify(await H2()), want=JSON.stringify(p.holdings.after.map(h=>[h.account,h.symbol,h.quantity,Math.round(h.cost)]).sort()); if(got!==want) bad.push(`${s} PODGLĄD ${log.join('; ')}\n ${want}\n ${got}`)
+    const got=JSON.stringify(await H2()), want=JSON.stringify(p.holdings.after.map(h=>[h.account,h.symbol,h.quantity,Math.round(h.cost!)]).sort()); if(got!==want) bad.push(`${s} PODGLĄD ${log.join('; ')}\n ${want}\n ${got}`)
     const oo=await O2(); if(new Set(oo.map(q=>q[0])).size!==oo.length||(!on&&oo.length>1)||(!on&&oo.some(q=>String(q[0]).includes('~')))) bad.push(`${s} WPISY ${log.join('; ')}\n ${JSON.stringify(oo)}`) }
    const b0=JSON.stringify([await H2(),await O2()]); await syncOpenings()
    if(k>=0.8&&JSON.stringify([await H2(),await O2()])!==b0) bad.push(`${s} SYNC PO ZMIANIE ${log.join('; ')}\n ${b0}\n ${JSON.stringify([await H2(),await O2()])}`)
@@ -67,7 +67,7 @@ it('losowe z poprawką decyzji i trzecim walorem: dowolny ciąg decyzji zakończ
     const z = (): Z => (r() < 0.3 ? null : [5 + Math.floor(r() * 30), 20 + Math.floor(r() * 200)])
     const apply = async (d: SymbolSplit | null, tag: string) => {
       const p = await previewSymbolSplit('ABC', d); await saveSymbolSplit('ABC', d, p.print); log.push(tag)
-      const got = JSON.stringify(await H2()), want = JSON.stringify(p.holdings.after.map(h => [h.account, h.symbol, h.quantity, Math.round(h.cost)]).sort())
+      const got = JSON.stringify(await H2()), want = JSON.stringify(p.holdings.after.map(h => [h.account, h.symbol, h.quantity, Math.round(h.cost!)]).sort())
       if (got !== want) bad.push(`${s} PODGLĄD ${log.join('; ')}\n ${want}\n ${got}`)
       const oo = await O2()
       if (new Set(oo.map(q => q[0])).size !== oo.length || (!d && (oo.length > 1 || oo.some(q => String(q[0]).includes('~'))))) bad.push(`${s} WPISY ${log.join('; ')}\n ${JSON.stringify(oo)}`)

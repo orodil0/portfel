@@ -27,7 +27,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     const bond = p.cost === null && p.valueCurrency === 'PLN' ? bondInfo(p.symbol) : null
     const cost = bond ? p.quantity * BOND_NOMINAL : p.cost
     if (bond) { h.costNominal = true; if (h.firstLot === s.asOf || bond.bought < h.firstLot) h.firstLot = bond.bought }
-    if (cost === null || h.gain === null) { h.gain = null; h.cost += p.value * rate } else h.cost += cost
+    if (cost === null || h.gain === null) { h.gain = null; h.costUnknown = true; h.cost += p.value * rate } else h.cost += cost
     agg.set(p.symbol, h)
   }
   return [...agg.values()].map(h => {
@@ -35,7 +35,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     const d = dates?.[costKey(h.account, h.symbol)]
     if (d) h.firstLot = d // data zakupu wpisana przez użytkownika
     const manual = costs?.[costKey(h.account, h.symbol)]
-    if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false }
+    if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       // #106: aktywo wyceniane kwotą bez wpisanej kwoty nie bierze wspólnej ceny symbolu (to cena jednej sztuki innego papieru) – zostaje bez wyceny

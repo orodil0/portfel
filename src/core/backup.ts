@@ -225,9 +225,10 @@ function isinWarnings(d: Record<string, unknown>, stored: Tx[], storedSnapshots:
     .map(c => {
       const isins = c.isins.join(' i '), price = 'Jedna zapisana cena może dotyczyć tylko jednego z tych papierów.'
       const found = partOf(c.symbol, splits)
+      const limit = c.isins.length > 2 || (!found && Object.hasOwn(splits, c.symbol)) ? ' Ekran rozdziału wydziela tylko jeden dodatkowy walor.' : ''
       if (found) return `Wydzielony walor „${found.part.name}” (rozdział ${found.split.symbol}) ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu sprawdź i popraw ten rozdział w „Więcej”.`
-      if (Object.hasOwn(splits, c.symbol)) return `Pod symbolem ${c.symbol} mimo rozdziału zostają w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz uzupełnić istniejący rozdział w „Więcej”.`
-      return `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz je rozdzielić w „Więcej”.`
+      if (Object.hasOwn(splits, c.symbol)) return `Pod symbolem ${c.symbol} mimo rozdziału zostają w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz uzupełnić istniejący rozdział w „Więcej”.${limit}`
+      return `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz je rozdzielić w „Więcej”.${limit}`
     })
 }
 
