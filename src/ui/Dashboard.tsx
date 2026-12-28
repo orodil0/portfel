@@ -221,7 +221,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
   // --- podatek i możliwa oszczędność (jak w zakładce Optymalizuj)
   const year = +today.slice(0, 4), pit = m.engine.pit38(year)
   // 14: ta sama funkcja silnika co w „Optymalizuj”; zakres zawsze wszystkie rachunki zwykłe, niezależnie od wybranego widoku
-  const save = m.engine.harvest(year, m.holdings).saving
+  const save = m.engine.harvest(year, m.holdings, today.slice(0, 10)).saving
   const taxedInView = [...m.accounts.values()].some(a => keep(a.key) && a.wrapper === 'Zwykły')
 
   // --- mapa: pole = wartość, kolor = wynik na aktywie od zakupu (albo zmiana ceny w okresie)

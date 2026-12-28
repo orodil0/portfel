@@ -11,14 +11,27 @@ const CACHE = ['fx', 'feedIndex', 'hicp:', 'feed:']
 /** Dziennik importów i pochodzenie operacji opisują przebieg importu (kolejność, chwile), nie jego wynik – sprawdza je test cofania. */
 const JOURNAL = 'importJournal'
 
-/** Stałe kursy NBP: wynik nie zależy od sieci ani od dnia uruchomienia. */
+/**
+ * Stałe kursy NBP: wynik nie zależy od sieci ani od dnia uruchomienia. Stały kurs nie pokaże jednak zmiany dnia, z którego kurs jest brany –
+ * do takich porównań IMPORT_RATES wskazuje plik JSON z prawdziwymi tabelami ({ "USD": { "2024-01-02": 3.94, … }, … }); dni bez tabeli są pomijane.
+ */
 const RATES: Record<string, number> = { EUR: 4.3, USD: 4, GBP: 5, CHF: 4.6 }
+// @ts-ignore – zmienna środowiskowa i moduł Node w teście uruchamianym ręcznie
+const TABLES_FILE: string | undefined = process.env.IMPORT_RATES
+let tables: Record<string, Record<string, number>> | undefined
 function stubNbp() {
   vi.stubGlobal('fetch', async (url: string) => {
     const m = /rates\/a\/(\w+)\/([\d-]+)\/([\d-]+)/.exec(url)
     if (!m) throw new Error('sieć wyłączona: ' + url)
     const rates: { effectiveDate: string; mid: number }[] = []
-    for (let t = Date.parse(m[2]!); t <= Date.parse(m[3]!); t += 864e5) rates.push({ effectiveDate: new Date(t).toISOString().slice(0, 10), mid: RATES[m[1]!.toUpperCase()] ?? 1 })
+    // @ts-ignore – moduł Node
+    if (TABLES_FILE && !tables) tables = JSON.parse((await import('node:fs')).readFileSync(TABLES_FILE, 'utf8'))
+    const real = tables?.[m[1]!.toUpperCase()]
+    for (let t = Date.parse(m[2]!); t <= Date.parse(m[3]!); t += 864e5) {
+      const day = new Date(t).toISOString().slice(0, 10)
+      if (!tables) rates.push({ effectiveDate: day, mid: RATES[m[1]!.toUpperCase()] ?? 1 })
+      else if (real?.[day] !== undefined) rates.push({ effectiveDate: day, mid: real[day] })
+    }
     return { ok: true, status: 200, json: async () => ({ rates }) }
   })
 }

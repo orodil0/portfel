@@ -80,7 +80,7 @@ export function TaxView({ m }: { m: Model }) {
         <div className="row"><span>Dywidendy zagraniczne – do dopłaty{p.dividendsToVerify > 0 && <span className="warn"> (niepełne: {p.dividendsToVerify} do sprawdzenia)</span>}</span><b>{zl(p.taxDividends)}</b></div>
         {p.lossToCarry > 0 && <div className="row"><span>Strata do odliczenia w kolejnych 5 latach{unc && <span className="warn"> (niepełna: po uzupełnieniu kosztu będzie większa)</span>}</span><b>{unc && '≥ '}{zl(p.lossToCarry)}</b></div>}
         {unc && p.lossToCarry === 0 && <p className="small warn" data-loss-note>Po uzupełnieniu kosztu dochód może zmienić się w stratę do odliczenia w kolejnych latach – nie wpisuj straty ani jej braku za {y} r. przed uzupełnieniem zakupu.</p>}
-        <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed transakcją, prowizje w kosztach, tylko rachunki zwykłe.
+        <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed zakupem, a przy sprzedaży przed dniem rozrachunku (od niego zależy też rok sprzedaży), prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
       <LossCard m={m} year={y} losses={losses} />
@@ -111,10 +111,11 @@ export function TaxView({ m }: { m: Model }) {
             <td data-label="Dopłata">{d.due === null ? '?' : n2(d.due)}</td></ExpandRow>)}</tbody></table></div>}
         <p className="small muted">Źródło dywidendy nie wynika z waluty wypłaty: broker może wypłacić zagraniczną dywidendę w zł. Propozycję możesz zmienić; wybór dotyczy symbolu we wszystkich latach.
           Dopłata = 19% kwoty brutto minus podatek pobrany, liczone osobno dla każdej wypłaty (dzień, walor, rachunek) – nadwyżka podatku z jednej wypłaty nie obniża dopłaty od innej, więc suma w wierszu może być wyższa niż 19% brutto minus „Pobrany”. Podatek zaksięgowany w styczniu od grudniowej dywidendy należy do roku dywidendy. Nie sprawdzam limitu odliczenia z umowy o unikaniu podwójnego opodatkowania.</p></div>}
-      <button onClick={() => downloadWithFees(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi'],
+      <button onClick={() => downloadWithFees(`pit38_${y}_sprzedaze.csv`, csvFile(['data', 'rachunek', 'symbol', 'ilosc', 'przychod_pln', 'koszt_pln', 'dochod_pln', 'sztuk_bez_zakupu', 'uwagi', 'dzien_rozrachunku', 'kurs_nbp'],
         // #160: sprzedaż bez zakupu w historii – koszt i dochód puste (nieznane), z liczbą sztuk bez zakupu i wyjaśnieniem
         sales.map(s => [isoDate(s.date), m.engine.label(s.account), s.symbol, s.quantity, n2csv(s.revenue), s.missing ? '' : n2csv(s.cost), s.missing ? '' : n2csv(s.income), s.missing ?? '',
-          s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2csv(s.cost)}` : ''])), 'text/csv')}>Pobierz zestawienie CSV</button>
+          s.missing ? `koszt nieznany: brak zakupu ${s.missing} szt. w historii; znany koszt pozostałych sztuk i prowizji ${n2csv(s.cost)}` : '',
+          s.settle ?? '', s.currency.toUpperCase() === 'PLN' ? '' : `${String(s.rate).replace('.', ',')}${s.rateOpen ? ' (wstępny)' : ''}`])), 'text/csv')}>Pobierz zestawienie CSV</button>
     </>
   )
 }

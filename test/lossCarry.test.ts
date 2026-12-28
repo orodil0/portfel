@@ -261,8 +261,8 @@ describe('strata już rozliczona w złożonym zeznaniu nie obniża podatku drugi
     const open = engine(tx, [filedLoss(2024, 8000)]), closed = engine(tx, [filedLoss(2024, 8000, { settled: { all: true } })])
     // dodatkowy dochód 10 000 zł: z otwartą stratą odliczenie 4000 zł, z rozliczoną 0
     expect([open.pit38(2026, 10000).lossDeduction, closed.pit38(2026, 10000).lossDeduction]).toEqual([4000, 0])
-    expect(open.harvest(2026, [losing])).toMatchObject({ taxBefore: 1140, taxAfter: 380 }) // dochód 6000 zł − odliczenie 4000 zł
-    expect(closed.harvest(2026, [losing])).toMatchObject({ taxBefore: 1900, taxAfter: 1140, saving: 760 })
+    expect(open.harvest(2026, [losing], '2026-06-15')).toMatchObject({ taxBefore: 1140, taxAfter: 380 }) // dochód 6000 zł − odliczenie 4000 zł
+    expect(closed.harvest(2026, [losing], '2026-06-15')).toMatchObject({ taxBefore: 1900, taxAfter: 1140, saving: 760 })
     const hist = [...result(2024, -8000), ...tx]
     expect(engine(hist, [], true).pit38(2026).lossDeduction).toBe(4000)
     expect(engine(hist, [{ year: 2024, amount: 8000, origin: 'aplikacja', settled: { all: true } }], true).pit38(2026).lossDeduction).toBe(0)

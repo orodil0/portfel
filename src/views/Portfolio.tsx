@@ -515,7 +515,7 @@ function ClosedPositions({ m, keep, hs }: { m: Model; keep: (a: string) => boole
               <td className="r">{zl(r.revenue)}</td><td className="r">{zl(r.cost)}</td>
               <td className={'r ' + (r.incomeCcy === null ? '' : sign(r.incomeCcy))}>{r.currency && r.currency !== 'PLN' ? r.incomeCcy === null ? <span className="muted small">—</span> : <>
                 {n2(r.incomeCcy)} {r.currency}
-                <details className="small"><summary title="Średni kurs NBP z dnia roboczego przed każdą sprzedażą">× kurs NBP = {zl(r.incomeAtSaleRate!)}</summary>
+                <details className="small"><summary title="Średni kurs NBP z dnia roboczego przed każdą sprzedażą (rachunki zwykłe: przed dniem rozrachunku)">× kurs NBP = {zl(r.incomeAtSaleRate!)}</summary>
                   {r.detail.map((d, i) => <div key={i} className="muted">{date(d.date)}: {qty(d.quantity)} szt. {d.incomeCcy === null ? '—' : `${n2(d.incomeCcy)} ${r.currency}`} × {d.rate.toFixed(4).replace('.', ',')}{d.incomeCcy !== null && ` = ${zl(d.incomeCcy * d.rate)}`} (PIT {zl(d.income)})</div>)}
                 </details></> : <span className="muted small">w zł</span>}</td>
               <td className={'r ' + sign(r.income)}>{zl(r.income)}<div className="small">{pct(r.incomePct)}</div>
