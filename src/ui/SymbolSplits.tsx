@@ -48,6 +48,7 @@ function settingLine(c: SettingChange, symbol: string, label: (a: string) => str
   if (c.note === 'sum') return `Dla całej pozycji zostanie zapisane: ${what} – ${value} (${c.setting === 'reportDates' ? 'najwcześniejsza z obu walorów' : 'suma obu walorów'}).`
   if (c.note === 'restore') return `Wróci wpisane przed rozdziałem: ${what} – ${value}.`
   if (c.note === 'stash') return `Wpisane dla całej pozycji przestanie obowiązywać: ${what} – ${value}. Wpisz dane osobno dla każdego waloru; „Cofnij rozdział” je przywróci.`
+  if (c.note === 'lost') return `Nie wróci kwota wpisana przed rozdziałem: ${what} – ${value}.`
   if (c.note === 'unknown') return `Całej pozycji zabraknie: ${what}. Wpisz po zapisie.`
   return `${c.to ? `Przejdzie pod ${settingAt(c.to, label)}` : 'Zostanie usunięte'}: ${what} – ${value}${'kept' in c ? ` (przy symbolu ${symbol} zostaje ${settingValue(c.kept)})` : ''}.`
 }

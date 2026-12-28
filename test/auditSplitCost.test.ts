@@ -122,3 +122,22 @@ it('trzy ISIN, wydzielony jeden: przy cofnięciu sumują się oba walory pozycji
   await save(DEC); await meta('reportCosts', { [K]: 200, [KB]: 70 }); await undo()
   expect(await holdings()).toEqual([['X|1', 'ABC', 270]])
 })
+
+it('rachunek ręczny, odpowiedź „osobny papier”: jego koszt zostaje pod oznaczeniem, pozycja przy symbolu bez zmian', async () => {
+  await account('X|1', [{ ...pos(A, 200, 180) }, { ...pos(B, 100, null), symbol: ID }])
+  await db.accounts.update('X|1', { manual: true }); await db.snapshots.update('X|1', { manual: true })
+  await meta('symbolSplits', { ABC: DEC }); await meta('reportCosts', { [KB]: 70 })
+  const e = await previewSymbolSplit('ABC', null)
+  const choices = { [e.uncertain[0]!.key]: 'own' as const }
+  await saveSymbolSplit('ABC', null, (await previewSymbolSplit('ABC', null, choices)).print, choices)
+  expect([await holdings(), await costs()]).toEqual([[['X|1', 'ABC', 180], ['X|1', ID, 70]], { [KB]: 70 }])
+})
+
+it('poprawka decyzji zmienia skład obu walorów: koszty dawnego składu przestają obowiązywać', async () => {
+  const C = 'FR0000000003'
+  await account('X|1', [pos(A, 200, null), pos(B, 100, null), pos(C, 50, null)])
+  await save({ ...DEC, parts: [{ ...DEC.parts[0]!, isins: [B, C] }] }); await meta('reportCosts', { [K]: 180, [KB]: 90 })
+  const e = await save(DEC)
+  expect(e.settings.map(c => c.value).sort()).toEqual([180, 90].sort())
+  expect([await holdings(), await costs()]).toEqual([[['X|1', 'ABC', null], ['X|1', ID, null]], {}])
+})

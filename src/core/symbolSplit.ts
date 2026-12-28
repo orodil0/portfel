@@ -395,12 +395,16 @@ export function accountPapers(account: string, symbol: string, splits: SymbolSpl
   const ops = tx.filter(t => t.account === account && t.source !== 'opening' && !!t.symbol && ids.includes(t.symbol))
   return [...new Set([...(snap ? paperSnapshots([snap], splits)[0]!.positions.map(p => p.symbol) : []), ...paperTx(ops, splits).map(t => t.symbol!)].filter(id => ids.includes(id)))].sort()
 }
-/** Walory, na które dzieli się pozycja symbolu w bieżącym raporcie rachunku (identyfikatory; bez decyzji – sam symbol). */
-export function positionPapers(snap: Snapshot, symbol: string, s: SymbolSplit | undefined): Map<string, Snapshot['positions']> {
+/**
+ * Walory, na które dzieli się pozycja symbolu w bieżącym raporcie rachunku (identyfikatory; bez decyzji – sam symbol). `stored` –
+ * czy pozycja zapisana wprost pod oznaczeniem waloru jest tym walorem (stan ręczny); w pliku z raportem to niezależny papier.
+ */
+export function positionPapers(snap: Snapshot, symbol: string, s: SymbolSplit | undefined, stored: (id: string) => boolean = () => !!snap.manual): Map<string, Snapshot['positions']> {
   const out = new Map<string, Snapshot['positions']>()
   for (const p of snap.positions) {
-    if (p.symbol !== symbol) continue
-    const id = (s && assign(s, { account: snap.account, isin: p.isin })) || symbol
+    const own = s?.parts.some(x => x.id === p.symbol) && stored(p.symbol) ? p.symbol : undefined
+    if (p.symbol !== symbol && !own) continue
+    const id = own ?? ((s && assign(s, { account: snap.account, isin: p.isin })) || symbol)
     out.set(id, [...(out.get(id) ?? []), p])
   }
   return out
