@@ -38,7 +38,7 @@ const CLEANED_LABEL: Record<(typeof CLEANED)[number], string> = { ...SETTING_LAB
  * (null = przestaje obowiązywać). `note`: 'sum' suma kosztów (data: najwcześniejsza) obu walorów, 'stash' odłożone w decyzji do
  * cofnięcia, 'restore' przywrócone z decyzji, 'lost' odłożone, które już nie wróci, 'unknown' – koszt całej pozycji będzie nieznany.
  */
-export interface SettingChange { setting: (typeof CLEANED)[number]; label: string; key: string; value: unknown; to: string | null; kept?: unknown; note?: 'sum' | 'stash' | 'restore' | 'lost' | 'unknown'; /** Przywracana kwota dotyczy innego składu – trzeba ją będzie potwierdzić. */ stale?: true }
+export interface SettingChange { setting: (typeof CLEANED)[number]; label: string; key: string; value: unknown; to: string | null; kept?: unknown; note?: 'sum' | 'stash' | 'restore' | 'lost' | 'unknown' | 'outdated'; /** Przywracana kwota dotyczy innego składu – trzeba ją będzie potwierdzić. */ stale?: true }
 /** Wszystko, co zmiana rozdziału usuwa albo zapisuje poza operacjami: jeden plan dla podglądu, modelu „po” i zapisu. */
 interface Cleanup { prices: Price[]; settings: SettingChange[]; patch: { setting: Patched; key: string; value?: unknown }[]; grouped: Record<string, Grouped> }
 /** Koszt z raportu dla pozycji waloru (obligacje detaliczne bez kosztu: nominał); null = raport go nie zna. */
@@ -130,8 +130,14 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
       if (!id || handled.has(`${k}|${key}`)) continue
       // ustawienie rachunku (koszt, data, cena) wraca pod symbol z pliku, jeśli ten nie ma własnego
       const back = key === id ? null : `${key.slice(0, -id.length)}${symbol}`
-      const to = back && !taken.has(back) && !handled.has(`${k}|${back}`) ? back : null
+      // pod symbolem leży kwota dla innego składu, a przenoszona pasuje do obecnego: wygrywa aktualna, nieaktualną podgląd wymienia
+      const account = back?.slice(0, back.lastIndexOf('§')) ?? ''
+      const snap = k === 'reportCosts' && back ? later.get(account) ?? raw.find(s => s.account === account) : undefined
+      const now = snap && compositionOf(positionPapers(snap, symbol, after[symbol], stored(account)).get(symbol) ?? [])
+      const outdated = !!(back && now && taken.has(back) && !handled.has(`${k}|${back}`) && basis[back] && !sameBasis(basis[back]!, now) && basis[key] && sameBasis(basis[key]!, now))
+      const to = back && !handled.has(`${k}|${back}`) && (outdated || !taken.has(back)) ? back : null
       if (to) taken.add(to)
+      if (outdated) change_(k, back!, values.get(k)![back!], null, 'outdated')
       settings.push({ setting: k, label: CLEANED_LABEL[k], key, value, to, ...(back && !to ? { kept: values.get(k)![back] ?? null } : {}) })
       remove(k, key)
       if (to) write(k, to, value, basis[key])
