@@ -102,7 +102,7 @@ describe('#70: wspólny odczyt historii i uzgodnienie bez sortowania w pętli', 
     // jedna historia na przeliczenie; ustawienia raz + pamięć kursów
     expect(counted.tx).toBe(1)
     expect(counted.tables).toBe(5)
-    expect(counted.meta).toBeLessThanOrEqual(13) // A13 i #68: doszło po jednym ustawieniu (decyzje o opłatach, odpowiedzi o ISIN, rozdział walorów), czytane raz
+    expect(counted.meta).toBeLessThanOrEqual(14) // #301: skład przy ręcznym koszcie; A13 i #68: doszło po jednym ustawieniu (decyzje o opłatach, odpowiedzi o ISIN, rozdział walorów), czytane raz
   }, 120_000)
 
   it('kolejność operacji w modelu zostaje taka jak w bazie; podział i transakcje z tej samej chwili liczone w kolejności txOrder', async () => {

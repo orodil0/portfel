@@ -20,7 +20,7 @@ import { TaxEngine, type DivSource, type Holding } from './core/tax'
 import { classify, type Cls } from './core/classify'
 import type { Account, Loss, Price, Snapshot, Tx } from './core/types'
 import { asTaxable } from './core/wrappers'
-import { reportHoldings } from './core/reports'
+import { reportHoldings, type CostBasis } from './core/reports'
 import { snapshotPrices } from './core/manualReport'
 import { performance } from './core/performance'
 import { isinSplitPreview, type SplitPreview } from './core/isinSplit'
@@ -103,7 +103,7 @@ export function unconverted(account: string, tx: Tx[], snapshots: Snapshot[]): U
 export { applyTxEdits, type TxEdit }
 
 /** Ustawienia, od których zależy wynik `buildModel` – zmiana któregokolwiek musi przeliczyć widok (#70). */
-export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instrumentAnswers', 'symbolSplits'] as const
+export const MODEL_SETTINGS = ['accountPrices', 'capitalFlows', 'capitalConfirmed', 'classOverrides', 'reportCosts', 'reportCostBasis', 'reportDates', 'dividendSource', 'txEdits', 'fxFallback', 'feeCost', 'instrumentAnswers', 'symbolSplits'] as const
 /** Dane wejściowe jednego przeliczenia: tabele i ustawienia z `MODEL_SETTINGS`, odczytane raz (#70). */
 export interface ModelData { tx: Tx[]; accounts: Account[]; prices: Price[]; losses: Loss[]; snapshots: Snapshot[]
   settings: Partial<Record<typeof MODEL_SETTINGS[number], unknown>> }
@@ -135,6 +135,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   const prices = paperPrices(rawPrices, rawSnapshots, splits)
   // ustawienia rachunku (koszt i data z raportu, cena rachunku) idą za walorem, gdy rachunek ma tylko wydzielony walor
   const reportCosts = paperAccountSettings(savedCosts, rawTx, rawSnapshots, splits), reportDates = paperAccountSettings(savedDates, rawTx, rawSnapshots, splits)
+  const costBasis = paperAccountSettings(setting<Record<string, CostBasis>>('reportCostBasis', {}), rawTx, rawSnapshots, splits)
   const tx = ledger(rawTx, reading), snapshots = reportView(rawSnapshots, reading)
   const cache = await getMeta<FxCache>('fx', {})
   const fallback = setting<Record<string, number>>('fxFallback', {})
@@ -181,7 +182,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-      const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates))]
+      const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates, costBasis))]
         .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
         // #68: nieprzypisane dane rozdzielonego symbolu – partie tej pozycji mogą należeć do dwóch walorów
         .map(h => (splitPending.some(u => u.account === h.account && u.symbol === storedSymbol(h.symbol, splits)) ? { ...h, ambiguous: 'lots' as const } : h))
@@ -202,7 +203,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
           const t = txIn.filter(x => x.account === account)
           const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource, false, false, feeCost)
           const reps = t.length ? [] : snapsIn.filter(x => x.account === account && accounts.has(account))
-          const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates))]
+          const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates, costBasis))]
           performance(eng, t, hs, fx, () => true, today, reps, capital, capitalConfirmed)
           return null
         } catch (ex: any) { const msg = String(ex?.message ?? ex); if (MISSING_RATE.test(msg)) return msg; throw ex }
@@ -290,7 +291,7 @@ export async function readLedger(): Promise<{ tx: Tx[]; snapshots: Snapshot[]; r
 /** Dane, których dotyczy zmiana symbolu aktywa kwotowego (#106 B): stany, operacje i ustawienia z kluczem symbolu. */
 async function assetData(): Promise<AssetData> {
   const meta: AssetMeta = {}
-  for (const k of [...ACCOUNT_KEYED, ...SYMBOL_KEYED]) { const v = (await db.meta.get(k))?.value; if (v && typeof v === 'object') meta[k] = v as Record<string, unknown> }
+  for (const k of [...ACCOUNT_KEYED, ...SYMBOL_KEYED, 'reportCostBasis'] as const) { const v = (await db.meta.get(k))?.value; if (v && typeof v === 'object') meta[k] = v as Record<string, unknown> }
   return { snapshots: await db.snapshots.toArray(), tx: await db.tx.toArray(), meta }
 }
 async function writeAssetChanges(ch: AssetChanges) {

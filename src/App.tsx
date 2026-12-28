@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { db, getMeta } from './db'
 import { cleanupTrials } from './restore'
+import { ensureCostBasis } from './costBasis'
 import { BackupOutcome, BackupReminder, usePersist } from './ui/Backup'
 import { buildModel, modelInputs, syncOpenings, useLive, type Model } from './model'
 import { n2, qty, date } from './fmt'
@@ -131,7 +132,7 @@ export default function App() {
   // raz na sesję: bieżące ceny pozycji z dziennego pliku notowań
   useQuotes(model ? [...new Set(model.holdings.map(h => h.symbol))] : null)
   // bilans otwarcia uzgadniany z raportem na chwilę raportu po każdej zmianie danych (bez podwajania po imporcie historii)
-  useEffect(() => { if (model) syncOpenings().catch(e => setErr(String(e))) }, [model])
+  useEffect(() => { if (model) syncOpenings().then(ensureCostBasis).catch(e => setErr(String(e))) }, [model])
 
   // moduł dodatkowy (jeśli jest): dostaje każde przeliczenie; bez modułu to wywołanie nic nie robi
   useExtHost(model, () => setTab('dane'))

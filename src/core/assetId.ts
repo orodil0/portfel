@@ -33,7 +33,7 @@ const SEP = '§'
 export const ACCOUNT_KEYED = ['reportCosts', 'reportDates', 'accountPrices'] as const
 /** Ustawienia z kluczem „symbol” wspólnym dla rachunków – kopiujemy, żeby papier o tym samym symbolu zachował swoje. */
 export const SYMBOL_KEYED = ['classOverrides', 'okiOverrides'] as const
-export type AssetMeta = Partial<Record<(typeof ACCOUNT_KEYED)[number] | (typeof SYMBOL_KEYED)[number], Record<string, unknown>>>
+export type AssetMeta = Partial<Record<(typeof ACCOUNT_KEYED)[number] | (typeof SYMBOL_KEYED)[number] | 'reportCostBasis', Record<string, unknown>>>
 
 /** Operacja pokazywana w podglądzie i w kontroli wykonanych nadań. */
 export interface AssetOp { id: number; date: string; type: Tx['type']; isin?: string; source: Tx['source']; quantity: number }
@@ -122,6 +122,8 @@ export function renameAssets(data: AssetData, renames: AssetRename[]): AssetChan
       if (!recorded(k) || !data.meta[k] || !(from in (meta[k] ?? data.meta[k]!))) continue
       const m = touch(k)
       m[to] = m[from]; delete m[from]; keys.push(k)
+      // #301: skład, którego dotyczy koszt, idzie razem z kosztem
+      if (k === 'reportCosts' && data.meta.reportCostBasis) { const b = touch('reportCostBasis'); if (from in b) { b[to] = b[from]; delete b[from] } else delete b[to] }
     }
     for (const t of moved) tx.push({ id: t.id!, changes: { symbol: r.to, ...(t.extId === openingId(r.account, r.from) ? { extId: openingId(r.account, r.to) } : {}) } })
     // ustawienia wspólne dla symbolu: w przód kopiujemy (papier o tym symbolu zachowuje swoje), przy cofnięciu usuwamy kopię spod identyfikatora

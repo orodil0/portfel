@@ -12,7 +12,7 @@ import { JOURNAL_KEY, validJournal } from './importJournal'
 import { INSTRUMENTS_KEY, instrumentFacts, validInstruments, type Instruments } from './instruments'
 import { symbolConflicts } from './identity'
 import { ledger, reports } from './ledger'
-import { SPLITS_KEY, collisionText, collisions, uncertainEntries, uncertainText, partOf, splitFacts, validSplits, type SymbolSplits } from './symbolSplit'
+import { SPLITS_KEY, collisionText, collisions, uncertainEntries, uncertainText, partOf, splitFacts, validBasis, validSplits, type SymbolSplits } from './symbolSplit'
 import { ANSWERS_KEY, separatedIsins, validAnswers, type IsinAnswers } from './isinQuestions'
 import type { Snapshot, Tx } from './types'
 
@@ -56,6 +56,7 @@ export const SETTINGS: Record<string, (v: unknown) => boolean> = {
   fxFallback: mapOf(x => typeof x === 'number' && x > 0),
   /** Koszt zakupu wpisany ręcznie dla pozycji znanych tylko z raportu (klucz rachunek§symbol, zł łącznie). */
   reportCosts: mapOf(x => typeof x === 'number' && x >= 0),
+  reportCostBasis: mapOf(validBasis),
   /** #68: cena przypisana do rachunku dla symbolu o sprzecznej tożsamości (rachunek§symbol → cena, waluta, data). */
   accountPrices: mapOf(x => isObj(x) && typeof (x as any).price === 'number' && (x as any).price > 0 && typeof (x as any).currency === 'string' && typeof (x as any).asOf === 'string'),
   /** Ostrzeżenia o możliwym podziale akcji odrzucone przez użytkownika (rachunek§symbol§data). */
@@ -135,7 +136,7 @@ export const LOCAL_KEYS = ['accepted', 'bondsApart', 'layout', 'amountIdUndo', '
 export const SETTING_LABEL: Record<string, string> = {
   pitRate: 'stawka podatku do IKZE', jdg: 'działalność (JDG)', okiOverrides: 'kwalifikacja OKI', dividendSource: 'źródło dywidend (kraj)', feeCost: 'opłaty w kosztach podatkowych', wrapperFlows: 'przelewy i zwroty na IKE/IKZE', retireYears: 'lata do emerytury', okiRefRate: 'stopa referencyjna NBP (symulacja OKI)',
   classOverrides: 'ręczne klasyfikacje', fxFallback: 'kursy zapasowe', settingsUnconfirmed: 'ustawienia do sprawdzenia',
-  columnAliases: 'mapowanie kolumn importu', manualMappings: 'zapamiętane schematy ręcznego mapowania', reportCosts: 'ręczne koszty pozycji z raportu', reportDates: 'daty zakupu pozycji z raportu',
+  columnAliases: 'mapowanie kolumn importu', manualMappings: 'zapamiętane schematy ręcznego mapowania', reportCosts: 'ręczne koszty pozycji z raportu', reportCostBasis: 'skład pozycji przy ręcznym koszcie', reportDates: 'daty zakupu pozycji z raportu',
   txEdits: 'korekty wpisów z importu', importLinks: 'pliki dopisane do innych rachunków', importUndone: 'cofnięte dopisania plików', accountPrices: 'ceny przypisane do rachunku', splitDismissed: 'odrzucone ostrzeżenia o podziale akcji', badQuotes: 'kursy oznaczone jako błędne', jumpOk: 'potwierdzone nagłe skoki kursu', signOk: 'potwierdzone znaki kwot (wpłaty, wypłaty, opłaty)', capitalFlows: 'wpłaty na rachunki bez historii operacji', capitalConfirmed: 'potwierdzona kompletność wpłat', importChoices: 'decyzje przy imporcie na inny rachunek', accountAliases: 'rachunki z plików dopisywane do istniejących', wrapperPaid: 'ręczne wpłaty IKE/IKZE/OKI',
 }
 
