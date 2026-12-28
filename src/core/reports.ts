@@ -8,7 +8,7 @@ import type { Holding, TaxEngine } from './tax'
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
 /** #301: skład pozycji, którego dotyczy ręczny koszt: liczba sztuk łącznie i na ISIN. Wycena do niego nie należy. */
-export interface CostBasis { quantity: number; isins: Record<string, number> }
+export interface CostBasis { quantity: number; isins: Record<string, number>; /** użytkownik wpisał albo potwierdził kwotę (skład dopisany przez aplikację tego nie ma) */ checked?: boolean }
 export function compositionOf(positions: { quantity: number; isin?: string }[]): CostBasis {
   const out: CostBasis = { quantity: 0, isins: {} }
   for (const p of positions) {
@@ -56,7 +56,7 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     const of = bases?.[costKey(h.account, h.symbol)]
     // #301: inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
     if (manual !== undefined && (h.gain === null || h.costNominal) && of && !sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) h.costStale = manual
-    else if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
+    else if (manual !== undefined && (h.gain === null || h.costNominal)) { if (of && !of.checked) h.costUnchecked = true; h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       // #106: aktywo wyceniane kwotą bez wpisanej kwoty nie bierze wspólnej ceny symbolu (to cena jednej sztuki innego papieru) – zostaje bez wyceny

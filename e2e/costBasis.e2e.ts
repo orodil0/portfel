@@ -10,6 +10,13 @@ for (const [name, viewport] of [['telefon', { width: 390, height: 844 }], ['komp
     test('starszy koszt dostaje skład, po zmianie liczby sztuk prosi o potwierdzenie', async ({ page }) => {
       await start(page, { accounts: [account], snapshots: [report(1)], meta: [{ key: 'reportCosts', value: { 'DOM|1§ALFA': 250 } }] })
       await expect.poll(async () => (await meta(page, 'reportCostBasis'))?.['DOM|1§ALFA']?.quantity).toBe(1)
+      // koszt sprzed kontroli: zysk liczony, ale oznaczony do sprawdzenia
+      const old = page.locator('#brakujacy-koszt [data-cost-unchecked="ALFA"]')
+      await expect(old).toContainText('za 1 szt.')
+      await expect(page.locator('#brakujacy-koszt h3')).toHaveText('Koszty do sprawdzenia (1)')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await old.getByRole('button', { name: 'Potwierdź' }).click()
+      await expect(old).toHaveCount(0)
       await seed(page, { snapshots: [report(2)] })
       const box = page.locator('#brakujacy-koszt')
       await expect(box.locator('[data-cost-stale="ALFA"]')).toContainText('nie jest liczona')

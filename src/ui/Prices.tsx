@@ -192,6 +192,7 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
   const [mode, setMode] = useState<Record<string, 'total' | 'unit'>>({})
   const [err, setErr] = useState<string | null>(null)
   if (!rows.length && !manual.length) return null
+  const unchecked = manual.filter(h => h.costUnchecked)
   const k = (h: Holding) => costKey(h.account, h.symbol)
   const save = async (h: Holding) => {
     const v = num(val[k(h)] ?? '')
@@ -201,7 +202,7 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
   }
   const taxable = rows.some(h => h.wrapper === 'Zwykły')
   return (
-    <div className="card warn" id="brakujacy-koszt"><h3>Brak kosztu zakupu ({rows.length})</h3>
+    <div className="card warn" id="brakujacy-koszt"><h3>{!rows.length && unchecked.length ? `Koszty do sprawdzenia (${unchecked.length})` : `Brak kosztu zakupu (${rows.length})`}</h3>
       {rows.length > 0 && <>
         <p className="small">Te pozycje znamy tylko z raportu brokera – jest ilość i wycena, ale nie cena zakupu, więc nie da się policzyć zysku. Wpisz koszt łączny (z prowizjami) albo średnią cenę za sztukę w zł. Gdy kupowałeś po różnych cenach, średnia ważona = łączny koszt ÷ liczba sztuk.</p>
         {taxable && <p className="small">Na rachunku zwykłym do podatku lepiej dodać same zakupy (Transakcje › Dodaj) – z datą i ceną każdego zakupu. Koszt wpisany tutaj służy tylko do pokazania zysku.</p>}
@@ -222,6 +223,15 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
           <button onClick={() => saveReportCost(h.account, h.symbol, h.costStale!)}>Nadal {zl(h.costStale!)} – potwierdzam</button></p>)}
         {err && <p className="small">⚠ {err}</p>}
       </>}
+      {unchecked.length > 0 && <div id="niesprawdzone-koszty">
+        <p className="small">Te kwoty wpisano, zanim aplikacja zaczęła pilnować, ilu sztuk dotyczą. Zysk jest z nich liczony jak dotąd. Sprawdź, czy każda to koszt wszystkich obecnych sztuk, i potwierdź ją albo wpisz nową.</p>
+        {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.</span>
+          <span><button onClick={() => saveReportCost(h.account, h.symbol, h.cost)}>Potwierdź</button>{' '}
+            <input type="text" inputMode="decimal" aria-label={`Nowy koszt ${symLabel(h.symbol)}`} placeholder="nowa kwota" value={val[k(h)] ?? ''}
+              onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 110 }} />{' '}
+            <button onClick={() => save(h)}>Zapisz nową</button></span></div>)}
+        {!rows.length && err && <p className="small">⚠ {err}</p>}
+      </div>}
       {manual.length > 0 && <details className="small"><summary>Koszty wpisane ręcznie ({manual.length})</summary>
         {manual.map(h => <div key={k(h)} className="row"><span>{symLabel(h.symbol)} · {h.label}: {zl(h.cost)}</span><button onClick={() => saveReportCost(h.account, h.symbol, null)}>Usuń</button></div>)}
       </details>}

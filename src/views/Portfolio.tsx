@@ -315,7 +315,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
         <tbody>
           {shownRows.map(a => { const h = a.parts[0]; const group = a.symbols.length > 1 || a.name !== symLabel(h.symbol); return (
             <ExpandRow key={a.key} data-walor={a.name} className={a.key === editing ? 'sel' : undefined} name={<>{a.name} · {zl(a.value)}</>}
-              summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
+              summary={<>{a.labels.join(', ')} · {a.gain === null ? (a.parts.some(x => x.value === null) ? 'brak ceny · uzupełnij' : 'koszt nieznany · uzupełnij') : <><span className={sign(a.gain)}>{zlSigned(a.gain)}{a.gainPct === null ? ' (koszt 0 zł)' : ` (${pct(a.gainPct)})`}</span> {MEASURES.unrealized.toLowerCase()}{a.parts.some(x => x.costUnchecked) && ' · koszt niesprawdzony'}{a.parts.every(isBond) && a.annualPct !== null && `, śr. ${pct(a.annualPct)}/rok`}</>}</>}
               desk={<><b>{a.name}</b>{h.fromReport && <div className="muted small">z raportu {date(h.fromReport)}</div>}
                 <div><button className="small" onClick={e => pick(a.key, e)} title="Zakupy: daty, jednostki, ceny">Popraw</button></div></>}>
               <td className="small l" data-label="Rachunek">{a.labels.join(', ')} · {h.wrapper}</td>
@@ -323,7 +323,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
               <td className="r" data-label="Kurs">{group || h.price === null ? <span className="muted small">{h.price === null ? 'brak' : '—'}</span> : <>{n2(h.price)} {h.priceCurrency ?? ''}
                 {h.priceAsOf && <div className="muted small" title="Data ceny użytej do wyceny">{date(h.priceAsOf)}</div>}</>}</td>
               <td className="r" data-label="Koszt">{a.gain === null && h.fromReport ? '—' : zl(a.cost)}</td><td className="r" data-label="Wartość">{zl(a.value)}</td><td className="r" data-col="udzial" data-label="Udział w portfelu">{share(a.value)}</td>
-              <td className={'r ' + sign(a.gain)} data-label={MEASURES.unrealized}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}</>}</td>
+              <td className={'r ' + sign(a.gain)} data-label={MEASURES.unrealized}>{a.gain === null ? <span className="muted small">{a.parts.some(x => x.value === null) ? <a href="#brakujace-ceny">brak ceny – uzupełnij</a> : <a href="#brakujacy-koszt">koszt nieznany – uzupełnij</a>}</span> : <>{zl(a.gain)}{a.parts.some(x => x.costNominal) && <div className="small muted">koszt: liczba × 100 zł</div>}{a.parts.some(x => x.costUnchecked) && <div className="small muted" data-unchecked-mark>koszt niesprawdzony – <a href="#brakujacy-koszt">sprawdź</a></div>}</>}</td>
               <td className={'r ' + sign(a.gain)} data-col="zysk-pc" data-label="Zysk %">{a.gain === null ? <span className="muted">—</span> : <>{a.gainPct === null && !(a.cost > 0) ? <span className="muted" data-no-cost title="koszt 0 zł (przydział lub wydzielenie)">— <span className="small">koszt 0 zł</span></span> : pct(a.gainPct)}{a.parts.every(isBond) && a.annualPct !== null && <div className="small">śr. {pct(a.annualPct)}/rok</div>}</>}</td>
               {(() => { const b = back.get(a.key)!; return <td className="r" data-col="zwrot-dywidendy" data-label="Dywidendy do kosztu">{b.pct === null || Math.abs(b.net) < 0.005 ? <span className="muted">—</span>
                 : <>{pc1(b.pct)}<div className="muted small">{b.mixed ? 'w tym wypłaty z dnia sprzedaży lub wcześniejsze · ' : b.pct >= 100 ? 'dywidendy ≥ koszt · ' : ''}{zl(b.net)}</div></>}</td> })()}
@@ -449,7 +449,7 @@ function ReportPositionEdit({ h }: { h: Holding }) {
     const k = costKey(h.account, h.symbol)
     const dates = await getMeta<Record<string, string>>('reportDates', {})
     await setMeta('reportDates', { ...dates, [k]: v.date })
-    const c = numIn(v.cost)
+    const c = v.cost === init.cost ? null : numIn(v.cost) // sama zmiana daty nie potwierdza kwoty
     if (c !== null && c >= 0) await saveReportCost(h.account, h.symbol, c)
   }
   const reset = async () => {
