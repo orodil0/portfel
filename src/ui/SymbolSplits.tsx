@@ -2,27 +2,28 @@
 import { useState } from 'react'
 import { db, getMeta } from '../db'
 import { useLive, type Model } from '../model'
-import { previewSymbolSplit, saveSymbolSplit, readSplits, type SplitEffect, type SymbolSplit } from '../symbolSplits'
-import { opKey, partId } from '../core/symbolSplit'
+import { freePartId, previewSymbolSplit, saveSymbolSplit, readSplits, type SplitEffect, type SymbolSplit } from '../symbolSplits'
+import { collisions, collisionText, opKey } from '../core/symbolSplit'
 import { INSTRUMENTS_KEY, validIsin, type Instruments } from '../core/instruments'
 import { symLabel, isAssetId } from '../core/assetId'
-import { fileSymbol, isPartId } from '../core/paperId'
+import { fileSymbol } from '../core/paperId'
 import { TX_PL, type Snapshot, type Tx } from '../core/types'
 import { date, n2, qty, zl } from '../fmt'
 
 type Choice = 'none' | 'keep' | 'part'
 const norm = (s: string | undefined) => (s ?? '').trim().toUpperCase()
 const load = async () => {
-  const [tx, snapshots, splits, instruments] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), readSplits(), getMeta<Instruments>(INSTRUMENTS_KEY, {})])
-  return { tx, snapshots, splits, instruments }
+  const [tx, snapshots, splits, instruments, accounts] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), readSplits(), getMeta<Instruments>(INSTRUMENTS_KEY, {}), db.accounts.toArray()])
+  return { tx, snapshots, splits, instruments, accounts }
 }
 type Data = Awaited<ReturnType<typeof load>>
 
 const positionsOf = (snapshots: Snapshot[]) => snapshots.flatMap(s => s.positions.map(p => ({ account: s.account, p })))
 /** Symbole, które można rozdzielić: papiery z operacji i raportów, bez aktywów kwotowych i bez już rozdzielonych. */
 function symbolsOf(d: Data) {
+  const parts = new Set(Object.values(d.splits).flatMap(s => s.parts.map(p => p.id)))
   const all = [...d.tx.filter(t => t.type === 'BUY' || t.type === 'SELL').map(t => t.symbol), ...positionsOf(d.snapshots).map(x => x.p.symbol)]
-  return [...new Set(all.filter((s): s is string => !!s && !isAssetId(s) && !isPartId(s) && !d.splits[s]))].sort()
+  return [...new Set(all.filter((s): s is string => !!s && !isAssetId(s) && !parts.has(s) && !d.splits[s]))].sort()
 }
 
 /** Co dane mówią o symbolu: numery ISIN, operacje i rachunki, na których coś nie ma ISIN. */
@@ -49,7 +50,7 @@ function Effect({ e, label }: { e: SplitEffect; label: (a: string) => string }) 
     {keys.length === 0 ? <p>Brak otwartych pozycji – zmienia się tylko historia.</p> : <div className="scroll"><table className="t small">
       <thead><tr><th className="l">Pozycja</th><th>Sztuki</th><th>Koszt</th></tr></thead>
       <tbody>{keys.map(k => { const [account, symbol] = k.split('\n') as [string, string], b = at(e.holdings.before, k), a = at(e.holdings.after, k); return <tr key={k}>
-        <td className="l"><b>{symLabel(symbol)}</b>{a?.name && isPartId(symbol) && !symLabel(symbol).includes(a.name) ? ` · ${a.name}` : ''}<div className="muted">{label(account)}</div></td>
+        <td className="l"><b>{symbol === e.symbol ? symbol : `${e.symbol} · ${a?.name ?? b?.name ?? symLabel(symbol)}`}</b><div className="muted">{label(account)}</div></td>
         {pair(b ? qty(b.quantity) : '—', a ? qty(a.quantity) : '—')}{pair(b ? zl(b.cost) : '—', a ? zl(a.cost) : '—')}</tr> })}</tbody></table></div>}
     {e.years.length === 0 ? <p>Dochód ze sprzedaży i podatek się nie zmieniają.</p> : <div className="scroll"><table className="t small">
       <thead><tr><th className="l">Rok</th><th>Dochód</th><th>Podatek</th></tr></thead>
@@ -79,15 +80,15 @@ function Editor({ d, symbol, label, onClose }: { d: Data; symbol: string; label:
   const changed = <T,>(set: (v: T) => void) => (v: T) => { set(v); setShown(null); setErr(null) }
 
   const used = mine.length > 0 || Object.values(accounts).includes('part') || Object.values(picked).includes('part')
-  const build = (): SymbolSplit => {
+  const build = async (): Promise<SymbolSplit> => {
     // identyfikator raz nadany zostaje – od niego zależą ceny i ustawienia drugiego waloru
-    const id = part?.id ?? partId(symbol, mine[0] ?? '2')
+    const id = part?.id ?? await freePartId(symbol, mine[0] ?? '2')
     const map = (m: Record<string, Choice>) => Object.fromEntries(Object.entries(m).filter(([, v]) => v !== 'none').map(([k, v]) => [k, v === 'part' ? id : '']))
     return { ...old, symbol, parts: [{ id, name: name.trim(), isins: mine, ...(quote.trim() ? { quote: quote.trim().toUpperCase() } : {}) }, ...(old?.parts.slice(1) ?? [])],
       accounts: map(accounts), ops: map(picked), at: new Date().toISOString() }
   }
   const run = async (f: () => Promise<void>) => { setBusy(true); setErr(null); try { await f() } catch (e) { setShown(null); setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) } }
-  const preview = () => run(async () => { const next = build(); setShown({ next, effect: await previewSymbolSplit(symbol, next) }) })
+  const preview = () => run(async () => { const next = await build(); setShown({ next, effect: await previewSymbolSplit(symbol, next) }) })
   const save = () => run(async () => { await saveSymbolSplit(symbol, shown!.next, shown!.effect.print); onClose() })
   const select = (value: Choice, set: (v: Choice) => void, aria: string, none: string) => <select aria-label={aria} value={value} onChange={e => set(e.target.value as Choice)}>
     <option value="none">{none}</option><option value="keep">przy symbolu {symbol}</option><option value="part">drugi walor</option></select>
@@ -138,11 +139,13 @@ export function SymbolSplitCard({ m }: { m: Model }) {
   const symbols = symbolsOf(data)
   if (!done.length && !symbols.length) return null
   const close = () => setOpen(null)
+  const clash = collisions(data.tx, data.snapshots, new Set(data.accounts.filter(a => a.manual).map(a => a.key)), data.splits)
   return (
     <div className={`card small${m.splitPending.length ? ' warn' : ''}`} id="rozdzial-walorow"><h3>Dwa walory pod jednym symbolem</h3>
       {done.map(s => <div key={s} data-split={s}>
         <div className="row"><span><b>{s}</b>: rozdzielony · drugi walor: {data.splits[s]!.parts.map(p => p.name).join(', ')}</span>
           <span><button onClick={() => setOpen({ symbol: s })}>Popraw</button>{' '}<button onClick={() => setOpen({ symbol: s, undo: true })}>Cofnij rozdział</button></span></div>
+        {clash.filter(c => c.symbol === s).map(c => <p key={c.id} className="warn">⚠ {collisionText(c)}</p>)}
         {m.splitPending.filter(u => u.symbol === s).map(u => <p key={u.account}>⚠ {label(u.account)}: do przypisania {u.ops.length} operacji i {u.positions} pozycji z raportu. Do tego czasu wynik jest niepewny.</p>)}
       </div>)}
       {found.map(s => <div key={s} className="row"><span><b>{symLabel(fileSymbol(s))}</b>: dwa numery ISIN</span><button onClick={() => setOpen({ symbol: s })}>Rozdziel</button></div>)}

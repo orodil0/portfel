@@ -229,6 +229,7 @@ export function RestorePreview({ r, onClose }: { r: Restore; onClose: (notes?: s
         <label className="check small"><input type="radio" checked={miss === 'clear'} onChange={() => setMiss('clear')} /> usuń je (urządzenie = dokładnie kopia)</label>
         <label className="check small"><input type="radio" checked={miss === 'keep'} onChange={() => setMiss('keep')} /> zostaw lokalne (uwaga: mogą dotyczyć innych transakcji)</label>
       </>}
+      {c.warnings.length > 0 && <div className="small" id="uwagi-o-danych">{c.warnings.map((x, i) => <p key={i}>⚠ {x}</p>)}</div>}
       {c.repaired.length > 0 && <div className="small" id="naprawione-ustawienia">⚠ <b>Ustawienia z błędną wartością w kopii:</b>{c.repaired.map((x, i) => <div key={i}>{x}.</div>)}Reszta kopii zostanie przywrócona normalnie.</div>}
       {keptMissing.length > 0 && <p className="small" id="sekcje-zostaja">Kopia powstała przed dodaniem sekcji: {keptMissing.map(t => `${TABLE_LABEL[t]} (${local[t]} na urządzeniu)`).join(', ')}. Te wpisy zostaną na urządzeniu bez zmian.</p>}
       {c.orphanEdits.length > 0 && <div className="small" id="osierocone-korekty">

@@ -3,6 +3,7 @@
  * i zapisuje szkic w jednej transakcji albo wcale (#8, #72). Moduły domów oddają tylko szkic (`Draft`) i nie sięgają do bazy.
  * Kod nie rozróżnia domów po nazwie: cechy szczególne opisuje szkic.
  */
+import { PART_MARK, SPLITS_KEY, paperNames, type SymbolSplits } from '../core/symbolSplit'
 import { db, getMeta, setMeta } from '../db'
 import type { ImportProblem, Tx } from '../core/types'
 import { atomic, ensureAccount, assertNotArchived, recordIssues, saveSnapshot, putPrice, openingInTx } from './store'
@@ -86,6 +87,13 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
   let overlapSkipped = 0, journal: Watch | undefined, jid = ''
   await atomic(async () => {
     await route.verify?.()
+    // #295: symbol z pliku równy oznaczeniu wydzielonego waloru zlałby dwa papiery w jeden – zatrzymujemy przed zapisem
+    const marked = [...rows.map(r => r.tx.symbol), ...(draft.snapshot?.positions ?? []).map(p => p.symbol), ...(draft.prices ?? []).map(p => p.symbol)].filter((s): s is string => !!s && s.includes(PART_MARK))
+    if (marked.length) {
+      const parts = new Map(paperNames(await getMeta<SymbolSplits>(SPLITS_KEY, {})))
+      const hit = marked.find(s => parts.has(s))
+      if (hit) throw new Error(`Plik zawiera symbol ${hit}, taki sam jak wewnętrzne oznaczenie waloru „${parts.get(hit)}” z rozdziału. Nic nie zapisano. Cofnij ten rozdział (Więcej → Ceny), wczytaj plik i rozdziel walory od nowa.`)
+    }
     // dziennik importów: od tej chwili każdy zapis tej transakcji jest notowany ze stanem sprzed zmiany
     jid = await nextId()
     journal = watch()

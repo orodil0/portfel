@@ -56,6 +56,23 @@ const own = <T,>(o: Record<string, T>, k: string): T | undefined => (Object.prot
 
 /** Klucz operacji w decyzji: identyfikator importu, a dla wpisów bez niego numer wiersza. */
 export const opKey = (t: Pick<Tx, 'extId' | 'id'>) => t.extId ?? (t.id === undefined ? '' : `#${t.id}`)
+/** Wpisy dodane w aplikacji; pozostałe pochodzą z plików i zachowują swój symbol. */
+export const addedInApp = (t: Pick<Tx, 'source'>) => t.source === 'manual' || t.source === 'opening'
+/** Symbole, które podają dane z plików: operacje i pozycje raportów (także poprzednich). Stany rachunków ręcznych (`manual`) pomijamy. */
+export function fileSymbols(tx: Tx[], snapshots: Snapshot[], manual: Set<string>): Set<string> {
+  const out = new Set<string>()
+  for (const t of tx) if (t.symbol && !addedInApp(t)) out.add(t.symbol)
+  for (const top of snapshots) if (!manual.has(top.account)) for (let s: Snapshot | undefined = top; s; s = s.previous) for (const p of s.positions) out.add(p.symbol)
+  return out
+}
+/** Identyfikatory wydzielonych walorów, które w danych z plików oznaczają zarazem niezależny papier o tym samym symbolu. */
+export function collisions(tx: Tx[], snapshots: Snapshot[], manual: Set<string>, splits: SymbolSplits): { symbol: string; id: string; name: string }[] {
+  const parts = Object.values(splits).flatMap(s => s.parts.map(p => ({ symbol: s.symbol, id: p.id, name: p.name })))
+  if (!parts.length) return []
+  const used = fileSymbols(tx, snapshots, manual)
+  return parts.filter(p => used.has(p.id))
+}
+export const collisionText = (c: { symbol: string; id: string; name: string }) => `Symbol ${c.id} z Twoich plików jest taki sam jak wewnętrzne oznaczenie waloru „${c.name}” z rozdziału ${c.symbol}. Dopóki rozdział trwa, oba są liczone razem. „Cofnij rozdział” zostawia operacje z plików pod ich symbolem.`
 /** Identyfikator wydzielonego waloru: symbol i wyróżnik (zwykle ISIN). */
 export const partId = (symbol: string, mark: string) => `${symbol}${PART_MARK}${mark}`
 /** Symbol, pod którym walor jest zapisany w bazie (dla identyfikatora wydzielonego waloru – symbol z pliku). */
