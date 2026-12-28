@@ -2,8 +2,8 @@
 import { useState } from 'react'
 import { db, getMeta } from '../db'
 import { useLive, type Model } from '../model'
-import { freePartId, previewSymbolSplit, saveSymbolSplit, readSplits, type Choices, type SplitEffect, type SymbolSplit } from '../symbolSplits'
-import { collisions, collisionText, opKey } from '../core/symbolSplit'
+import { confirmCosts, freePartId, previewSymbolSplit, saveSymbolSplit, readSplits, type Choices, type SettingChange, type SplitEffect, type SymbolSplit } from '../symbolSplits'
+import { collisions, collisionText, costsToCheck, opKey } from '../core/symbolSplit'
 import { INSTRUMENTS_KEY, validIsin, type Instruments } from '../core/instruments'
 import { symLabel, isAssetId } from '../core/assetId'
 import { fileSymbol } from '../core/paperId'
@@ -14,7 +14,8 @@ type Choice = 'none' | 'keep' | 'part'
 const norm = (s: string | undefined) => (s ?? '').trim().toUpperCase()
 const load = async () => {
   const [tx, snapshots, splits, instruments, accounts] = await Promise.all([db.tx.toArray(), db.snapshots.toArray(), readSplits(), getMeta<Instruments>(INSTRUMENTS_KEY, {}), db.accounts.toArray()])
-  return { tx, snapshots, splits, instruments, accounts }
+  const [costs, dates] = await Promise.all(['reportCosts', 'reportDates'].map(k => getMeta<Record<string, unknown>>(k, {})))
+  return { tx, snapshots, splits, instruments, accounts, costs: costs!, dates: dates! }
 }
 type Data = Awaited<ReturnType<typeof load>>
 
@@ -42,6 +43,15 @@ const settingAt = (key: string, label: (a: string) => string) => key.includes('�
 const settingValue = (v: unknown): string => v === null || v === undefined ? 'brak' : typeof v === 'number' ? n2(v) : typeof v !== 'object' ? String(v)
   : 'price' in v ? `${n2((v as { price: number }).price)} ${(v as { currency?: string }).currency ?? ''}`.trim() : Object.values(v).filter(x => typeof x !== 'object').join(', ')
 
+function settingLine(c: SettingChange, symbol: string, label: (a: string) => string): string {
+  const what = `${c.label} ${settingAt(c.key, label)}`, value = c.setting === 'reportDates' && typeof c.value === 'string' ? date(c.value) : settingValue(c.value)
+  if (c.note === 'sum') return `Dla całej pozycji zostanie zapisane: ${what} – ${value} (${c.setting === 'reportDates' ? 'najwcześniejsza z obu walorów' : 'suma obu walorów'}).`
+  if (c.note === 'restore') return `Wróci wpisane przed rozdziałem: ${what} – ${value}.`
+  if (c.note === 'stash') return `Wpisane dla całej pozycji przestanie obowiązywać: ${what} – ${value}. Wpisz dane osobno dla każdego waloru; „Cofnij rozdział” je przywróci.`
+  if (c.note === 'unknown') return `Całej pozycji zabraknie: ${what}. Wpisz po zapisie.`
+  return `${c.to ? `Przejdzie pod ${settingAt(c.to, label)}` : 'Zostanie usunięte'}: ${what} – ${value}${'kept' in c ? ` (przy symbolu ${symbol} zostaje ${settingValue(c.kept)})` : ''}.`
+}
+
 const pair = (before: string, after: string) => <td className="r" style={{ whiteSpace: 'nowrap' }}><div className="muted">{before}</div><b>{after}</b></td>
 
 function Effect({ e, label, onChoice }: { e: SplitEffect; label: (a: string) => string; onChoice?: (key: string, v: 'part' | 'own') => void }) {
@@ -55,7 +65,7 @@ function Effect({ e, label, onChoice }: { e: SplitEffect; label: (a: string) => 
       <thead><tr><th className="l">Pozycja</th><th>Sztuki</th><th>Koszt</th></tr></thead>
       <tbody>{keys.map(k => { const [account, symbol] = k.split('\n') as [string, string], b = at(e.holdings.before, k), a = at(e.holdings.after, k); return <tr key={k}>
         <td className="l"><b>{symbol === e.symbol ? symbol : `${e.symbol} · ${a?.name ?? b?.name ?? symLabel(symbol)}`}</b><div className="muted">{label(account)}</div></td>
-        {pair(b ? qty(b.quantity) : '—', a ? qty(a.quantity) : '—')}{pair(b ? zl(b.cost) : '—', a ? zl(a.cost) : '—')}</tr> })}</tbody></table></div>}
+        {pair(b ? qty(b.quantity) : '—', a ? qty(a.quantity) : '—')}{pair(b ? (b.cost === null ? 'brak' : zl(b.cost)) : '—', a ? (a.cost === null ? 'brak' : zl(a.cost)) : '—')}</tr> })}</tbody></table></div>}
     {e.years.length === 0 ? <p>Dochód ze sprzedaży i podatek się nie zmieniają.</p> : <div className="scroll"><table className="t small">
       <thead><tr><th className="l">Rok</th><th>Dochód</th><th>Podatek</th></tr></thead>
       <tbody>{e.years.map(y => <tr key={y.year}><td className="l">{y.year}</td>{pair(zl(y.before.income), zl(y.after.income))}{pair(zl(y.before.tax), zl(y.after.tax))}</tr>)}</tbody></table></div>}
@@ -64,7 +74,7 @@ function Effect({ e, label, onChoice }: { e: SplitEffect; label: (a: string) => 
     {e.openings > 0 && <p>Bilans otwarcia zostanie uzgodniony z raportem osobno dla każdego waloru (wpisów: {e.openings}).</p>}
     {e.openingsToCheck > 0 && <p className="warn">⚠ Wspólny wpis bilansu otwarcia ({e.openingsToCheck}) ma koszt, którego nie da się rozdzielić. Po zapisie sprawdź go w Historii.</p>}
     {e.droppedPrices > 0 && <p className="warn">⚠ Zostaną usunięte zapisane ceny znikającego waloru: {e.droppedPrices}.</p>}
-    {e.settings.map(c => <p key={`${c.setting}:${c.key}`} className="warn" data-setting={c.setting}>⚠ {c.to ? `Przejdzie pod symbol ${e.symbol}` : 'Zostanie usunięte'}: {c.label} {settingAt(c.key, label)} – {settingValue(c.value)}{'kept' in c ? ` (przy symbolu ${e.symbol} zostaje ${settingValue(c.kept)})` : ''}.</p>)}
+    {e.settings.map(c => <p key={`${c.setting}:${c.key}:${c.note ?? ''}`} className="warn" data-setting={c.setting}>⚠ {settingLine(c, e.symbol, label)}</p>)}
     {e.uncertain.length > 0 && <fieldset data-uncertain><legend>Wpisy dodane w aplikacji – do czego należą?</legend>
       <div className="muted">Ten rozdział pochodzi ze starszej wersji i nie wiadomo, czy te wpisy dotyczą wydzielonego waloru. Osobny papier zachowuje symbol, cenę i ustawienia.</div>
       {e.uncertain.map(u => { const text = `${label(u.account)} · ${u.id} · ${u.tx ? opText(u.tx) : `stan rachunku: ${qty(u.position!.quantity)} szt.`}`
@@ -157,6 +167,9 @@ export function SymbolSplitCard({ m }: { m: Model }) {
       {done.map(s => <div key={s} data-split={s}>
         <div className="row"><span><b>{s}</b>: rozdzielony · drugi walor: {data.splits[s]!.parts.map(p => p.name).join(', ')}</span>
           <span><button onClick={() => setOpen({ symbol: s })}>Popraw</button>{' '}<button onClick={() => setOpen({ symbol: s, undo: true })}>Cofnij rozdział</button></span></div>
+        {costsToCheck(data.splits[s]!, data.snapshots, data.costs, data.dates).length > 0 && <div className="warn" data-costs-check={s}>
+          <p>⚠ {costsToCheck(data.splits[s]!, data.snapshots, data.costs, data.dates).map(label).join(', ')}: koszt albo datę przy symbolu {s} mogła wpisać jeszcze całość pozycji, przed rozdziałem. Sprawdź je w Portfelu.</p>
+          <button onClick={() => confirmCosts(s)}>Sprawdziłem, dotyczą tylko {s}</button></div>}
         {clash.filter(c => c.symbol === s).map(c => <p key={c.id} className="warn">⚠ {collisionText(c)}</p>)}
         {m.splitPending.filter(u => u.symbol === s).map(u => <p key={u.account}>⚠ {label(u.account)}: do przypisania {u.ops.length} operacji i {u.positions} pozycji z raportu. Do tego czasu wynik jest niepewny.</p>)}
       </div>)}

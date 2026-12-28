@@ -52,7 +52,12 @@ export interface SymbolSplit {
    * Rozdział nadaje temu wpisowi koszt samego waloru przy symbolu; „Cofnij rozdział” przywraca treść stąd. Wypełnia aplikacja.
    */
   openings?: Record<string, OpeningStash>
+  /** Ręczny koszt i data wpisane dla całej pozycji rachunku, zanim dzielił się na walory (#301). Cofnięcie je przywraca. */
+  grouped?: Record<string, Grouped>
+  /** Koszty przy wspólnym symbolu dotyczą tylko waloru przy symbolu: rozdział zapisany po #301 albo potwierdzony. */
+  costsOk?: true
 }
+export interface Grouped { cost?: number; date?: string }
 /** Symbol → decyzja. */
 export type SymbolSplits = Record<string, SymbolSplit>
 
@@ -132,6 +137,9 @@ export function validSplits(v: unknown): v is SymbolSplits {
       if (!m || typeof m !== 'object' || Array.isArray(m)) return false
       if (!Object.entries(m).every(([k, to]) => !!k && str(to) && (to === '' || mine.has(to)))) return false
     }
+    if (s.costsOk !== undefined && s.costsOk !== true) return false
+    if (s.grouped !== undefined && (!s.grouped || typeof s.grouped !== 'object' || Array.isArray(s.grouped) || !Object.values(s.grouped).every(g => !!g && typeof g === 'object'
+      && (g.cost === undefined || (typeof g.cost === 'number' && Number.isFinite(g.cost) && g.cost >= 0)) && (g.date === undefined || str(g.date))))) return false
     if (s.openings !== undefined && (!s.openings || typeof s.openings !== 'object' || Array.isArray(s.openings) || !Object.values(s.openings).every(x => !!x && typeof x === 'object' && typeof x.price === 'number' && Number.isFinite(x.price) && x.price >= 0 && str(x.date) && str(x.currency)
       && (x.note === undefined || str(x.note)) && (x.hand === undefined || x.hand === true)))) return false
   }
@@ -386,6 +394,21 @@ export function accountPapers(account: string, symbol: string, splits: SymbolSpl
   const snap = snapshots.find(s => s.account === account)
   const ops = tx.filter(t => t.account === account && t.source !== 'opening' && !!t.symbol && ids.includes(t.symbol))
   return [...new Set([...(snap ? paperSnapshots([snap], splits)[0]!.positions.map(p => p.symbol) : []), ...paperTx(ops, splits).map(t => t.symbol!)].filter(id => ids.includes(id)))].sort()
+}
+/** Walory, na które dzieli się pozycja symbolu w bieżącym raporcie rachunku (identyfikatory; bez decyzji – sam symbol). */
+export function positionPapers(snap: Snapshot, symbol: string, s: SymbolSplit | undefined): Map<string, Snapshot['positions']> {
+  const out = new Map<string, Snapshot['positions']>()
+  for (const p of snap.positions) {
+    if (p.symbol !== symbol) continue
+    const id = (s && assign(s, { account: snap.account, isin: p.isin })) || symbol
+    out.set(id, [...(out.get(id) ?? []), p])
+  }
+  return out
+}
+/** Rachunki, na których koszt albo data przy wspólnym symbolu mogły dotyczyć obu walorów (rozdział sprzed #301). */
+export function costsToCheck(s: SymbolSplit, snapshots: Snapshot[], costs: Record<string, unknown>, dates: Record<string, unknown>): string[] {
+  if (s.costsOk) return []
+  return snapshots.filter(snap => positionPapers(snap, s.symbol, s).size > 1 && [costs, dates].some(m => own(m, `${snap.account}§${s.symbol}`) !== undefined)).map(snap => snap.account)
 }
 /**
  * Ustawienia z kluczem „rachunek§symbol” (koszt i data z raportu, cena rachunku) w zapisie obliczeń. Gdy rachunek ma wyłącznie
