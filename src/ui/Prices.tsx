@@ -1,4 +1,5 @@
 import { symLabel } from '../core/assetId'
+import { saveReportCost } from '../costBasis'
 import { useSort } from './sort'
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
@@ -181,12 +182,7 @@ export function PriceList({ prices }: { prices: Price[] }) {
   )
 }
 
-export async function saveReportCost(account: string, symbol: string, total: number | null) {
-  const cur = await getMeta<Record<string, number>>('reportCosts', {})
-  const next = { ...cur }
-  if (total === null) delete next[costKey(account, symbol)]; else next[costKey(account, symbol)] = Math.round(total * 100) / 100
-  await setMeta('reportCosts', next)
-}
+export { saveReportCost }
 
 /** Pozycje z raportu bez kosztu zakupu: pole na koszt łączny albo średnią cenę. Wpisane koszty można usunąć. */
 export function MissingCosts({ holdings }: { holdings: Holding[] }) {
@@ -222,6 +218,8 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
             <td><button onClick={() => save(h)}>Zapisz</button></td>
           </tr>)}
         </tbody></table></div>
+        {rows.filter(h => h.costStale !== undefined).map(h => <p key={k(h)} className="small" data-cost-stale={h.symbol}>⚠ <b>{symLabel(h.symbol)}</b> · {h.label}: raport pokazuje inny skład niż przy wpisaniu kosztu, więc poprzednia kwota {zl(h.costStale!)} nie jest liczona. Potwierdź ją albo wpisz nową.{' '}
+          <button onClick={() => saveReportCost(h.account, h.symbol, h.costStale!)}>Nadal {zl(h.costStale!)} – potwierdzam</button></p>)}
         {err && <p className="small">⚠ {err}</p>}
       </>}
       {manual.length > 0 && <details className="small"><summary>Koszty wpisane ręcznie ({manual.length})</summary>

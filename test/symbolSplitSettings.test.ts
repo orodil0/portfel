@@ -47,6 +47,6 @@ it('losowe: rozdział i cofnięcie nie zmienia operacji, raportów, cen i ustawi
   for(const a of ['P|9','M|1']) if(r()<0.8) await db.snapshots.put(pr(`2025-0${1+Math.floor(r()*8)}-10`,z(),z(),a,r()<0.7))
   if(r()<0.7) await db.prices.put({symbol:'ABC',price:120,currency:'PLN',asOf:`2025-0${1+Math.floor(r()*8)}-10T12:00:00.000Z`,source:r()<0.5?'P':'ręcznie'} as any)
   for(const k of ['reportCosts','reportDates']) if(r()<0.3) await meta(k,{'P|9§ABC':k==='reportCosts'?500:'2023-03-03'})
-  const dump=async()=>JSON.stringify([await db.tx.toArray(),await db.snapshots.toArray(),await db.prices.toArray(),(await db.meta.toArray()).filter(m=>m.key!=='fx'),await V()]); const b=await dump(); const q0=(await V()).reduce((a,h)=>a+(h[2] as number),0)
+  const dump=async()=>JSON.stringify([await db.tx.toArray(),await db.snapshots.toArray(),await db.prices.toArray(),(await db.meta.toArray()).filter(m=>m.key!=='fx'&&m.key!=='reportCostBasis'),await V()]); const b=await dump(); const q0=(await V()).reduce((a,h)=>a+(h[2] as number),0)
   await save(decision()); const q1=(await V()).reduce((a,h)=>a+(h[2] as number),0); if(q0!==q1) bad.push(`${s} ilość ${q0} ${q1}`); await save(null); if(await dump()!==b) bad.push(`${s} stan\n${b}\n${await dump()}`) }
  expect(bad.slice(0,3)).toEqual([]) },60000)

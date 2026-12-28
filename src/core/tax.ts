@@ -56,7 +56,9 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   /** Pozycja z raportu brokera (rachunek bez historii operacji) – data raportu. */
   fromReport?: string
   /** Raport nie podaje kosztu i nikt go nie wpisał – `cost` to tylko zastępcza wartość pozycji. */
-  costUnknown?: boolean; category?: string
+  costUnknown?: boolean
+  /** Ręczny koszt wpisany przy innym składzie pozycji – nie jest liczony do czasu potwierdzenia. */
+  costStale?: number; category?: string
   /** Koszt policzony z ceny emisyjnej obligacji (liczba × 100 zł), bo raport go nie podaje. */
   costNominal?: boolean
   /** Koszt wpisany ręcznie przez użytkownika (pozycja tylko z raportu). */

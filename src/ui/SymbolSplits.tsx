@@ -46,7 +46,7 @@ const settingValue = (v: unknown): string => v === null || v === undefined ? 'br
 function settingLine(c: SettingChange, symbol: string, label: (a: string) => string): string {
   const what = `${c.label} ${settingAt(c.key, label)}`, value = c.setting === 'reportDates' && typeof c.value === 'string' ? date(c.value) : settingValue(c.value)
   if (c.note === 'sum') return `Dla całej pozycji zostanie zapisane: ${what} – ${value} (${c.setting === 'reportDates' ? 'najwcześniejsza z obu walorów' : 'suma obu walorów'}).`
-  if (c.note === 'restore') return `Wróci wpisane przed rozdziałem: ${what} – ${value}.`
+  if (c.note === 'restore') return `Wróci wpisane przed rozdziałem: ${what} – ${value}.${c.stale ? ' Raport pokazuje już inny skład pozycji, więc kwota nie będzie liczona, dopóki jej nie potwierdzisz.' : ''}`
   if (c.note === 'stash') return `Wpisane dla całej pozycji przestanie obowiązywać: ${what} – ${value}. Wpisz dane osobno dla każdego waloru; „Cofnij rozdział” je przywróci.`
   if (c.note === 'lost') return `Nie wróci kwota wpisana przed rozdziałem: ${what} – ${value}.`
   if (c.note === 'unknown') return `Całej pozycji zabraknie: ${what}. Wpisz po zapisie.`

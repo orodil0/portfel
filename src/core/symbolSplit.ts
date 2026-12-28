@@ -9,6 +9,7 @@
  * dla danych bez ISIN. Dane, których żadna reguła nie obejmuje, zostają przy symbolu – aplikacja niczego nie zgaduje.
  */
 import { openingId } from './opening'
+import type { CostBasis } from './reports'
 import { reportCut } from './bookDay'
 import { qtyAfter, txOrder } from './lots'
 import { PART_MARK } from './paperId'
@@ -57,7 +58,7 @@ export interface SymbolSplit {
   /** Koszty przy wspólnym symbolu dotyczą tylko waloru przy symbolu: rozdział zapisany po #301 albo potwierdzony. */
   costsOk?: true
 }
-export interface Grouped { cost?: number; date?: string }
+export interface Grouped { cost?: number; date?: string; /** Skład pozycji, przy którym wpisano `cost` (#301). */ of?: CostBasis }
 /** Symbol → decyzja. */
 export type SymbolSplits = Record<string, SymbolSplit>
 
@@ -117,6 +118,10 @@ export const partOf = (symbol: string, splits: SymbolSplits): { split: SymbolSpl
   return undefined
 }
 
+export function validBasis(v: unknown): v is CostBasis {
+  const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
+  return !!v && typeof v === 'object' && num((v as CostBasis).quantity) && !!(v as CostBasis).isins && typeof (v as CostBasis).isins === 'object' && Object.values((v as CostBasis).isins).every(num)
+}
 export function validSplits(v: unknown): v is SymbolSplits {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false
   const str = (x: unknown): x is string => typeof x === 'string'
@@ -139,7 +144,7 @@ export function validSplits(v: unknown): v is SymbolSplits {
     }
     if (s.costsOk !== undefined && s.costsOk !== true) return false
     if (s.grouped !== undefined && (!s.grouped || typeof s.grouped !== 'object' || Array.isArray(s.grouped) || !Object.values(s.grouped).every(g => !!g && typeof g === 'object'
-      && (g.cost === undefined || (typeof g.cost === 'number' && Number.isFinite(g.cost) && g.cost >= 0)) && (g.date === undefined || str(g.date))))) return false
+      && (g.cost === undefined || (typeof g.cost === 'number' && Number.isFinite(g.cost) && g.cost >= 0)) && (g.date === undefined || str(g.date)) && (g.of === undefined || validBasis(g.of))))) return false
     if (s.openings !== undefined && (!s.openings || typeof s.openings !== 'object' || Array.isArray(s.openings) || !Object.values(s.openings).every(x => !!x && typeof x === 'object' && typeof x.price === 'number' && Number.isFinite(x.price) && x.price >= 0 && str(x.date) && str(x.currency)
       && (x.note === undefined || str(x.note)) && (x.hand === undefined || x.hand === true)))) return false
   }

@@ -7,10 +7,28 @@ import type { Holding, TaxEngine } from './tax'
  *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
+/** #301: skład pozycji, którego dotyczy ręczny koszt: liczba sztuk łącznie i na ISIN. Wycena do niego nie należy. */
+export interface CostBasis { quantity: number; isins: Record<string, number> }
+export function compositionOf(positions: { quantity: number; isin?: string }[]): CostBasis {
+  const out: CostBasis = { quantity: 0, isins: {} }
+  for (const p of positions) {
+    out.quantity += p.quantity
+    const isin = (p.isin ?? '').trim().toUpperCase()
+    if (isin) out.isins[isin] = (out.isins[isin] ?? 0) + p.quantity
+  }
+  return out
+}
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6
+/** Ten sam skład? Raport bez numerów ISIN nie unieważnia składu zapisanego z numerami (i odwrotnie). */
+export function sameBasis(a: CostBasis, b: CostBasis): boolean {
+  const x = Object.keys(a.isins), y = Object.keys(b.isins)
+  return near(a.quantity, b.quantity) && (!x.length || !y.length || (x.length === y.length && x.every(i => near(a.isins[i]!, b.isins[i] ?? NaN))))
+}
+
 /** Kategoria aktywa wpisanego kwotą w stanie ręcznym. */
 export const AMOUNT_ASSET = 'Aktywo (kwota)'
 
-export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>): Holding[] {
+export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: Map<string, Price>, today = new Date().toISOString(), costs?: Record<string, number>, dates?: Record<string, string>, bases?: Record<string, CostBasis>): Holding[] {
   const agg = new Map<string, Holding>()
   /** Wartość pozycji w walucie raportu – cena jednostkowa ma tę samą walutę co etykieta (#55). */
   const ccyValue = new Map<string, number>(), mixed = new Set<string>()
@@ -35,7 +53,10 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     const d = dates?.[costKey(h.account, h.symbol)]
     if (d) h.firstLot = d // data zakupu wpisana przez użytkownika
     const manual = costs?.[costKey(h.account, h.symbol)]
-    if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
+    const of = bases?.[costKey(h.account, h.symbol)]
+    // #301: inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
+    if (manual !== undefined && (h.gain === null || h.costNominal) && of && !sameBasis(of, compositionOf(s.positions.filter(p => p.symbol === h.symbol)))) h.costStale = manual
+    else if (manual !== undefined && (h.gain === null || h.costNominal)) { h.cost = manual; h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       // #106: aktywo wyceniane kwotą bez wpisanej kwoty nie bierze wspólnej ceny symbolu (to cena jednej sztuki innego papieru) – zostaje bez wyceny
