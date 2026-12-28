@@ -45,3 +45,12 @@ it('wydzielony walor z dwoma ISIN i odpowiedź „dwa różne” razem z rozdzia
   const extra = { ...dec([B]), instruments: { ABC: [fact(B), fact(C)] }, instrumentAnswers: { ABC: { isins: [A, C], different: true } } }
   expect(warnings(file([buy(1, A), buy(2, B)], [], extra))).toEqual([expect.stringContaining(`Pod symbolem ABC mimo rozdziału zostają w kopii różne numery ISIN: ${A} i ${C}.`)])
 })
+
+const limit = 'Ekran rozdziału wydziela tylko jeden dodatkowy walor, więc nie wszystkie numery da się rozdzielić.'
+const price = 'Jedna zapisana cena może dotyczyć tylko jednego z tych papierów.'
+it('wydzielony walor z dwoma ISIN: przy trzech papierach w rozdziale komunikat nazywa ograniczenie, przy dwóch nie', () => {
+  expect(warnings(file([buy(1, A), buy(2, B), buy(3, C)], [], dec([B, C])))).toEqual([
+    `Wydzielony walor „Drugi” (rozdział ABC) ma w kopii różne numery ISIN: ${B} i ${C}. ${price} Po przywróceniu sprawdź ten rozdział w „Więcej”. ${limit}`])
+  expect(warnings(file([buy(1, A), buy(2, B)], [], dec([A, B])))).toEqual([
+    `Wydzielony walor „Drugi” (rozdział ABC) ma w kopii różne numery ISIN: ${A} i ${B}. ${price} Po przywróceniu sprawdź i popraw ten rozdział w „Więcej”.`])
+})
