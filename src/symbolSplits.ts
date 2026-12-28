@@ -109,7 +109,8 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
       for (const id of entered) { if (id !== target || result === null) { change_(k, at(id), get(k, at(id)), null); remove(k, at(id)) } }
       if (result === null) change_(k, at(target), null, null, 'unknown')
       else if (result !== undefined) {
-        const of = k !== 'reportCosts' ? undefined : restore ? stash!.of : compositionOf(then.get(target)!)
+        // suma jest sprawdzona tylko, gdy sprawdzona była każda wpisana kwota, z której powstała
+        const of = k !== 'reportCosts' ? undefined : restore ? stash!.of : { ...compositionOf(then.get(target)!), ...(entered.every(id => basis[at(id)]?.checked) ? { checked: true } : {}) }
         change_(k, at(target), result, at(target), restore ? 'restore' : 'sum'); write(k, at(target), result, of)
         if (restore && of && !sameBasis(of, compositionOf(then.get(target) ?? []))) settings[settings.length - 1]!.stale = true
       }

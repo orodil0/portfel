@@ -46,7 +46,7 @@ export async function saveReportCost(account: string, symbol: string, total: num
   await db.transaction('rw', db.meta, db.snapshots, db.tx, async () => {
     const costs = { ...await getMeta<Record<string, number>>('reportCosts', {}) }, basis = { ...await getMeta<Record<string, CostBasis>>(BASIS_KEY, {}) }
     const key = costKey(account, symbol)
-    if (total === null) { delete costs[key]; delete basis[key] } else { costs[key] = Math.round(total * 100) / 100; basis[key] = (await view()).of(key) }
+    if (total === null) { delete costs[key]; delete basis[key] } else { costs[key] = Math.round(total * 100) / 100; basis[key] = { ...(await view()).of(key), checked: true } }
     await db.meta.put({ key: 'reportCosts', value: costs })
     await db.meta.put({ key: BASIS_KEY, value: basis })
   })
