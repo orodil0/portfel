@@ -11,8 +11,8 @@ import { wealthProblems } from './wealth'
 import { JOURNAL_KEY, validJournal } from './importJournal'
 import { INSTRUMENTS_KEY, instrumentFacts, validInstruments, type Instruments } from './instruments'
 import { symbolConflicts } from './identity'
-import { ledger } from './ledger'
-import { SPLITS_KEY, collisionText, collisions, uncertainEntries, uncertainText, validSplits, type SymbolSplits } from './symbolSplit'
+import { ledger, reports } from './ledger'
+import { SPLITS_KEY, collisionText, collisions, uncertainEntries, uncertainText, partOf, splitFacts, validSplits, type SymbolSplits } from './symbolSplit'
 import { ANSWERS_KEY, separatedIsins, validAnswers, type IsinAnswers } from './isinQuestions'
 import type { Snapshot, Tx } from './types'
 
@@ -211,17 +211,24 @@ export function checkBackup(d: unknown): BackupCheck {
 }
 
 /**
- * #68: symbole z kopii, pod którymi są dwa różne numery ISIN, a kopia nie ma ich rozdziału. Tak samo jak po przywróceniu: liczą się
- * operacje i raporty, a odpowiedź „dwa różne papiery” obejmuje też ISIN znany już tylko ze spisu walorów.
+ * #68: walory z kopii, pod którymi są dwa różne numery ISIN. Liczone tak samo jak po przywróceniu, w kolejności modelu: operacje
+ * i raporty po nałożeniu rozdziału z kopii, a odpowiedź „dwa różne papiery” obejmuje też ISIN znany już tylko ze spisu walorów.
  */
-function isinWarnings(d: Record<string, unknown>, stored: Tx[], snapshots: Snapshot[], splits: SymbolSplits, txEdits: unknown): string[] {
-  const tx = ledger(stored, { txEdits: txEdits ?? {}, symbolSplits: {} })
-  const answers = (d[ANSWERS_SECTION] ?? {}) as IsinAnswers
-  const separated = separatedIsins(instrumentFacts((d[INSTRUMENTS_SECTION] ?? {}) as Instruments, tx, snapshots), answers)
+function isinWarnings(d: Record<string, unknown>, stored: Tx[], storedSnapshots: Snapshot[], splits: SymbolSplits, txEdits: unknown): string[] {
+  const reading = { txEdits: txEdits ?? {}, symbolSplits: splits }
+  const tx = ledger(stored, reading), snapshots = reports(storedSnapshots, reading)
+  const facts = instrumentFacts(splitFacts((d[INSTRUMENTS_SECTION] ?? {}) as Instruments, splits), tx, snapshots)
+  const separated = separatedIsins(facts, (d[ANSWERS_SECTION] ?? {}) as IsinAnswers)
   return [...symbolConflicts(tx, snapshots, separated).values()]
-    .filter(c => c.isins.length > 1 && !Object.hasOwn(splits, c.symbol))
+    .filter(c => c.isins.length > 1)
     .sort((a, b) => a.symbol.localeCompare(b.symbol))
-    .map(c => `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${c.isins.join(' i ')}. Jedna zapisana cena może dotyczyć tylko jednego z tych papierów. Po przywróceniu możesz je rozdzielić w „Więcej”.`)
+    .map(c => {
+      const isins = c.isins.join(' i '), price = 'Jedna zapisana cena może dotyczyć tylko jednego z tych papierów.'
+      const found = partOf(c.symbol, splits)
+      if (found) return `Wydzielony walor „${found.part.name}” (rozdział ${found.split.symbol}) ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu sprawdź i popraw ten rozdział w „Więcej”.`
+      if (Object.hasOwn(splits, c.symbol)) return `Pod symbolem ${c.symbol} mimo rozdziału zostają w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz uzupełnić istniejący rozdział w „Więcej”.`
+      return `Symbol ${c.symbol} ma w kopii różne numery ISIN: ${isins}. ${price} Po przywróceniu możesz je rozdzielić w „Więcej”.`
+    })
 }
 
 /** Identyfikatory korekt, dla których w kopii nie ma operacji o tym identyfikatorze (pusta korekta `null` się nie liczy). */
