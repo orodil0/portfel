@@ -11,7 +11,7 @@ import { splitItems, cents, type SplitItem } from '../core/resultSplit'
 import { UncostedSales } from '../ui/Uncosted'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { accountCurrency, viewCurrency } from '../core/accounts'
-import { db, getMeta, setMeta } from '../db'
+import { db, getMeta, setMeta, updateMeta, setMetaEntry } from '../db'
 import { useSort } from '../ui/sort'
 import { createOpening, reconcile, reconIssues, useLive, type Model, type ReconRow, type TxEdit } from '../model'
 import { TX_PL, WRAPPERS, type Tx } from '../core/types'
@@ -107,20 +107,22 @@ export const mergeLayout = (saved: Layout | null): Layout => {
 }
 
 function LayoutEditor({ layout, view, onDone }: { layout: Layout; view: PortfolioView; onDone: () => void }) {
-  const save = (l: Layout) => setMeta('layout', l)
+  // zmiana liczona od układu w bazie (#310)
+  const save = (change: (l: Layout) => Layout) => updateMeta<Layout | null>('layout', null, cur => change(mergeLayout(cur)))
+  const toggle = (id: string, on: boolean) => save(l => l.map(y => y.id === id ? { ...y, on } : y))
   // edytor pokazuje sekcje bieżącego widoku; zamiana miejsc dotyczy sąsiadów z tego widoku w zapisanym układzie
   const mine = layout.filter(x => VIEW_OF[x.id] === view)
-  const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= mine.length) return; const a = layout.indexOf(mine[i]), b = layout.indexOf(mine[j]); const l = [...layout]; [l[a], l[b]] = [l[b], l[a]]; save(l) }
+  const move = (i: number, d: number) => { const j = i + d; if (j < 0 || j >= mine.length) return; void save(cur => { const a = cur.findIndex(x => x.id === mine[i].id), b = cur.findIndex(x => x.id === mine[j].id); const l = [...cur]; [l[a], l[b]] = [l[b], l[a]]; return l }) }
   return (
     <div className="card"><div className="row"><h3>Układ widoku: {VIEW_LABEL[view]}</h3><button onClick={onDone}>Gotowe</button></div>
       <p className="small muted">Zaznacz sekcje, które chcesz widzieć w tym widoku, i ustaw ich kolejność. Zapisuje się od razu na tym urządzeniu.</p>
       <div className="list">{mine.map((x, i) => (
         <div key={x.id} className="row">
-          <label className="check"><input type="checkbox" checked={x.on} onChange={e => save(layout.map(y => y.id === x.id ? { ...y, on: e.target.checked } : y))} />
+          <label className="check"><input type="checkbox" checked={x.on} onChange={e => toggle(x.id, e.target.checked)} />
             <span style={{ color: 'var(--text)' }}>{SECTIONS.find(s => s[0] === x.id)?.[1]}</span></label>
           <span><button aria-label="W górę" disabled={i === 0} onClick={() => move(i, -1)}>↑</button>{' '}<button aria-label="W dół" disabled={i === mine.length - 1} onClick={() => move(i, 1)}>↓</button></span>
         </div>))}</div>
-      <button onClick={() => save(DEFAULT_LAYOUT)}>Przywróć domyślny układ</button>
+      <button onClick={() => save(() => DEFAULT_LAYOUT)}>Przywróć domyślny układ</button>
     </div>)
 }
 
@@ -157,7 +159,7 @@ export function Portfolio({ m, topbar, view }: { m: Model; topbar: HTMLElement |
   }, [])
   const shown = peek && VIEW_OF[peek.section] === view && !layout.some(x => x.id === peek.section && x.on) ? peek : null
   useEffect(() => { if (shown) (document.getElementById(shown.target) ?? document.getElementById('ukryta-sekcja'))?.scrollIntoView() }, [shown?.target])
-  const enable = () => { void setMeta('layout', layout.map(x => x.id === shown!.section ? { ...x, on: true } : x)); setPeek(null) }
+  const enable = () => { const id = shown!.section; void updateMeta<Layout | null>('layout', null, cur => mergeLayout(cur).map(x => x.id === id ? { ...x, on: true } : x)); setPeek(null) }
   // mapa wyników: przejście do pozycji (nazwa waloru; null = cała tabela); ukryta sekcja pokazuje się jako podgląd
   const [goto, setGoto] = useState<{ name: string | null } | null>(null)
   useEffect(() => {
@@ -420,12 +422,12 @@ function TxEditRow({ t }: { t: Tx }) {
     const iso = v.date === t.date.slice(0, 10) ? (t.at ?? t.date) : new Date(`${v.date}T12:00:00Z`).toISOString()
     const ch = { date: iso, quantity: q, price: p, fee: f }
     if (t.source === 'xtb' && t.extId) {
-      const all = await getMeta<Record<string, TxEdit>>('txEdits', {})
-      await setMeta('txEdits', { ...all, [t.extId]: { ...all[t.extId], ...ch } })
+      const id = t.extId
+      await updateMeta<Record<string, TxEdit>>('txEdits', {}, all => ({ ...all, [id]: { ...all[id], ...ch } }))
     } else await db.tx.update(t.id!, { ...ch, ...handMark(t) })
     setMsg('Zapisano')
   }
-  const undo = async () => { const all = await getMeta<Record<string, TxEdit>>('txEdits', {}); delete all[t.extId!]; await setMeta('txEdits', all) }
+  const undo = () => setMetaEntry('txEdits', t.extId!, undefined)
   return (
     <tr>
       <td className="l">{TX_PL[t.type]}</td>
@@ -447,14 +449,13 @@ function ReportPositionEdit({ h }: { h: Holding }) {
   const [v, setV] = useState(init)
   const save = async () => {
     const k = costKey(h.account, h.symbol)
-    const dates = await getMeta<Record<string, string>>('reportDates', {})
-    await setMeta('reportDates', { ...dates, [k]: v.date })
+    await setMetaEntry('reportDates', k, v.date)
     const c = v.cost === init.cost ? null : numIn(v.cost) // sama zmiana daty nie potwierdza kwoty
     if (c !== null && c >= 0) await saveReportCost(h.account, h.symbol, c)
   }
   const reset = async () => {
     const k = costKey(h.account, h.symbol)
-    const dates = await getMeta<Record<string, string>>('reportDates', {}); delete dates[k]; await setMeta('reportDates', dates)
+    await setMetaEntry('reportDates', k, undefined)
     await saveReportCost(h.account, h.symbol, null)
   }
   return (

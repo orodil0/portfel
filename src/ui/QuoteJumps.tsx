@@ -3,7 +3,7 @@ import { symLabel } from '../core/assetId'
 import { orphanSplits, quoteJumps, ratioLabel, type SplitHint, type SplitViews } from '../core/splits'
 import { qtyAfter, sortTx } from '../core/lots'
 import type { Series } from '../core/sources/types'
-import { db, getMeta, setMeta } from '../db'
+import { db, getMeta, addMetaItem } from '../db'
 import { badKey, markBadQuote, restoreQuote } from '../feedData'
 import { useLive, type Model } from '../model'
 import { dayPl } from './LineChart'
@@ -30,7 +30,7 @@ export function QuoteJumpsCard({ m, keep, prices, views, hints }: {
       {rows.map(r => <div key={r.symbol + r.date} className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-jump={r.symbol}>
         <span className="small"><b>{symLabel(r.symbol)}</b> · {dayPl(r.date)}: <span className="num">{rate(r.value)}</span> (wcześniej <span className="num">{rate(r.prev)}</span>{r.returned && ', potem kurs wrócił'})</span>
         <span><button className="primary" onClick={async () => offerUndo(`Ukryto kurs ${symLabel(r.symbol)} z ${dayPl(r.date)}`, await markBadQuote(r.id, r.date, [r.symbol]))}>To błędny kurs</button>{' '}
-          <button onClick={async () => setMeta('jumpOk', [...(await getMeta<string[]>('jumpOk', [])), badKey(r.id, r.date)])}>Kurs jest poprawny</button></span></div>)}
+          <button onClick={() => addMetaItem('jumpOk', badKey(r.id, r.date))}>Kurs jest poprawny</button></span></div>)}
       {orphans.map(t => <div key={t.id} className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-orphan-split={t.symbol}>
         <span className="small warn">Podział <b>{symLabel(t.symbol!)}</b> {ratioLabel(t.quantity)} z {dayPl(t.date.slice(0, 10))} nie ma już skoku w notowaniach, a nadal zmienia liczbę sztuk. Jeśli spółka nie dzieliła akcji, cofnij go.</span>
         <button onClick={async () => { const row = await db.tx.get(t.id!); if (!row) return; await db.tx.delete(t.id!); offerUndo(`Cofnięto podział ${symLabel(t.symbol!)}`, () => db.tx.put(row)) }}>Cofnij podział</button></div>)}

@@ -4,7 +4,7 @@ import { useSort } from './sort'
 /** Ceny do uzupełnienia na miejscu: pozycje bez ceny (od razu z polem do wpisania) i pełna lista cen do edycji. */
 import { useState } from 'react'
 import type { StaleRate } from '../core/fx'
-import { db, getMeta, setMeta } from '../db'
+import { db, setMetaEntry } from '../db'
 import { costKey } from '../core/reports'
 import type { Holding } from '../core/tax'
 import type { Price } from '../core/types'
@@ -76,9 +76,8 @@ export function MissingPrices({ holdings, title = 'Brakujące ceny' }: { holding
 }
 
 export async function saveAccountPrice(account: string, symbol: string, p: { price: number; currency: string } | null) {
-  const next = { ...(await getMeta<AccountPrices>('accountPrices', {})) }
-  if (p === null) delete next[costKey(account, symbol)]; else next[costKey(account, symbol)] = { ...p, asOf: new Date().toISOString() }
-  await setMeta('accountPrices', next)
+  const entry: AccountPrices[string] | undefined = p === null ? undefined : { ...p, asOf: new Date().toISOString() }
+  await setMetaEntry('accountPrices', costKey(account, symbol), entry)
 }
 
 /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana; cenę podaje się osobno dla rachunku. */

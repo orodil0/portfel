@@ -1,5 +1,5 @@
 /** Dzienny plik notowań w aplikacji: pobieranie, pamięć podręczna w IndexedDB i ceny bieżące pozycji. */
-import { db, FEED_PRICE_SOURCE, getMeta, setMeta } from './db'
+import { db, FEED_PRICE_SOURCE, getMeta, setMeta, addMetaItem, updateMeta } from './db'
 import { isPartId } from './core/paperId'
 import { feedIndex, feedLookup, feedSeries, feedVersion, type FeedIndex, type FeedLookup } from './core/sources/feed'
 import { eurostatHicp } from './core/sources/eurostat'
@@ -41,14 +41,14 @@ export async function loadSeries(id: string): Promise<Series | null> {
 /** Ukrywa kurs: także zapisaną cenę bieżącą, jeśli pochodzi z tego punktu. Zwraca cofnięcie. */
 export async function markBadQuote(id: string, date: string, symbols: string[]) {
   const key = badKey(id, date)
-  await setMeta('badQuotes', [...new Set([...(await getMeta<string[]>('badQuotes', [])), key])])
+  await addMetaItem('badQuotes', key)
   const last = (await loadSeries(id))?.points.at(-1)
   const before = (await db.prices.bulkGet(symbols)).filter((c): c is Price => !!c && c.source === FEED_PRICE_SOURCE && c.asOf.slice(0, 10) === date)
   if (last && before.length) await db.prices.bulkPut(before.map(c => ({ ...c, price: last.value, asOf: last.date })))
   return async () => { await restoreQuote(key); if (before.length) await db.prices.bulkPut(before) }
 }
 export async function restoreQuote(key: string) {
-  await setMeta('badQuotes', (await getMeta<string[]>('badQuotes', [])).filter(k => k !== key))
+  await updateMeta<string[]>('badQuotes', [], cur => cur.filter(k => k !== key))
   // cena bieżąca wróci z pliku przy tym samym odświeżeniu, jeśli przywrócony kurs jest najnowszy
   synced.clear()
 }

@@ -1,7 +1,7 @@
 import { BROKER_SOURCE_LABEL } from '../brokers/info'
 import { useState } from 'react'
 import { useSort } from './sort'
-import { db, getMeta, setMeta } from '../db'
+import { db, getMeta, addMetaItem, updateMeta } from '../db'
 import { date as dayPl } from '../fmt'
 import { useLive, type Model, type TxEdit } from '../model'
 import { signKey, signSuspects, handMark } from '../core/validate'
@@ -31,12 +31,12 @@ export function SignCheckCard({ m, keep }: { m: Model; keep: (account: string) =
   const [msg, setMsg] = useState<string | null>(null)
   const srt = useSort(rows, { data: t => t.at ?? t.date, rachunek: t => m.engine.label(t.account), rodzaj: t => TX_PL[t.type], kwota: t => t.amount, zrodlo: t => SOURCE_PL[t.source] ?? t.source })
   if (!rows?.length) return null
-  const leave = async (t: Tx) => setMeta('signOk', [...new Set([...(await getMeta<string[]>('signOk', [])), signKey(t)])])
+  const leave = (t: Tx) => addMetaItem('signOk', signKey(t))
   const flip = async (t: Tx) => {
     setMsg(null)
     try {
       // wpis z XTB jest odtwarzany przy imporcie – korekta trzymana osobno przetrwa ponowny import (jak inne poprawki wpisów)
-      if (t.source === 'xtb' && t.extId) { const all = await getMeta<Record<string, TxEdit>>('txEdits', {}); await setMeta('txEdits', { ...all, [t.extId]: { ...all[t.extId], amount: -t.amount } }) }
+      if (t.source === 'xtb' && t.extId) { const id = t.extId; await updateMeta<Record<string, TxEdit>>('txEdits', {}, all => ({ ...all, [id]: { ...all[id], amount: -t.amount } })) }
       else await db.tx.update(t.id!, { amount: -t.amount, ...handMark(t) })
     } catch (e: any) { setMsg(String(e?.message ?? e)) }
   }

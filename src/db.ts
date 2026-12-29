@@ -46,6 +46,22 @@ export async function getMeta<T>(key: string, def: T): Promise<T> {
 }
 export const setMeta = (key: string, value: unknown) => db.meta.put({ key, value })
 
+/**
+ * #310: zmiana ustawienia-mapy albo listy – odczyt i zapis w jednej transakcji, więc zapis z drugiej karty nie ginie.
+ * `change` nie może na nic czekać (czekanie na sieć kończy transakcję).
+ */
+export const updateMeta = <T>(key: string, def: T, change: (cur: T) => T) => db.transaction('rw', db.meta, async () => {
+  await setMeta(key, change(await getMeta<T>(key, def)))
+})
+/** Jeden wpis mapy; `undefined` usuwa. */
+export const setMetaEntry = (key: string, entry: string, value: unknown) => updateMeta<Record<string, unknown>>(key, {}, cur => {
+  const next = { ...cur }
+  if (value === undefined) delete next[entry]; else next[entry] = value
+  return next
+})
+/** Dopisanie do listy bez powtórzeń. */
+export const addMetaItem = (key: string, item: string) => updateMeta<string[]>(key, [], cur => [...new Set([...cur, item])])
+
 /** Kopia zapasowa / przeniesienie na inne urządzenie (v2: dane + ustawienia wpływające na wyniki). */
 /** `ext` – dane modułu dodatkowego (osobna baza), odczytane przez wywołującego; sekcja trafia do kopii tylko wtedy, gdy coś w niej jest. */
 export async function exportAll(ext?: ExtData) {

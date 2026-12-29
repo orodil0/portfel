@@ -2,7 +2,7 @@ import { ExpandRow } from '../ui/ExpandRow'
 import { csvFile } from '../core/csvOut'
 import { symLabel } from '../core/assetId'
 import { useState } from 'react'
-import { db, getMeta, setMeta } from '../db'
+import { db, getMeta, setMetaEntry } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { zl, n2, date, isoDate, sign, n2csv } from '../fmt'
@@ -26,14 +26,13 @@ export function TaxView({ m }: { m: Model }) {
   const divSource = useLive(() => getMeta<Record<string, 'PL' | 'zagranica'>>('dividendSource', {})) ?? {}
   // A13: opłaty roku i decyzja „koszt podatkowy” (zapisana poza wpisem, pod identyfikatorem z importu – przetrwa ponowny import)
   const fees = m.engine.feeRows(y)
-  const feeCost = useLive(() => getMeta<Record<string, boolean>>('feeCost', {})) ?? {}
-  const setFeeCost = (key: string, v: boolean) => setMeta('feeCost', { ...feeCost, [key]: v })
+  const setFeeCost = (key: string, v: boolean) => setMetaEntry('feeCost', key, v)
   /** A13: zestawienie CSV dostaje na końcu wiersze opłat pobranych osobno (te same kwoty co w karcie PIT-38). */
   const downloadWithFees = (name: string, text: string, type: string) => download(name, p.fees === 0 && p.feesToVerify === 0 ? text : [text,
     csvLine(['', '', 'opłaty w kosztach', '', '', n2csv(p.fees), '', '', 'opłaty pobrane osobno (poza prowizjami w koszcie transakcji)']),
     csvLine(['', '', 'w tym opłaty poza transakcjami', '', '', n2csv(p.feesOther), '', '', '']),
     ...(p.feesToVerify > 0 ? [csvLine(['', '', 'opłaty do sprawdzenia', '', '', '', '', '', `${p.feesToVerify} opłat nieznanego rodzaju na ${n2csv(p.feesToVerifyAmount)} zł – poza kosztami do decyzji`])] : [])].join('\n'), type)
-  const setSource = (symbol: string, v: string) => { const next = { ...divSource }; if (v) next[symbol] = v as 'PL' | 'zagranica'; else delete next[symbol]; return setMeta('dividendSource', next) }
+  const setSource = (symbol: string, v: string) => setMetaEntry('dividendSource', symbol, v || undefined)
   const sales = m.engine.sales.filter(s => s.year === y && s.wrapper === 'Zwykły')
   const bySym = groupSum(sales, s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`, s => s.income).sort((a, b) => a[1] - b[1])
   const uncSym = new Set(sales.filter(s => s.missing).map(s => `${m.engine.label(s.account)}§${symLabel(s.symbol)}`))
