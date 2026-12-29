@@ -132,10 +132,20 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const cur = await current(c)
     const same = cur === undefined ? c.after === '' : rowHash(c.table, cur) === c.after
     // zmienił to później tylko pominięty starszy raport (np. uzupełnił koszt) – nadal wraca on sam, bez danych cofanego
-    const filled = !same && !!heir(c)?.shadow?.some(x => x.table === c.table && stable(x.key) === stable(c.key))
+    // po uzupełnieniach mógł go zastąpić nowszy raport – wtedy bieżący stan jest jego i zostaje; idziemy łańcuchem do końca
+    const fills = (l: JournalEntry) => !!l.shadow?.some(x => x.table === c.table && stable(x.key) === stable(c.key))
+    let after = same ? undefined : heir(c)
+    for (const seen = new Set<JournalEntry>(); after && fills(after) && !seen.has(after);) {
+      seen.add(after)
+      const own = after.changes!.find(x => x.table === c.table && stable(x.key) === stable(c.key))
+      const next = own && heir(own, later.filter(l => !seen.has(l)))
+      if (!next) break
+      after = next
+    }
+    const filled = !!after && fills(after)
     // także gdy wiersz wygląda jak po tym imporcie, ale późniejszy zmienił go i kolejny przywrócił tę samą treść – dane należą dalej do nich
     // wiersz bez zmian: dane przejmuje tylko import PÓŹNIEJSZY; wcześniejszy, który przypadkiem zastał tę samą treść, nie jest spadkobiercą
-    const to = same ? heir(c, later.filter(l => newer.has(l))) : heir(c)
+    const to = same ? heir(c, later.filter(l => newer.has(l))) : after
     if ((!same || to) && !filled) { if (to) pass.push({ to: to.id, change: c })
       kept[c.table] = (kept[c.table] ?? 0) + 1; if (c.table === 'meta') stays.push(`${META_LABEL[c.key as string] ?? c.key}: zmienione po tym imporcie`); continue }
     let back = c
