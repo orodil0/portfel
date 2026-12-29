@@ -76,3 +76,20 @@ it('#309: starszy wpis dziennika bez ISIN jest rozstrzygany po spisie walorów',
   await undo('m.pdf')
   expect((await view())[0]).toBe(null)
 })
+
+it('niepewny koszt po cofnięciu zostaje niepewny także po nowszym raporcie bez kosztu', async () => {
+  await load(rep('2026-02-09', 'l', W(280, undefined, 250))); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
+  await undo('m.pdf')
+  await load(rep('2026-05-09', 'j', W(400, I)))
+  expect(await view()).toEqual([150, true])
+})
+it('dwa wiersze jednego papieru o różnym koszcie: suma przechodzi na nowszy raport', async () => {
+  await load(rep('2026-03-09', 'm', W(100, I, 100), W(100, I, 120))); await load(rep('2026-04-09', 'k', W(200, I), W(200, I)))
+  expect(await costs()).toEqual([100, 120])
+})
+it('cofnięcie importu: jeden przejęty koszt nie zasila drugiego wiersza', async () => {
+  await load(rep('2026-03-09', 'm', W(100, undefined, 250), W(100, I))); await load(rep('2026-02-09', 'l', W(100, I), W(100, I, 250)))
+  await load(rep('2026-04-09', 'k', W(200, I), W(200)))
+  await undo('k.pdf')
+  expect((await costs()).filter(c => c !== null)).toEqual([250])
+})

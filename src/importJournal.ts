@@ -24,7 +24,7 @@ import { TX_PL, type Account, type ImportIssue, type Price, type Snapshot, type 
 import { hash } from './brokers/hash'
 import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
-import { UNDONE_FIXED, isinClash, ownIsin } from './brokers/store'
+import { UNDONE_FIXED, ownIsin, pairCosts } from './brokers/store'
 import { ECHO_TABLES } from './core/importJournal'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
@@ -277,6 +277,13 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     }
     const gone: string[] = [], unsure: string[] = []
     let touched = false
+    // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt podaje też inny wczytany raport – znów jeden do jednego
+    const again = new Map<SnapshotPos, SnapshotPos>()
+    if (back && cur) pairCosts(snap.positions, cur.positions, (p, q) => {
+      if (p.cost !== null || q.cost === null || !q.costCarried) return
+      const isin = ownIsin(p) || q.costIsin || '', how = stated(q, isin)
+      if (how !== 'no') again.set(p, carried(p, q.cost, isin, how))
+    })
     const positions = snap.positions.map(p => {
       const mine = p.costCarried ? e.costs?.find(a => same(a, p)) : undefined
       if (mine) {
@@ -285,15 +292,9 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
         if (how === 'no') { gone.push(p.symbol); const { costCarried: _c, costIsin: _i, costUncertain: _u, ...rest } = p; return { ...rest, cost: null } }
         return carried(p, p.cost!, isin, how)
       }
-      // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt podaje też inny wczytany raport
-      for (const q of p.cost === null ? cur?.positions ?? [] : []) {
-        if (q.symbol !== p.symbol || !q.costCarried || Math.abs(q.quantity - p.quantity) >= 1e-9 || isinClash(p, q)) continue
-        const isin = ownIsin(p) || q.costIsin || '', how = stated(q, isin)
-        if (how === 'no') continue
-        touched = true
-        return carried(p, q.cost!, isin, how)
-      }
-      return p
+      const got = again.get(p)
+      if (got) touched = true
+      return got ?? p
     })
     if (touched) costs.push({ ...snap, positions })
     if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
