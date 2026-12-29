@@ -1,0 +1,78 @@
+import 'fake-indexeddb/auto'
+/** Audyt #308 i #309: koszt przechodzi jeden do jednego, a cofnięcie nie potwierdza go kwotą innego papieru. Dane fikcyjne. */
+import { beforeEach, expect, it, vi } from 'vitest'
+declare const process: { env: Record<string, string> }
+process.env.TZ = 'Europe/Warsaw'
+vi.mock('read-excel-file/universal-single-thread', () => ({ default: async (f: any) => f.sheets }))
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({ GlobalWorkerOptions: {}, getDocument: ({ data }: { data: Uint8Array }) => ({ promise: Promise.resolve({ numPages: 1,
+  getPage: async () => ({ getTextContent: async () => ({ items: new TextDecoder().decode(data).split('\n').map((str, i) => ({ str, transform: [1, 0, 0, 1, 0, 10_000 - 10 * i] })) }) }) }) }) }))
+vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({ default: '' }))
+vi.stubGlobal('fetch', async () => { throw new Error('x') })
+const { db } = await import('../src/db')
+const { importFile, ImportNeedsAccount, ImportNeedsOverlap } = await import('../src/importer') as any
+const { importJournal, previewImportUndo, undoImport } = await import('../src/importJournal')
+const text=(name:string,body:string)=>({name,size:body.length,lastModified:0,text:async()=>body,arrayBuffer:async()=>new TextEncoder().encode(body).buffer}) as unknown as File
+async function load(f:File,to?:string,opt:any={}){ for(let i=0;i<4;i++){ try{return await importFile(f,opt)}catch(e:any){
+  if(e instanceof ImportNeedsAccount) opt={...opt,accounts:Object.fromEntries(e.unknown.map((u:any)=>[u.key,to??u.key])),seen:e.seen,existed:e.existed}
+  else if(e instanceof ImportNeedsOverlap) opt={...e.answers,overlap:{print:e.print,distinct:[]}}
+  else throw e}} throw new Error('pytania') }
+const undo=async(file:string)=>{ const e=(await importJournal()).find(x=>x.file===file&&!x.undone); if(!e) return 'BRAK WPISU'; const p=await previewImportUndo(e.id); if(!p) return 'nie da sie'; await undoImport(e.id,p.print); return {remove:p.remove,kept:p.kept,stays:p.stays,restore:p.restore,value:p.value} }
+beforeEach(async()=>{await Promise.all(db.tables.map(t=>t.clear()))})
+
+const { buildModel, readModelData, syncOpenings } = await import('../src/model') as any
+const { ensureCostBasis } = await import('../src/costBasis')
+
+const I = 'IE0000000001', J = 'DE0000000002'
+const W = (val: number, isin?: string, cost?: number, q = 1) => [`ETFX ${q} ${(val / q).toFixed(2).replace('.', ',')} PLN ${val},00 PLN`, ...(isin ? [`ISIN: ${isin}`] : []), ...(cost !== undefined ? [`Koszt nabycia: ${cost},00 PLN`] : [])]
+const rep = (day: string, name: string, ...w: string[][]) => text(`${name}.pdf`, ['INSTRUMENTY FINANSOWE RAPORT', 'Rachunek inwestycyjny: 11223344', `Stan na: ${day} 17:00:00`, 'Rynek kasowy', ...w.flat()].join('\n'))
+const view = async () => { await syncOpenings(); await ensureCostBasis(); const [h] = (await buildModel(db, await readModelData())).holdings; return [h.gain, !!h.costUnchecked] }
+const costs = async () => (await db.snapshots.toArray()).flatMap(s => s.positions.map(p => p.cost)).sort()
+const wipe = () => Promise.all(db.tables.map(t => t.clear()))
+const A = W(300, I, 250), B = W(200, J, 70)
+
+it('#308: dwa wiersze bez ISIN albo jeden na dwa źródła – koszt nieznany, niezależnie od kolejności', async () => {
+  for (const march of [[A, B], [B, A], [A, W(200, J)]]) for (const april of [[W(400), W(150)], [W(400)]]) {
+    await wipe(); await load(rep('2026-03-09', 'm', ...march)); await load(rep('2026-04-09', 'k', ...april))
+    expect((await costs()).every(c => c === null)).toBe(true)
+  }
+})
+it('#308: zgodny ISIN najpierw, pozostały wiersz dostaje pozostałe źródło w każdej kolejności', async () => {
+  for (const march of [[A, B], [B, A]]) for (const april of [[W(400, I), W(150)], [W(150), W(400, I)]]) {
+    await wipe(); await load(rep('2026-03-09', 'm', ...march)); await load(rep('2026-04-09', 'k', ...april))
+    expect(await costs()).toEqual([250, 70].sort())
+  }
+})
+it('#308: źródło z inną liczbą sztuk nie konkuruje; koszt przy zgodnym ISIN nie jest oznaczany', async () => {
+  await load(rep('2026-03-09', 'm', A, W(400, J, 140, 2))); await load(rep('2026-04-09', 'k', W(400, I)))
+  expect(await view()).toEqual([150, false])
+})
+
+/** Luty z innym albo nieznanym papierem, marzec z I, kwiecień bez kosztu; potem cofnięcie marca. */
+const undone = async (isin: string | undefined, cost: number) => {
+  await load(rep('2026-02-09', 'l', W(280, isin, cost))); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
+  return await undo('m.pdf') as { restore: string[] }
+}
+it('#309: ta sama kwota innego ISIN nie podtrzymuje kosztu i podgląd to mówi', async () => {
+  const p = await undone(J, 250)
+  expect(p.restore.join(' ')).toContain('przejęty z tego raportu zostanie usunięty: ETFX')
+  expect((await view())[0]).toBe(null)
+})
+it('#309: ten sam ISIN podtrzymuje koszt', async () => {
+  const p = await undone(I, 250)
+  expect(p.restore.join(' ')).not.toContain('koszt nabycia')
+  expect(await view()).toEqual([150, false])
+})
+it('#309: źródło bez ISIN – kwota zostaje do sprawdzenia, a ponowne wczytanie raportu to rozstrzyga', async () => {
+  const p = await undone(undefined, 250)
+  expect(p.restore.join(' ')).toContain('nie wiadomo, czy dotyczy tego papieru')
+  expect(await view()).toEqual([150, true])
+  await load(rep('2026-03-09', 'm', W(300, I, 250)))
+  expect(await view()).toEqual([150, false])
+})
+it('#309: starszy wpis dziennika bez ISIN jest rozstrzygany po spisie walorów', async () => {
+  await load(rep('2026-02-09', 'l', W(280, J, 250))); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
+  const j = (await db.meta.get('importJournal'))!
+  await db.meta.put({ key: 'importJournal', value: { ...(j.value as any), entries: (j.value as any).entries.map((e: any) => ({ ...e, ...(e.costs ? { costs: e.costs.map((c: any) => c.slice(0, 3)) } : {}) })) } })
+  await undo('m.pdf')
+  expect((await view())[0]).toBe(null)
+})

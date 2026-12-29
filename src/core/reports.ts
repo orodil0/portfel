@@ -57,13 +57,15 @@ export function reportHoldings(s: Snapshot, engine: TaxEngine, fx: FX, prices?: 
     // #301: koszt przejęty z innego raportu ustępuje kwocie wpisanej w jego miejsce (`over`); `doubt` decyduje tylko o oznaczeniu
     const mine = s.positions.filter(p => p.symbol === h.symbol), carried = mine.some(p => p.costCarried)
     const unknown = h.gain === null || h.costNominal
+    // pewne pochodzenie: koszt przejęty z pliku z tym samym ISIN, który pozycja ma z własnego pliku
+    const sure = mine.every(p => !p.costCarried || (!p.costUncertain && !!p.costIsin && !p.isinCarried && p.costIsin === p.isin))
     const replaces = manual !== undefined && !unknown && carried && !!of?.over && sameBasis(of, compositionOf(mine))
     // inny skład niż przy wpisaniu – kwoty nie liczymy (i nie usuwamy), aplikacja prosi o potwierdzenie
     if (manual !== undefined && unknown && of && !sameBasis(of, compositionOf(mine))) h.costStale = manual
     else if (manual !== undefined && (unknown || replaces)) {
       if (of && !of.checked) h.costUnchecked = true
       h.cost = manual; if (h.gain === null) h.gain = 0; h.costManual = true; h.costNominal = false; delete h.costUnknown
-    } else if (carried && h.gain !== null && !h.costNominal && doubt?.(s.broker, h.symbol)) { h.costUnchecked = true; h.costDoubt = true }
+    } else if (carried && h.gain !== null && !h.costNominal && !sure && (mine.some(p => p.costUncertain) || doubt?.(s.broker, h.symbol))) { h.costUnchecked = true; h.costDoubt = true }
     if ((h as any).noPrice) {
       delete (h as any).noPrice
       // #106: aktywo wyceniane kwotą bez wpisanej kwoty nie bierze wspólnej ceny symbolu (to cena jednej sztuki innego papieru) – zostaje bez wyceny

@@ -126,18 +126,40 @@ function pricesOf(s: Snapshot) {
 }
 /** Dwa różne znane numery ISIN to dwa papiery; brak numeru (PKO „wycena na dzień”) niczego nie wyklucza. */
 export const isinClash = (a: SnapshotPos, b: SnapshotPos) => !!a.isin && !!b.isin && a.isin.trim().toUpperCase() !== b.isin.trim().toUpperCase()
-/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza, a ISIN nie przeczy) i ISIN (gdy dla symbolu jest jeden). */
+/** ISIN, który pozycja ma z własnego pliku (przeniesiony z innego raportu nim nie jest). */
+export const ownIsin = (p: SnapshotPos) => (p.isinCarried ? '' : (p.isin ?? '').trim().toUpperCase())
+/**
+ * Uzupełnia z innego raportu tego rachunku brakujący ISIN (gdy dla symbolu jest jeden) i koszt nabycia. Koszt przechodzi
+ * jeden do jednego: najpierw przy zgodnym ISIN, potem tylko gdy dla symbolu i ilości został jeden wiersz i jedno możliwe
+ * źródło (także bez kosztu). Kolejność wierszy nie ma znaczenia; przy niejednoznaczności koszt zostaje nieznany (#308).
+ */
 function fillCosts(into: Snapshot, from: Snapshot) {
+  for (const p of into.positions) if (!p.isin) {
+    const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
+    if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
+  }
+  const same = (a: SnapshotPos, b: SnapshotPos) => a.symbol === b.symbol && Math.abs(a.quantity - b.quantity) < 1e-9
+  const rows = new Set(into.positions), sources = new Set(from.positions)
+  const take = (p: SnapshotPos, q: SnapshotPos) => {
+    // ponowne wczytanie raportu z kosztem tego samego papieru rozstrzyga niepewność po cofnięciu importu
+    if (p.costUncertain && q.cost === p.cost && !q.costCarried && ownIsin(q) && ownIsin(q) === ownIsin(p)) { p.costIsin = ownIsin(q); delete p.costUncertain }
+    if (p.cost !== null || q.cost === null) return
+    p.cost = q.cost; p.costCarried = true
+    const isin = q.costCarried ? q.costIsin : ownIsin(q)
+    if (isin) p.costIsin = isin
+  }
   for (const p of into.positions) {
-    if (!p.isin) {
-      const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
-      if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
-    }
-    if (p.cost !== null) continue
-    const same = from.positions.filter(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null && !isinClash(p, x))
-    // kilka pozycji o tym samym symbolu i ilości: najpierw ta ze zgodnym numerem
-    const q = same.find(x => !!x.isin && !!p.isin) ?? same[0]
-    if (q) { p.cost = q.cost; p.costCarried = true }
+    const isin = ownIsin(p)
+    if (!isin || !rows.has(p)) continue
+    const mine = [...rows].filter(x => same(x, p) && ownIsin(x) === isin), theirs = [...sources].filter(x => same(x, p) && ownIsin(x) === isin)
+    if (!theirs.length) continue
+    // kilka wierszy tego samego papieru: tylko gdy każde przypisanie daje to samo
+    if (mine.length === theirs.length && theirs.every(x => x.cost === theirs[0]!.cost)) mine.forEach((x, i) => take(x, theirs[i]!))
+    mine.forEach(x => rows.delete(x)); theirs.forEach(x => sources.delete(x))
+  }
+  for (const p of rows) {
+    const can = [...sources].filter(x => same(x, p) && !isinClash(p, x))
+    if (can.length === 1 && [...rows].filter(x => same(x, p) && !isinClash(x, can[0]!)).length === 1) take(p, can[0]!)
   }
 }
 

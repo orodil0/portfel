@@ -34,7 +34,7 @@ export interface JournalEntry {
   /** Raport, ceny i wyceny, które plik podał bez zmian: [tabela, klucz, skrót wiersza] – cofnięcie wcześniejszego importu ich nie usuwa. */
   echo?: [JournalTable, unknown, string][]
   /** Koszty nabycia, które podał raport z tego pliku: [symbol, liczba, koszt]. */
-  costs?: [string, number, number][]
+  costs?: [string, number, number, string?][]
   /** Starszy raport (i jego ceny) pominięty, bo był już nowszy – wraca po cofnięciu nowszego. */
   shadow?: ShadowRow[]
 }
@@ -74,7 +74,7 @@ export function validJournal(v: unknown): v is Journal {
     && (e.changes === undefined || (Array.isArray(e.changes) && e.changes.every(c => !!c && typeof c === 'object' && JOURNAL_TABLES.includes(c.table) && c.key !== undefined && c.key !== null && 'before' in c && beforeFits(c.table, c.key, c.before) && str(c.after)
       && (c.table !== 'meta' || JOURNAL_META.includes(c.key as string)))))
     && (e.marked === undefined || typeof e.marked === 'boolean')
-    && (e.costs === undefined || (Array.isArray(e.costs) && e.costs.every(x => Array.isArray(x) && str(x[0]) && Number.isFinite(x[1]) && Number.isFinite(x[2]))))
+    && (e.costs === undefined || (Array.isArray(e.costs) && e.costs.every(x => Array.isArray(x) && str(x[0]) && Number.isFinite(x[1]) && Number.isFinite(x[2]) && (x[3] === undefined || typeof x[3] === 'string'))))
     && (e.echo === undefined || (Array.isArray(e.echo) && e.echo.every(x => Array.isArray(x) && ECHO_TABLES.includes(x[0]) && x[1] !== undefined && x[1] !== null && str(x[2]))))
     && (e.shadow === undefined || (Array.isArray(e.shadow) && e.shadow.every(x => !!x && (x.table === 'snapshots' || x.table === 'prices') && !!x.row && str(x.row.asOf) && beforeFits(x.table, x.key, x.row)))))
 }

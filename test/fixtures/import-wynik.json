@@ -438,6 +438,7 @@
      {
       "cost": 5000,
       "costCarried": true,
+      "costIsin": "IE0000000001",
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
@@ -1255,6 +1256,7 @@
      {
       "cost": 5000,
       "costCarried": true,
+      "costIsin": "IE0000000001",
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
@@ -2082,6 +2084,7 @@
      {
       "cost": 5000,
       "costCarried": true,
+      "costIsin": "IE0000000001",
       "currency": "PLN",
       "isin": "IE0000000001",
       "isinCarried": true,
