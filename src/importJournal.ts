@@ -24,6 +24,7 @@ import { TX_PL, type Account, type ImportIssue, type Price, type Snapshot, type 
 import { hash } from './brokers/hash'
 import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
+import { reportDay } from './core/staleState'
 import { UNDONE_FIXED, ownIsin, pairCosts } from './brokers/store'
 import { ECHO_TABLES } from './core/importJournal'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
@@ -193,6 +194,16 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const to = same ? heir(c, later.filter(l => newer.has(l))) : after
     if ((!same || to) && !filled) { if (to) pass.push({ to: to.id, change: c })
       kept[c.table] = (kept[c.table] ?? 0) + 1; if (c.table === 'meta') stays.push(`${META_LABEL[c.key as string] ?? c.key}: zmienione po tym imporcie`); continue }
+    // #314: stan cofanego importu zastąpił starszy (błąd dawnego cofania), a ten sam plik wczytano już wcześniej i tamten import
+    // nadal obowiązuje – zostaje jego stan; cofnięcie tamtego importu przywróci to, co było przed oboma
+    if (c.table === 'snapshots' && same && cur && (!c.before || (c.before as Snapshot).asOf < (cur as Snapshot).asOf)) {
+      const first = live.find(l => !newer.has(l) && l.print === e.print && l.accounts.includes(c.key as string))
+      if (first) {
+        if (first.changes) pass.push({ to: first.id, change: c })
+        stays.push('raport rachunku: ten sam plik wczytano już wcześniej i tamten import nadal obowiązuje')
+        continue
+      }
+    }
     let back = c
     if (ECHO_TABLES.includes(c.table)) {
       const key = stable(c.key), at = (x: unknown) => stable(x) === key
@@ -336,6 +347,12 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     if (claims.size) costs.push({ ...snap, positions })
     if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
     if (unsure.length) restore.push(`koszt nabycia zostaje, ale nie wiadomo, czy dotyczy tego papieru (trafi do „Kosztów do sprawdzenia”): ${unsure.join(', ')}`)
+  }
+  // #314: gdy nie da się zachować takiego stanu, ostrzegamy przed zatwierdzeniem
+  const registry = await readRegistry()
+  for (const c of revert) if (c.table === 'snapshots') {
+    const day = reportDay(c.key as string, live, registry), after = (c.before as Snapshot | null)?.asOf.slice(0, 10) ?? ''
+    if (day && after < day) restore.push(`⚠ po cofnięciu stan rachunku będzie starszy niż raport z ${day} z nadal obowiązującego importu – wczytaj potem ten raport ponownie`)
   }
   // „Do poprawy”: otwarte sprawy, które po cofnięciu nie mają już podstawy. Decyzji użytkownika nie ruszamy.
   const dropped = new Set(revert.filter(c => c.table === 'issues').map(c => c.key as number))

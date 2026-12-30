@@ -30,6 +30,7 @@ import { markBadQuote } from '../feedData'
 import { offerUndo } from './Undo'
 import { SplitCashCard } from './SplitCash'
 import { SignCheckNote } from './SignCheck'
+import { StaleStateNote } from './StaleState'
 import { localDay } from '../core/day'
 
 export const BENCH = [
@@ -370,6 +371,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
         <div className="seg dark" role="group" aria-label="Okres" id="okres" ref={periodRow}>{PERIODS.map(([id]) => <button key={id} className={!customFrom && period === id ? 'on' : ''} aria-pressed={!customFrom && period === id} onClick={() => setPeriod(id)}>{id}</button>)}
           <label className={'small from' + (customFrom ? ' on' : '')}>od <input type="date" aria-label="Własny początek okresu" value={customFrom ?? want} max={today} onChange={e => setCustomFrom(e.target.value || null)} /></label></div>
       </div>
+      <StaleStateNote m={m} keep={keep} />
       <SignCheckNote m={m} keep={keep} />
       <SplitCashCard m={m} keep={keep} />
       <QuoteJumpsCard m={m} keep={keep} prices={data?.prices} views={views} hints={hints} />
