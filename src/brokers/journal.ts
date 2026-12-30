@@ -75,8 +75,8 @@ export interface Recorded { id: string; file: string; print: string; broker: str
   recognised: number[]
   /** Fakty o walorach, które podaje plik (spis walorów). */
   facts: Observation[]
-  /** Koszty nabycia podane przez raport z pliku. */
-  costs?: [string, number, number][]
+  /** Koszty nabycia podane przez raport z pliku (symbol, ilość, koszt, ISIN z pliku – '' gdy go nie podawał). */
+  costs?: [string, number, number, string?][]
   /** Starszy raport pominięty przy zapisie. */
   shadow?: ShadowRow[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */

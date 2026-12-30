@@ -7,7 +7,7 @@ import { ensureCostBasis } from '../costBasis'
 import { PART_MARK, SPLITS_KEY, paperNames, type SymbolSplits } from '../core/symbolSplit'
 import { db, getMeta, setMeta } from '../db'
 import type { ImportProblem, Tx } from '../core/types'
-import { atomic, ensureAccount, assertNotArchived, recordIssues, saveSnapshot, putPrice, openingInTx } from './store'
+import { ownIsin, atomic, ensureAccount, assertNotArchived, recordIssues, saveSnapshot, putPrice, openingInTx } from './store'
 import { hash } from './hash'
 import { watch, record, amend, nextId, type Watch } from './journal'
 import { observations } from '../core/instruments'
@@ -280,7 +280,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     // spis walorów: fakty z treści pliku – zebrane przed zapisem raportu, który dopisuje do niego ISIN z poprzedniego
     const facts = observations(rows.map(r => ({ broker: r.account.split('|')[0]!, tx: { ...r.tx, ...draft.stamp } })), main ? draft.snapshot : undefined)
     // koszty z samego pliku – zanim zapis uzupełni je z innego raportu
-    const costs = main ? (draft.snapshot?.positions ?? []).filter(p => p.cost !== null && !p.costCarried).map(p => [p.symbol, p.quantity, p.cost!] as [string, number, number]) : []
+    const costs = main ? (draft.snapshot?.positions ?? []).filter(p => p.cost !== null && !p.costCarried).map(p => [p.symbol, p.quantity, p.cost!, ownIsin(p)] as [string, number, number, string]) : []
     const shadow = draft.snapshot && main ? await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main }) : []
     for (const p of draft.prices ?? []) shadow.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
     if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))

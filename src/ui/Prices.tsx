@@ -225,7 +225,7 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
       </>}
       {unchecked.length > 0 && <div id="niesprawdzone-koszty">
         {unchecked.some(h => !h.costDoubt) && <p className="small">Kwoty wpisane ręcznie zanim aplikacja zaczęła pilnować, ilu sztuk dotyczą. Zysk jest z nich liczony jak dotąd. Sprawdź, czy każda to koszt wszystkich obecnych sztuk, i potwierdź ją albo wpisz nową.</p>}
-        {unchecked.some(h => h.costDoubt) && <p className="small">Koszty przejęte z innego raportu, choć pod tym symbolem znamy więcej niż jeden numer ISIN, więc mogą dotyczyć innego papieru. Potwierdź kwotę albo wpisz właściwą.</p>}
+        {unchecked.some(h => h.costDoubt) && <p className="small">Koszty przejęte z innego raportu, których nie da się potwierdzić numerem ISIN, więc mogą dotyczyć innego papieru. Potwierdź kwotę albo wpisz właściwą.</p>}
         {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.{h.costDoubt && ' (przejęty z innego raportu)'}</span>
           <span><button onClick={() => saveReportCost(h.account, h.symbol, h.cost)}>Potwierdź</button>{' '}
             <input type="text" inputMode="decimal" aria-label={`Nowy koszt ${symLabel(h.symbol)}`} placeholder="nowa kwota" value={val[k(h)] ?? ''}

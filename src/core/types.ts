@@ -72,6 +72,10 @@ export interface SnapshotPos {
   isinCarried?: boolean
   /** `cost` przejęty z innego raportu tego rachunku – cofnięcie raportu, który go podał, go usuwa. */
   costCarried?: boolean
+  /** ISIN z pliku, z którego przejęto `cost`; brak = ten plik go nie podawał. */
+  costIsin?: string
+  /** Po cofnięciu importu nie da się potwierdzić, z którego papieru jest przejęty `cost` – do sprawdzenia. */
+  costUncertain?: boolean
   /** Ręczny wpis bez ceny – wartość nieznana (nie 0). */
   noPrice?: boolean
 }

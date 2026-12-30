@@ -62,7 +62,8 @@ it('cofnięcie importu z przejętym kosztem wraca do raportu z własnym kosztem 
   // drugi numer pod tym symbolem znany z innego pliku
   const reg = (await db.meta.get('instruments'))!.value as any
   await db.meta.put({ key: 'instruments', value: { ...reg, ETFX: [...reg.ETFX, { field: 'isin', from: 'operacja', value: J, broker: 'PKO', day: '2026-01-05', imports: ['x'] }] } })
-  expect(await state()).toEqual({ gain: 150, doubt: true, total: true })
+  // #308: koszt przejęty przy zgodnym ISIN nie jest oznaczany, choć pod symbolem znamy drugi numer
+  expect(await state()).toEqual({ gain: 150, doubt: false, total: false })
   await undo(next.name)
   expect(await state()).toEqual({ gain: 50, doubt: false, total: false })
 })

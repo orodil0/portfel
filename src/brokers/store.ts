@@ -126,19 +126,56 @@ function pricesOf(s: Snapshot) {
 }
 /** Dwa różne znane numery ISIN to dwa papiery; brak numeru (PKO „wycena na dzień”) niczego nie wyklucza. */
 export const isinClash = (a: SnapshotPos, b: SnapshotPos) => !!a.isin && !!b.isin && a.isin.trim().toUpperCase() !== b.isin.trim().toUpperCase()
-/** Uzupełnia z innego raportu tego rachunku brakujący koszt nabycia (gdy ilość papieru się zgadza, a ISIN nie przeczy) i ISIN (gdy dla symbolu jest jeden). */
-function fillCosts(into: Snapshot, from: Snapshot) {
-  for (const p of into.positions) {
-    if (!p.isin) {
-      const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
-      if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
+/** ISIN, który pozycja ma z własnego pliku (przeniesiony z innego raportu nim nie jest). */
+export const ownIsin = (p: SnapshotPos) => (p.isinCarried ? '' : (p.isin ?? '').trim().toUpperCase())
+/**
+ * Przypisuje wierszom źródła kosztu jeden do jednego: najpierw przy zgodnym ISIN, potem tylko gdy dla symbolu i ilości
+ * został jeden wiersz i jedno możliwe źródło (także bez kosztu). Kolejność wierszy nie ma znaczenia (#308).
+ */
+export function pairCosts(into: SnapshotPos[], from: SnapshotPos[], take: (p: SnapshotPos, q: SnapshotPos) => void) {
+  const same = (a: SnapshotPos, b: SnapshotPos) => a.symbol === b.symbol && Math.abs(a.quantity - b.quantity) < 1e-9
+  const rows = new Set(into), sources = new Set(from)
+  for (const p of into) {
+    const isin = ownIsin(p)
+    if (!isin || !rows.has(p)) continue
+    const mine = [...rows].filter(x => same(x, p) && ownIsin(x) === isin), theirs = [...sources].filter(x => same(x, p) && ownIsin(x) === isin)
+    if (!theirs.length) continue
+    if (mine.length === theirs.length) {
+      // kilka wierszy tego samego papieru: gdy koszty źródeł są równe, albo gdy żaden wiersz nie ma kosztu, a każde źródło ma – suma jest wtedy pewna
+      const equal = theirs.every(x => x.cost === theirs[0]!.cost)
+      if (equal || (mine.every(x => x.cost === null) && theirs.every(x => x.cost !== null))) {
+        const doubt = theirs.find(x => x.costUncertain)
+        const sorted = [...theirs].sort((a, b) => a.cost! - b.cost!)
+        // niepewność jednego ze źródeł dotyczy całej grupy – inaczej o tym, który wiersz ją dostanie, decydowałaby kolejność
+        mine.forEach((x, i) => take(x, doubt ? { ...sorted[i]!, costCarried: true, costUncertain: true, costIsin: undefined } : sorted[i]!))
+      }
     }
-    if (p.cost !== null) continue
-    const same = from.positions.filter(x => x.symbol === p.symbol && Math.abs(x.quantity - p.quantity) < 1e-9 && x.cost !== null && !isinClash(p, x))
-    // kilka pozycji o tym samym symbolu i ilości: najpierw ta ze zgodnym numerem
-    const q = same.find(x => !!x.isin && !!p.isin) ?? same[0]
-    if (q) { p.cost = q.cost; p.costCarried = true }
+    mine.forEach(x => rows.delete(x)); theirs.forEach(x => sources.delete(x))
   }
+  for (const p of rows) {
+    const can = [...sources].filter(x => same(x, p) && !isinClash(p, x))
+    if (can.length === 1 && [...rows].filter(x => same(x, p) && !isinClash(x, can[0]!)).length === 1) take(p, can[0]!)
+  }
+}
+/**
+ * Uzupełnia z innego raportu tego rachunku brakujący ISIN (gdy dla symbolu jest jeden) i koszt nabycia; przy
+ * niejednoznaczności koszt zostaje nieznany.
+ */
+function fillCosts(into: Snapshot, from: Snapshot) {
+  for (const p of into.positions) if (!p.isin) {
+    const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
+    if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
+  }
+  pairCosts(into.positions, from.positions, (p, q) => {
+    // ponowne wczytanie raportu z kosztem tego samego papieru rozstrzyga niepewność po cofnięciu importu
+    if (p.costUncertain && q.cost === p.cost && !q.costCarried && ownIsin(q) && ownIsin(q) === ownIsin(p)) { p.costIsin = ownIsin(q); delete p.costUncertain }
+    if (p.cost !== null || q.cost === null) return
+    p.cost = q.cost; p.costCarried = true
+    // niepewny koszt zostaje niepewny, dopóki nie potwierdzi go raport z własnym kosztem tego papieru
+    if (q.costCarried && q.costUncertain) { p.costUncertain = true; return }
+    const isin = q.costCarried ? q.costIsin : ownIsin(q)
+    if (isin) p.costIsin = isin
+  })
 }
 
 /**
