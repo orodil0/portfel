@@ -120,7 +120,7 @@ export const partOf = (symbol: string, splits: SymbolSplits): { split: SymbolSpl
 
 export function validBasis(v: unknown): v is CostBasis {
   const num = (x: unknown) => typeof x === 'number' && Number.isFinite(x)
-  return !!v && typeof v === 'object' && num((v as CostBasis).quantity) && ((v as CostBasis).checked === undefined || typeof (v as CostBasis).checked === 'boolean') && !!(v as CostBasis).isins && typeof (v as CostBasis).isins === 'object' && Object.values((v as CostBasis).isins).every(num)
+  return !!v && typeof v === 'object' && num((v as CostBasis).quantity) && ((v as CostBasis).checked === undefined || typeof (v as CostBasis).checked === 'boolean') && ((v as CostBasis).over === undefined || typeof (v as CostBasis).over === 'boolean') && !!(v as CostBasis).isins && typeof (v as CostBasis).isins === 'object' && Object.values((v as CostBasis).isins).every(num)
 }
 export function validSplits(v: unknown): v is SymbolSplits {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false

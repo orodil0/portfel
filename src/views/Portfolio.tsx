@@ -24,6 +24,7 @@ import { Dashboard } from '../ui/Dashboard'
 import { ExtSlot } from '../ext'
 import { CapitalCard } from '../ui/Capital'
 import { AmbiguousPrices, MissingCosts, MissingPrices, saveReportCost, StaleRates, SuspectPrices } from '../ui/Prices'
+import { UncheckedNote } from '../ui/Unchecked'
 import { costKey } from '../core/reports'
 import { assets, isBond, scopeKeep, scopeOptions } from '../core/view'
 import { closedPositions, currencyExposure } from '../core/exposure'
@@ -349,7 +350,7 @@ function OpenPositions({ m, hs, cash, bondsApart, setBonds }: { m: Model; hs: Mo
           <th className="r" data-col="koszt" data-label="Koszt">{zl(tot.cost)}{noCost > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noCost} poz. o nieznanym koszcie</div>}</th>
           <th className="r" data-col="wartosc" data-label="Wartość">{zl(tot.value + cashTotal)}{unpriced > 0 && <div className="small muted" style={{ fontWeight: 400 }}>część wyceniona</div>}</th>
           <th className="r" data-col="udzial" data-label="Udział">{whole > 0.005 ? (unpriced > 0 ? '100% części wycenionej' : '100%') : '—'}</th>
-          <th className={'r ' + sign(tot.gain)} data-col="zysk" data-label={MEASURES.unrealized}>{known.length ? zl(tot.gain) : '—'}{noGain > 0 && known.length > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noGain} poz. – <a href={unpriced ? '#brakujace-ceny' : '#brakujacy-koszt'}>uzupełnij</a></div>}</th>
+          <th className={'r ' + sign(tot.gain)} data-col="zysk" data-label={MEASURES.unrealized}>{known.length ? zl(tot.gain) : '—'}{noGain > 0 && known.length > 0 && <div className="small muted" style={{ fontWeight: 400 }}>bez {noGain} poz. – <a href={unpriced ? '#brakujace-ceny' : '#brakujacy-koszt'}>uzupełnij</a></div>}<UncheckedNote show={known.some(a => a.parts.some(x => x.costUnchecked))} /></th>
           <th className={'r ' + sign(tot.gain)} data-col="zysk-pc" data-label="Zysk %">{pct(known.length && tot.gainCost ? (tot.gain / tot.gainCost) * 100 : null)}</th>
           <th className="r" data-col="zwrot-dywidendy" data-label="Dywidendy do kosztu">{backTot.cost > 0.005 && Math.abs(backTot.net) > 0.005 ? <>{pc1((backTot.net / backTot.cost) * 100)}<div className="muted small" style={{ fontWeight: 400 }}>{zl(backTot.net)}</div></> : '—'}</th></tr></tfoot>
       </table></div>
@@ -609,6 +610,7 @@ function Result({ m, p, keep }: { m: Model; p: Performance; keep: (a: string) =>
           : <div className="kpi hl"><span>{p.result < 0 ? 'Wynik' : 'Zysk'}{p.transfers.preliminary && ' (wstępny)'}</span><b className={sign(p.result)}>{zl(p.result)}</b><span className="muted">wartość minus wpłaty netto</span></div>}
         <div className="kpi"><span>Stopa roczna</span><b className={sign(p.xirr)}>{p.xirr === null ? '—' : pct(p.xirr * 100)}</b><span className="muted" data-xirr-note>{p.xirr === null && p.xirrReason ? XIRR_WHY[p.xirrReason] : 'XIRR: uwzględnia, kiedy wpłacałeś'}</span></div>
       </div>
+      <UncheckedNote show={p.unchecked || p.uncheckedUnrealized} />
       <UncostedSales m={m} keep={keep} effect={`wynik, procent i stopa roczna nie są pokazywane – wartość minus wpłaty netto (${zl(p.result)}) zawiera cały przychód z tych sztuk jako zysk.`} />
       {p.untracked > 0 && <p className="small warn">Bez kosztu zakupu albo historii (gotówka i pozycje z raportu: {p.untrackedAccounts.map(a => m.engine.label(a)).join(', ')}) – {zl(p.untracked)}. Wchodzą do wartości portfela, ale nie do wyniku i XIRR. Uzupełnij koszt w tabeli <a href="#brakujacy-koszt">„Brak kosztu zakupu”</a>, dodaj zakupy albo wpisz wpłaty na cały rachunek w karcie <a href="#wplaty-bez-historii">„Wpłaty na rachunki bez historii”</a>.</p>}
       {p.capitalGaps.map(g => <p key={g.account} className="small warn">{m.engine.label(g.account)} – wpisane wpłaty nie wchodzą jeszcze do wyniku: {g.missing.join('; ')}. <a href="#wplaty-bez-historii">Wpłaty na rachunki bez historii</a></p>)}

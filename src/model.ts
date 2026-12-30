@@ -2,6 +2,7 @@ import { qtyAfter, sortTx } from './core/lots'
 import type { CapitalConfirmed, CapitalFlows } from './core/capital'
 import { liveQuery } from 'dexie'
 import { instrumentFacts, type Instruments } from './core/instruments'
+import { carriedDoubt } from './core/costDoubt'
 import { ANSWERS_KEY, isinQuestions, separatedIsins, type IsinAnswers, type IsinQuestion } from './core/isinQuestions'
 import { readRegistry } from './brokers/instruments'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
@@ -160,6 +161,11 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
   setPaperNames(paperNames(splits)); setQuoteSymbols(quoteSymbols(splits))
   const isinAnswers = setting<IsinAnswers>('instrumentAnswers', {})
   const conflicts = symbolConflicts(tx, snapshots, separated(Object.values(isinAnswers).some(a => a.different) ? await getMeta<Instruments>('instruments', {}) : {}, isinAnswers, tx, snapshots, splits))
+  // #301: spis walorów czytamy tylko, gdy jakiś raport ma przejęty koszt
+  // liczy się ISIN całego symbolu z pliku: po rozdziale przejęty koszt nadal może pochodzić od drugiego papieru
+  const known = snapshots.some(s => s.positions.some(p => p.costCarried))
+    ? carriedDoubt(await getMeta<Instruments>('instruments', {}), rawTx, rawSnapshots, isinAnswers) : undefined
+  const doubt = known && ((broker: string, symbol: string) => known(broker, fileSymbol(symbol)))
   const capital = setting<CapitalFlows>('capitalFlows', {})
   const capitalConfirmed = setting<CapitalConfirmed>('capitalConfirmed', {})
   const priceMap = resolvePrices(prices, conflicts, accountPrices)
@@ -182,7 +188,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
       const withTx = new Set(txIn.map(t => t.account))
       const reports = snapsIn.filter(s => !withTx.has(s.account) && accounts.has(s.account))
       for (const s of reports) for (const p of s.positions) if (p.valueCurrency !== 'PLN') await fx.ensure(p.valueCurrency, s.asOf, today)
-      const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates, costBasis))]
+      const holdings = [...engine.holdings(), ...reports.flatMap(s => reportHoldings(s, engine, fx, priceMap, today, reportCosts, reportDates, costBasis, doubt))]
         .map(h => { const c = conflicts.get(h.symbol); return c ? { ...h, ambiguous: canPin(c, h.account) ? 'price' as const : 'lots' as const } : h })
         // #68: nieprzypisane dane rozdzielonego symbolu – partie tej pozycji mogą należeć do dwóch walorów
         .map(h => (splitPending.some(u => u.account === h.account && u.symbol === storedSymbol(h.symbol, splits)) ? { ...h, ambiguous: 'lots' as const } : h))
@@ -203,7 +209,7 @@ export async function buildModel(src: PortfelDB = db, data?: ModelData): Promise
           const t = txIn.filter(x => x.account === account)
           const eng = new TaxEngine(t, accounts, fx, priceMap, losses, divSource, false, false, feeCost)
           const reps = t.length ? [] : snapsIn.filter(x => x.account === account && accounts.has(account))
-          const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates, costBasis))]
+          const hs = [...eng.holdings(), ...reps.flatMap(x => reportHoldings(x, eng, fx, priceMap, today, reportCosts, reportDates, costBasis, doubt))]
           performance(eng, t, hs, fx, () => true, today, reps, capital, capitalConfirmed)
           return null
         } catch (ex: any) { const msg = String(ex?.message ?? ex); if (MISSING_RATE.test(msg)) return msg; throw ex }

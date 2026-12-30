@@ -1,4 +1,5 @@
 import { ExpandRow } from '../ui/ExpandRow'
+import { UncheckedNote } from '../ui/Unchecked'
 import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
 import { validPitRate } from '../core/backup'
@@ -103,7 +104,7 @@ export function Wrappers({ m }: { m: Model }) {
       <div className="card" data-simulation><h3>Symulacja przy obecnych cenach</h3>
         <p className="small muted">To, co by się stało, gdybyś dziś sprzedał i wypłacił wszystko. Zmienia się z każdą zmianą cen; nie sumuję tego z efektem powyżej.</p>
         <div className="kpis">
-          <div className="kpi" data-unrealized><span title="19% od zysku netto pozycji z wyceną, osobno dla IKE i dla OKI; strata na jednym nie obniża podatku na drugim">Podatek od obecnych zysków, gdyby sprzedać wszystko dziś na zwykłym rachunku (IKE i OKI)</span><b>{zl(sv.unrealized)}</b>{sv.unpriced > 0 && <span className="small muted" data-unpriced> bez wyceny: {sv.unpriced}</span>}</div>
+          <div className="kpi" data-unrealized><span title="19% od zysku netto pozycji z wyceną, osobno dla IKE i dla OKI; strata na jednym nie obniża podatku na drugim">Podatek od obecnych zysków, gdyby sprzedać wszystko dziś na zwykłym rachunku (IKE i OKI)</span><b>{zl(sv.unrealized)}</b>{sv.unpriced > 0 && <span className="small muted" data-unpriced> bez wyceny: {sv.unpriced}</span>}<UncheckedNote show={m.holdings.some(h => h.costUnchecked && (h.wrapper === 'IKE' || h.wrapper === 'OKI'))} /></div>
           <div className="kpi" data-ikze-exit><span>Podatek {IKZE_EXIT * 100}% przy wypłacie z IKZE po 65. roku życia</span><b className={sign(-sv.ikzeExit)}>{zl(-sv.ikzeExit)}</b></div>
         </div>
         <p className="small muted">Podatek od zysków liczony od zysku netto rachunku, nie mniej niż 0; pozycje bez ceny pominięte. Wartości według bieżących cen.</p>

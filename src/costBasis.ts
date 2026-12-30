@@ -13,12 +13,15 @@ export const BASIS_KEY = 'reportCostBasis'
 async function view() {
   const [snapshots, tx, splits] = await Promise.all([db.snapshots.toArray(), db.tx.toArray(), getMeta<SymbolSplits>(SPLITS_KEY, {})])
   const papers = reports(snapshots, { symbolSplits: splits })
-  const of = (key: string): CostBasis => {
+  const at = (key: string) => {
     const shown = Object.keys(paperAccountSettings({ [key]: 0 }, tx, snapshots, splits))[0] ?? key
     const i = shown.lastIndexOf('§'), account = shown.slice(0, i), symbol = shown.slice(i + 1)
-    return compositionOf(papers.find(s => s.account === account)?.positions.filter(p => p.symbol === symbol) ?? [])
+    return papers.find(s => s.account === account)?.positions.filter(p => p.symbol === symbol) ?? []
   }
-  return { of, splits, snapshots }
+  const of = (key: string): CostBasis => compositionOf(at(key))
+  /** Czy pod kluczem stoi koszt przejęty z innego raportu – wpisana kwota go wtedy zastępuje. */
+  const carried = (key: string) => at(key).some(p => p.costCarried)
+  return { of, carried, splits, snapshots }
 }
 
 /**
@@ -46,7 +49,7 @@ export async function saveReportCost(account: string, symbol: string, total: num
   await db.transaction('rw', db.meta, db.snapshots, db.tx, async () => {
     const costs = { ...await getMeta<Record<string, number>>('reportCosts', {}) }, basis = { ...await getMeta<Record<string, CostBasis>>(BASIS_KEY, {}) }
     const key = costKey(account, symbol)
-    if (total === null) { delete costs[key]; delete basis[key] } else { costs[key] = Math.round(total * 100) / 100; basis[key] = { ...(await view()).of(key), checked: true } }
+    if (total === null) { delete costs[key]; delete basis[key] } else { costs[key] = Math.round(total * 100) / 100; const v = await view(); basis[key] = { ...v.of(key), checked: true, ...(v.carried(key) ? { over: true } : {}) } }
     await db.meta.put({ key: 'reportCosts', value: costs })
     await db.meta.put({ key: BASIS_KEY, value: basis })
   })
