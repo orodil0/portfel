@@ -4,7 +4,7 @@ import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
 import { validPitRate } from '../core/backup'
 import { CommitNumber } from '../ui/CommitNumber'
-import { getMeta, setMeta } from '../db'
+import { getMeta, setMeta, setMetaEntry } from '../db'
 import { useSort } from '../ui/sort'
 import { useLive, type Model } from '../model'
 import { type Wrapper } from '../core/types'
@@ -32,7 +32,7 @@ export function Wrappers({ m }: { m: Model }) {
   const retire = useLive(() => getMeta<number>('retireYears', RETIRE_YEARS)) // A06
   const refRate = useLive(() => getMeta<number>('okiRefRate', OKI.refRate)) // A17
   if (jdg === undefined || pitRate === undefined || manual === undefined || marks === undefined || retire === undefined || refRate === undefined) return null
-  const setMark = (key: string, v: string) => { const next = { ...marks }; if (v) next[key] = v as FlowMark; else delete next[key]; return setMeta('wrapperFlows', next) }
+  const setMark = (key: string, v: string) => setMetaEntry('wrapperFlows', key, (v as FlowMark) || undefined)
   const flows = (['IKE', 'IKZE'] as const).flatMap(w => wrapperFlows(m.engine, w, y, marks).map(f => ({ ...f, wrapper: w })))
   /** #195: co zmieni wybór „do potwierdzenia” przy przelewie z decyzją – liczone tą samą funkcją co limit i odliczenie. */
   const preview = (w: Wrapper, key: string) => {
@@ -49,10 +49,10 @@ export function Wrappers({ m }: { m: Model }) {
   const sv = savings(m.engine, m.hypo, pitRate, m.holdings, manual, !!jdg, marks)
   const noLimit = sv.years.filter(r => r.noLimit).map(r => r.year)
   const savePaid = async (w: Wrapper, v: string | null) => {
-    const next = { ...manual }, k = paidKey(w, y)
-    if (v === null || v.trim() === '') delete next[k]
-    else { const x = +v.replace(',', '.').replace(/\s/g, ''); if (!isFinite(x) || x < 0) return; next[k] = Math.round(x * 100) / 100 }
-    await setMeta('wrapperPaid', next); setEdit({ ...edit, [k]: '' })
+    const k = paidKey(w, y)
+    let paid: number | undefined
+    if (v !== null && v.trim() !== '') { const x = +v.replace(',', '.').replace(/\s/g, ''); if (!isFinite(x) || x < 0) return; paid = Math.round(x * 100) / 100 }
+    await setMetaEntry('wrapperPaid', k, paid); setEdit({ ...edit, [k]: '' })
   }
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
   return (
@@ -225,7 +225,7 @@ function OkiCard({ m, refRate }: { m: Model; refRate: number }) {
       </div>
       <details className="small"><summary>Ustaw kwalifikację instrumentów ({syms.length})</summary>
         {syms.map(({ h, kind }) => <div key={h.symbol} className="row"><span>{symLabel(h.symbol)} <span className="muted">{h.region} · {h.exposure}</span></span>
-          <select value={kind} onChange={e => setMeta('okiOverrides', { ...ov, [h.symbol]: e.target.value })}>{OKI_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>)}
+          <select value={kind} onChange={e => setMetaEntry('okiOverrides', h.symbol, e.target.value)}>{OKI_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>)}
       </details>
       <p className="small muted">Propozycja: polskie papiery w PLN = kwalifikowane, obligacje skarbowe = część bezpieczna. Ustawa wymaga spółki z kapitałem w PLN
         albo funduszu z co najmniej 70% takich aktywów – sprawdź i popraw. Podatek liczony od bieżącej wartości zamiast średniej rocznej; niekwalifikowane od całej wartości (założenie ostrożne).</p>

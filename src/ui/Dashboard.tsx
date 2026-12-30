@@ -6,7 +6,7 @@ import { coverage as capitalCoverage } from '../core/capital'
 import { bondTx } from '../core/bondLots'
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLive, type Model } from '../model'
-import { db, getMeta, setMeta } from '../db'
+import { db, getMeta, addMetaItem } from '../db'
 import type { Performance } from '../core/performance'
 import { assets, isBond } from '../core/view'
 import { flowDays, positionReturn, withFlowDays, valueLines, periodGain, pointAt, sampleDates, twr, realResult, type RealResult, type ValuePoint } from '../core/history'
@@ -379,7 +379,7 @@ export function Dashboard({ m, keep, summary, perf, bondsTogether, onBonds, sect
           <span className="small"><b>{symLabel(h.symbol)}</b> · {m.engine.label(h.account)} · {dayPl(h.date)} · {h.ratio >= 1 ? 'podział' : 'scalenie'} {ratioLabel(h.ratio)} · z {+h.held.toFixed(6)} szt. zrobi się {+(h.held * h.ratio).toFixed(6)}</span>
           <span><button className="primary" onClick={async () => { const id = await db.tx.add(splitTx(h)); offerUndo(`Dodano podział ${symLabel(h.symbol)} ${ratioLabel(h.ratio)}`, () => db.tx.delete(id)) }}>Dodaj podział {ratioLabel(h.ratio)}</button>{' '}
             {data?.prices.get(h.symbol) && <><button onClick={async () => offerUndo(`Ukryto kurs ${symLabel(h.symbol)} z ${dayPl(h.date)}`, await markBadQuote(data.prices.get(h.symbol)!.id, h.date, [h.symbol]))}>To błędny kurs</button>{' '}</>}
-            <button onClick={async () => setMeta('splitDismissed', [...(await getMeta<string[]>('splitDismissed', [])), hintKey(h)])}>To nie podział</button></span></div>)}
+            <button onClick={() => addMetaItem('splitDismissed', hintKey(h))}>To nie podział</button></span></div>)}
       </div>}
       {/* szeroki ekran: wykres wartości i największe pozycje obok siebie (8 + 4 z 12 kolumn), gdy sąsiadują w układzie; węziej jedno pod drugim */}
       {sections.map((id, i) => {

@@ -1,25 +1,23 @@
 import { useState } from 'react'
-import { getMeta, setMeta } from '../db'
+import { updateMeta, setMetaEntry } from '../db'
 import { date, zl } from '../fmt'
 import type { Model } from '../model'
-import { capitalConflicts, capitalOf, confirmCapital, coverage, entryLabel, type CapitalConfirmed, type CapitalEntry, type CapitalFlows } from '../core/capital'
+import { capitalConflicts, capitalOf, confirmCapital, coverage, entryLabel, type CapitalEntry, type CapitalFlows } from '../core/capital'
 import { limitFor, WRAPPED, type ManualPaid } from '../core/wrappers'
 import type { Wrapper } from '../core/types'
 import { performance } from '../core/performance'
 import { localDay } from '../core/day'
 
 const num = (v: string) => { const x = +v.replace(',', '.').replace(/\s/g, ''); return v.trim() === '' || !isFinite(x) ? null : x }
-const save = async (account: string, entries: CapitalEntry[]) => {
-  const next: CapitalFlows = { ...(await getMeta<CapitalFlows>('capitalFlows', {})) }
+/** Zmiana liczona od wpisów w bazie, nie od tych na ekranie (#310). */
+const save = (account: string, change: (cur: CapitalEntry[]) => CapitalEntry[]) => updateMeta<CapitalFlows>('capitalFlows', {}, all => {
+  const next = { ...all }, entries = change(all[account] ?? [])
   if (entries.length) next[account] = entries; else delete next[account]
-  await setMeta('capitalFlows', next)
-}
-/** Zapis albo wycofanie potwierdzenia kompletności wpłat rachunku (#93 etap 2). */
-const confirm = async (account: string, entries: CapitalEntry[] | null, through = '') => {
-  const next: CapitalConfirmed = { ...(await getMeta<CapitalConfirmed>('capitalConfirmed', {})) }
-  if (entries) next[account] = confirmCapital(entries, through, new Date().toISOString()); else delete next[account]
-  await setMeta('capitalConfirmed', next)
-}
+  return next
+})
+/** Zapis albo wycofanie potwierdzenia kompletności wpłat rachunku (#93 etap 2). Potwierdzane są wpisy, które były na ekranie. */
+const confirm = (account: string, entries: CapitalEntry[] | null, through = '') =>
+  setMetaEntry('capitalConfirmed', account, entries ? confirmCapital(entries, through, new Date().toISOString()) : undefined)
 const order = (e: CapitalEntry[]) => [...e].sort((a, b) => a.when.localeCompare(b.when))
 
 /**
@@ -49,9 +47,10 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
         const wrapped = WRAPPED.includes(w)
         const p = performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports, m.capital, m.capitalConfirmed)
         const add = async (e: CapitalEntry) => {
-          const bad = capitalConflicts(entries, e, today)
-          if (bad.length) { setErr({ ...err, [a]: bad[0] }); return false }
-          await save(a, [...entries, e]); return true
+          let bad: string | undefined
+          await save(a, cur => { bad = capitalConflicts(cur, e, today)[0]; return bad ? cur : [...cur, e] })
+          if (bad) setErr({ ...err, [a]: bad })
+          return !bad
         }
         const submit = async () => {
           const v = num(f.amount)
@@ -68,7 +67,7 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
             <div className="row"><b>{m.engine.label(a)} · {w}</b><span className="small muted">wycena {zl(p.endValue)}</span></div>
             {entries.length > 0 && <div className="scroll"><table className="t small"><thead><tr><th className="l">Okres</th><th>Kwota</th><th></th></tr></thead><tbody>
               {entries.map((e, i) => <tr key={i}><td className="l">{entryLabel(e)}</td><td className="r">{e.amount > 0 ? 'wpłata ' : 'wypłata '}{zl(Math.abs(e.amount))}</td>
-                <td className="r"><button className="link" onClick={() => save(a, entries.filter((_, j) => j !== i))}>Usuń</button></td></tr>)}
+                <td className="r"><button className="link" onClick={() => save(a, cur => { const at = cur.findIndex(x => JSON.stringify(x) === JSON.stringify(e)); return cur.filter((_, j) => j !== at) })}>Usuń</button></td></tr>)}
             </tbody></table></div>}
             {c ? <p className="small">Wpłaty minus wypłaty: <b>{zl(c.net)}</b> · wynik rachunku: <b className={p.incomplete || p.uncosted ? '' : p.result >= 0 ? 'pos' : 'neg'}>{p.incomplete ? '— (pozycja bez ceny)' : p.uncosted ? '— (sprzedaż bez zakupu w historii)' : zl(p.result)}</b>
               {!c.dated && <span className="muted"> · bez dat operacji: wynik w złotych tak, stopa zwrotu w czasie i XIRR nie</span>}
@@ -92,11 +91,11 @@ export function CapitalCard({ m, keep, manual, jdg }: { m: Model; keep: (a: stri
             </div>
             {err[a] && <p className="small warn">⚠ {err[a]}</p>}
             {fromLimits.length > 0 && <p className="small">W licznikach limitów {w} masz wpisane kwoty za {fromLimits.map(x => x.year).join(', ')}{sameWrapper > 1 && ` (masz kilka rachunków ${w} – przenieś je tylko wtedy, gdy dotyczą tego rachunku)`}.{' '}
-              <button className="link" onClick={() => save(a, [...entries, ...fromLimits.map(x => ({ mode: 'year' as const, when: x.year, amount: x.amount }))])}>Przypisz je do tego rachunku</button></p>}
+              <button className="link" onClick={() => save(a, cur => fromLimits.reduce((list, x) => { const e = { mode: 'year' as const, when: x.year, amount: x.amount }; return capitalConflicts(list, e, today).length ? list : [...list, e] }, cur))}>Przypisz je do tego rachunku</button></p>}
           </div>)
       })}
       {stale.map(a => { const c = capitalOf(m.capital[a])!; const imp = performance(m.engine, m.tx, m.holdings, m.fx, x => x === a, undefined, m.reports)
         return <p key={a} className="small warn">{m.engine.label(a)} ma już zaimportowaną historię operacji, więc wynik liczę z niej (wpłaty minus wypłaty z importu: {zl(imp.deposits + imp.withdrawals)}), a wpisane ręcznie {zl(c.net)} pomijam – nic nie jest liczone dwa razy.
-          Jeśli import nie obejmuje całego okresu, dodaj brakujące wpłaty jako operacje. <button className="link" onClick={() => save(a, [])}>Usuń ręczne wpisy</button></p> })}
+          Jeśli import nie obejmuje całego okresu, dodaj brakujące wpłaty jako operacje. <button className="link" onClick={() => save(a, () => [])}>Usuń ręczne wpisy</button></p> })}
     </div>)
 }

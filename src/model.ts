@@ -7,7 +7,7 @@ import { ANSWERS_KEY, isinQuestions, separatedIsins, type IsinAnswers, type Isin
 import { readRegistry } from './brokers/instruments'
 import { amountPriceSuspects, canPin, resolvePrices, symbolConflicts, type AccountPrices, type SuspectPrice, type SymbolConflict } from './core/identity'
 import { useEffect, useState } from 'react'
-import { db, getMeta, setMeta, type PortfelDB } from './db'
+import { db, getMeta, setMeta, type PortfelDB, setMetaEntry } from './db'
 import { reportCut } from './core/bookDay'
 import { applyTxEdits, ledger, openingFor, reports as reportView, splitsOf, type Reading, type TxEdit } from './core/ledger'
 import { paperAccountSettings, paperNames, paperPrices, quoteSymbols, splitFacts, unassigned, type SymbolSplits, type Unassigned, storedSymbol } from './core/symbolSplit'
@@ -285,7 +285,7 @@ export async function loadIsinQuestions(): Promise<IsinQuestion[]> {
   return isinQuestions(instrumentFacts(splitFacts(await readRegistry(), splitsOf(reading)), tx, snapshots), symbolConflicts(tx, snapshots), await getMeta<IsinAnswers>(ANSWERS_KEY, {}))
 }
 export async function saveIsinAnswer(q: IsinQuestion, different: boolean) {
-  await setMeta(ANSWERS_KEY, { ...(await getMeta<IsinAnswers>(ANSWERS_KEY, {})), [q.symbol]: { isins: q.isins, different } })
+  await setMetaEntry(ANSWERS_KEY, q.symbol, { isins: q.isins, different })
 }
 /** Operacje i raporty z bazy w zapisie obliczeń (korekty, rozdział walorów, dzień księgowania) oraz ustawienia, z którymi je odczytano. */
 export async function readLedger(): Promise<{ tx: Tx[]; snapshots: Snapshot[]; rawSnapshots: Snapshot[]; reading: Reading }> {

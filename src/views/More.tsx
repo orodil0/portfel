@@ -4,7 +4,7 @@ import { SymbolSplitCard } from '../ui/SymbolSplits'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountState, type AccountState } from '../core/accountState'
 import { buildManualReport, foreignPrevious, rowsFrom, snapshotPrices, type ManualRow } from '../core/manualReport'
-import { db, localCounts, wipe, getMeta, setMeta } from '../db'
+import { db, localCounts, wipe, getMeta, updateMeta, setMetaEntry } from '../db'
 import { restoreBackup } from '../restore'
 import { useSort } from '../ui/sort'
 import { ExtSlot } from '../ext'
@@ -31,7 +31,7 @@ function FxCard() {
   const fb = useLive(() => getMeta<Record<string, number>>('fxFallback', {})) ?? {}
   const [bad, setBad] = useState<string | null>(null)
   // kurs musi być dodatni: zero albo liczba ujemna zerowałyby wyceny, a kopii z taką wartością nie dałoby się odtworzyć
-  const set = (c: string, v: number | null) => { const { [c]: _, ...rest } = fb; return setMeta('fxFallback', v === null ? rest : { ...rest, [c]: v }) }
+  const set = (c: string, v: number | null) => setMetaEntry('fxFallback', c, v ?? undefined)
   return (
     <div className="card"><h3>Kursy walut</h3>
       <p className="small muted">Kursy średnie NBP pobierane są automatycznie (api.nbp.pl). Kursy zapasowe są używane tylko wtedy, gdy NBP jest niedostępny – wynik będzie wtedy przybliżony. Kurs zapisuje się po wyjściu z pola; puste pole usuwa kurs.</p>
@@ -50,9 +50,11 @@ function ClassCard({ m }: { m: Model }) {
   const syms = [...new Map(m.holdings.map(h => [h.symbol, h])).values()].sort((a, b) => a.symbol.localeCompare(b.symbol))
   const opts = (k: keyof Cls) => [...new Set(m.holdings.map(h => h[k]).filter(Boolean) as string[])].sort()
   const set = (symbol: string, k: keyof Cls, v: string) => {
-    const cur = { ...ov[symbol] }
-    if (v.trim()) cur[k] = v.trim(); else delete cur[k]
-    setMeta('classOverrides', { ...ov, [symbol]: cur })
+    void updateMeta<Record<string, Partial<Cls>>>('classOverrides', {}, all => {
+      const cur = { ...all[symbol] }
+      if (v.trim()) cur[k] = v.trim(); else delete cur[k]
+      return { ...all, [symbol]: cur }
+    })
   }
   const fields: [keyof Cls, string][] = [['market', 'Rynek / indeks'], ['sector', 'Branża'], ['assetClass', 'Klasa'], ['exposure', 'Waluta ekspozycji']]
   return (
@@ -63,7 +65,7 @@ function ClassCard({ m }: { m: Model }) {
           <tr key={h.symbol}><td><b>{symLabel(h.symbol)}</b></td>
             {fields.map(([k]) => <td key={k} className="l"><input list={'dl-' + k} defaultValue={ov[h.symbol]?.[k] ?? ''} placeholder={auto[k] ?? ''}
               onBlur={e => set(h.symbol, k, e.target.value)} /></td>)}
-            <td>{ov[h.symbol] && Object.keys(ov[h.symbol]).length > 0 && <button onClick={() => { const { [h.symbol]: _, ...rest } = ov; setMeta('classOverrides', rest) }}>Przywróć</button>}</td></tr>) })}</tbody></table></div>
+            <td>{ov[h.symbol] && Object.keys(ov[h.symbol]).length > 0 && <button onClick={() => setMetaEntry('classOverrides', h.symbol, undefined)}>Przywróć</button>}</td></tr>) })}</tbody></table></div>
       <p className="small muted">Szare podpowiedzi to klasyfikacja automatyczna (skład WIG20 i branże z wbudowanej listy, stan {CLS_VERIFIED}). Wpisz własną wartość, aby ją zastąpić; puste pole przywraca automat.</p>
     </details></div>)
 }
