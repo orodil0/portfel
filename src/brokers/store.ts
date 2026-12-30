@@ -130,7 +130,7 @@ export const isinClash = (a: SnapshotPos, b: SnapshotPos) => !!a.isin && !!b.isi
 export const ownIsin = (p: SnapshotPos) => (p.isinCarried ? '' : (p.isin ?? '').trim().toUpperCase())
 /**
  * Przypisuje wierszom źródła kosztu jeden do jednego: najpierw przy zgodnym ISIN, potem tylko gdy dla symbolu i ilości
- * został jeden wiersz i jedno możliwe źródło (także bez kosztu). Kolejność wierszy nie ma znaczenia (#308).
+ * został łącznie jeden wiersz i jedno źródło (także bez kosztu) bez sprzecznych ISIN. Kolejność wierszy nie ma znaczenia (#308).
  */
 export function pairCosts(into: SnapshotPos[], from: SnapshotPos[], take: (p: SnapshotPos, q: SnapshotPos) => void) {
   const same = (a: SnapshotPos, b: SnapshotPos) => a.symbol === b.symbol && Math.abs(a.quantity - b.quantity) < 1e-9
@@ -139,22 +139,19 @@ export function pairCosts(into: SnapshotPos[], from: SnapshotPos[], take: (p: Sn
     const isin = ownIsin(p)
     if (!isin || !rows.has(p)) continue
     const mine = [...rows].filter(x => same(x, p) && ownIsin(x) === isin), theirs = [...sources].filter(x => same(x, p) && ownIsin(x) === isin)
-    if (!theirs.length) continue
-    if (mine.length === theirs.length) {
-      // kilka wierszy tego samego papieru: gdy koszty źródeł są równe, albo gdy żaden wiersz nie ma kosztu, a każde źródło ma – suma jest wtedy pewna
-      const equal = theirs.every(x => x.cost === theirs[0]!.cost)
-      if (equal || (mine.every(x => x.cost === null) && theirs.every(x => x.cost !== null))) {
-        const doubt = theirs.find(x => x.costUncertain)
-        const sorted = [...theirs].sort((a, b) => a.cost! - b.cost!)
-        // niepewność jednego ze źródeł dotyczy całej grupy – inaczej o tym, który wiersz ją dostanie, decydowałaby kolejność
-        mine.forEach((x, i) => take(x, doubt ? { ...sorted[i]!, costCarried: true, costUncertain: true, costIsin: undefined } : sorted[i]!))
-      }
-    }
-    mine.forEach(x => rows.delete(x)); theirs.forEach(x => sources.delete(x))
+    // mniej źródeł niż wierszy: nie wiadomo, który je dostaje – wszystko zostaje w porównaniu i blokuje eliminację
+    if (theirs.length < mine.length) continue
+    const equal = theirs.every(x => x.cost === theirs[0]!.cost)
+    // różne kwoty: tylko gdy źródeł jest tyle co wierszy, żaden wiersz nie ma kosztu, a każde źródło ma – suma jest wtedy pewna
+    if (!equal && !(theirs.length === mine.length && mine.every(x => x.cost === null) && theirs.every(x => x.cost !== null))) continue
+    const doubt = theirs.find(x => x.costUncertain)
+    const sorted = [...theirs].sort((a, b) => a.cost! - b.cost!)
+    // niepewność jednego ze źródeł dotyczy całej grupy – inaczej o tym, który wiersz ją dostanie, decydowałaby kolejność
+    mine.forEach((x, i) => { take(x, doubt ? { ...sorted[i]!, costCarried: true, costUncertain: true, costIsin: undefined } : sorted[i]!); rows.delete(x); sources.delete(sorted[i]!) })
   }
   for (const p of rows) {
-    const can = [...sources].filter(x => same(x, p) && !isinClash(p, x))
-    if (can.length === 1 && [...rows].filter(x => same(x, p) && !isinClash(x, can[0]!)).length === 1) take(p, can[0]!)
+    const left = [...sources].filter(x => same(x, p))
+    if (left.length === 1 && [...rows].filter(x => same(x, p)).length === 1 && !isinClash(p, left[0]!)) take(p, left[0]!)
   }
 }
 /**

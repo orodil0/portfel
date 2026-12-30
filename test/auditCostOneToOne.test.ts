@@ -69,12 +69,35 @@ it('#309: źródło bez ISIN – kwota zostaje do sprawdzenia, a ponowne wczytan
   await load(rep('2026-03-09', 'm', W(300, I, 250)))
   expect(await view()).toEqual([150, false])
 })
-it('#309: starszy wpis dziennika bez ISIN jest rozstrzygany po spisie walorów', async () => {
+it('#309: starszy wpis dziennika bez ISIN ani nie potwierdza, ani nie wyklucza – koszt zostaje do sprawdzenia', async () => {
   await load(rep('2026-02-09', 'l', W(280, J, 250))); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
   const j = (await db.meta.get('importJournal'))!
   await db.meta.put({ key: 'importJournal', value: { ...(j.value as any), entries: (j.value as any).entries.map((e: any) => ({ ...e, ...(e.costs ? { costs: e.costs.map((c: any) => c.slice(0, 3)) } : {}) })) } })
   await undo('m.pdf')
-  expect((await view())[0]).toBe(null)
+  expect(await view()).toEqual([150, true])
+})
+
+it('#309: dwa przejęte wiersze potrzebują dwóch wierszy z jednego raportu', async () => {
+  const march = () => load(rep('2026-03-09', 'm', W(150, I, 110), W(150, I, 110))), april = () => load(rep('2026-04-09', 'k', W(200, I), W(200, I)))
+  const earlier = async (files: [string, string, number][]) => {
+    await wipe()
+    for (const [day, name, n] of files) await load(rep(day, name, ...Array.from({ length: n }, () => W(150, I, 110))))
+    await march(); await april()
+    const p = await undo('m.pdf') as { restore: string[] }
+    return [(await view())[0], p.restore.join(' ').includes('zostanie usunięty')]
+  }
+  expect(await earlier([['2026-02-09', 'l', 1]])).toEqual([null, true])
+  expect(await earlier([['2026-02-09', 'l', 2]])).toEqual([180, false])
+  expect(await earlier([['2026-01-09', 's', 1], ['2026-02-09', 'l', 1]])).toEqual([null, true])
+})
+
+it('#308: niedopasowany wiersz albo źródło tego samego ISIN blokuje eliminację', async () => {
+  for (const march of [[W(150, I, 110), W(150, I, 110), W(150, J, 75)], [W(150, J, 75), W(150, I, 110), W(150, I, 110)]]) {
+    await wipe(); await load(rep('2026-03-09', 'm', ...march)); await load(rep('2026-04-09', 'k', W(230, I), W(230)))
+    expect(await costs()).toEqual([110, null])
+  }
+  await wipe(); await load(rep('2026-03-09', 'm', W(150, I, 110), W(150, J, 75))); await load(rep('2026-04-09', 'k', W(230, I), W(230, I), W(230)))
+  expect(await costs()).toEqual([null, null, null])
 })
 
 it('niepewny koszt po cofnięciu zostaje niepewny także po nowszym raporcie bez kosztu', async () => {
