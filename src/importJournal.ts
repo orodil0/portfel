@@ -102,6 +102,51 @@ const changedCsv = (t: Tx) => {
 }
 
 /** Plan cofnięcia na bieżącym stanie bazy. */
+type CostRow = NonNullable<JournalEntry['costs']>[number]
+type Claim = { cost: number; isin: string }
+const groupBy = <K, V>(items: Iterable<V>, key: (v: V) => K) => {
+  const out = new Map<K, V[]>()
+  for (const v of items) { const k = key(v), list = out.get(k); if (list) list.push(v); else out.set(k, [v]) }
+  return out
+}
+const sameCost = (a: CostRow, p: SnapshotPos, cost = p.cost) => a[0] === p.symbol && Math.abs(a[1] - p.quantity) < 1e-9 && a[2] === cost
+
+/**
+ * Które przejęte koszty nadal ktoś podaje: tak (zgodny ISIN) albo nie wiadomo (brak numeru); braku w wyniku – nikt.
+ * Jeden wiersz raportu pokrywa jeden wiersz pozycji, a wierszy z różnych raportów nie sumujemy, bo mogą opisywać tę samą
+ * sztukę – dla każdego papieru liczy się raport, który pokrywa najwięcej (#309).
+ */
+function covered(positions: SnapshotPos[], claims: Map<SnapshotPos, Claim>, reports: CostRow[][]) {
+  const out = new Map<SnapshotPos, 'yes' | 'unsure'>()
+  for (const [symbol, all] of groupBy(claims, ([p]) => p.symbol)) {
+    // dwa znane różne ISIN to na pewno różne sztuki; wiersz bez numeru łączy całą grupę
+    const groups = all.every(([, c]) => c.isin) ? [...groupBy(all, ([, c]) => c.isin).values()] : [all]
+    for (const group of groups) {
+      let best = new Map<SnapshotPos, 'yes' | 'unsure'>(), score = 0
+      for (const rows of reports) {
+        const left = rows.filter(a => a[0] === symbol), got = new Map<SnapshotPos, 'yes' | 'unsure'>()
+        const use = (p: SnapshotPos, cost: number, fits: (isin: string) => boolean) => {
+          const i = left.findIndex(a => sameCost(a, p, cost) && fits(a[3] ?? ''))
+          if (i >= 0) left.splice(i, 1)
+          return i >= 0
+        }
+        // wiersze z własnym kosztem zużywają źródło pierwsze
+        for (const p of positions) if (p.symbol === symbol && p.cost !== null && !p.costCarried) {
+          if (!use(p, p.cost, x => !!x && x === ownIsin(p))) use(p, p.cost, x => !x || !ownIsin(p))
+        }
+        for (const [p, c] of group) if (c.isin && use(p, c.cost, x => x === c.isin)) got.set(p, 'yes')
+        // wiersze bez numeru na końcu: tylko one mogą wziąć dowolne źródło
+        for (const [p, c] of [...group].sort((a, b) => Number(!a[1].isin) - Number(!b[1].isin)))
+          if (!got.has(p) && use(p, c.cost, x => !x || !c.isin)) got.set(p, 'unsure')
+        const value = got.size * (group.length + 1) + [...got.values()].filter(x => x === 'yes').length
+        if (value > score) { best = got; score = value }
+      }
+      for (const [p, how] of best) out.set(p, how)
+    }
+  }
+  return out
+}
+
 async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalEntry>, undone: Set<string>, keep?: number[]): Promise<Plan> {
   const pass: Plan['pass'] = [], take: Plan['take'] = []
   const later = live.filter(l => l.changes)
@@ -262,51 +307,33 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   }
   // koszt nabycia przejęty z raportu z tego pliku znika, chyba że inny wczytany plik podaje ten sam
   const costs: Snapshot[] = []
-  const same = (a: [string, number, number, string?], p: SnapshotPos) => a[0] === p.symbol && Math.abs(a[1] - p.quantity) < 1e-9 && a[2] === p.cost
-  // #309: ta sama kwota innego papieru niczego nie potwierdza; starsze wpisy dziennika nie mają ISIN – czytamy go ze spisu walorów
-  const registry = await readRegistry()
-  const isinOf = (l: JournalEntry, a: [string, number, number, string?]) => {
-    if (a[3] !== undefined) return a[3]
-    const found = new Set((Object.prototype.hasOwnProperty.call(registry, a[0]) ? registry[a[0]]! : []).filter(f => f.field === 'isin' && f.imports.includes(l.id)).map(f => f.value))
-    return found.size === 1 ? [...found][0]! : ''
-  }
+  // #309: ta sama kwota innego papieru niczego nie potwierdza; starsze wpisy dziennika nie mają ISIN, więc ani nie potwierdzają, ani nie wykluczają
   for (const account of e.accounts) {
     const back = revert.find(c => c.table === 'snapshots' && c.key === account)
     const cur = await db.snapshots.get(account)
     const snap = back ? back.before as Snapshot | null : cur
     if (!snap) continue
-    /** Czy inny wczytany raport podaje ten koszt dla tego samego papieru: tak, nie wiadomo (brak numeru) albo nie. */
-    const stated = (p: SnapshotPos, isin: string): 'yes' | 'unsure' | 'no' => {
-      const found = live.flatMap(l => (l.accounts.includes(account) ? (l.costs ?? []).filter(a => same(a, p)).map(a => isinOf(l, a)) : []))
-      return isin && found.includes(isin) ? 'yes' : found.some(x => !x || !isin) ? 'unsure' : 'no'
+    const claims = new Map<SnapshotPos, Claim>()
+    for (const p of snap.positions) {
+      const mine = p.costCarried ? e.costs?.find(a => sameCost(a, p)) : undefined
+      if (mine) claims.set(p, { cost: p.cost!, isin: ownIsin(p) || p.costIsin || mine[3] || '' })
     }
-    const carried = (p: SnapshotPos, cost: number, isin: string, how: 'yes' | 'unsure'): SnapshotPos => {
-      const { costIsin: _i, costUncertain: _u, ...rest } = p
-      if (how === 'unsure') unsure.push(p.symbol)
-      return { ...rest, cost, costCarried: true, ...(how === 'yes' ? { costIsin: isin } : { costUncertain: true }) }
-    }
-    const gone: string[] = [], unsure: string[] = []
-    let touched = false
-    // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt podaje też inny wczytany raport – znów jeden do jednego
-    const again = new Map<SnapshotPos, SnapshotPos>()
+    // cofnięcie przywraca stan sprzed uzupełnienia, ale ten sam koszt może podawać inny wczytany raport – znów jeden do jednego
     if (back && cur) pairCosts(snap.positions, cur.positions, (p, q) => {
-      if (p.cost !== null || q.cost === null || !q.costCarried) return
-      const isin = ownIsin(p) || q.costIsin || '', how = stated(q, isin)
-      if (how !== 'no') again.set(p, carried(p, q.cost, isin, how))
+      if (p.cost === null && q.cost !== null && q.costCarried) claims.set(p, { cost: q.cost, isin: ownIsin(p) || q.costIsin || '' })
     })
+    const stated = covered(snap.positions, claims, live.filter(l => l.accounts.includes(account)).map(l => l.costs ?? []))
+    const gone: string[] = [], unsure: string[] = []
     const positions = snap.positions.map(p => {
-      const mine = p.costCarried ? e.costs?.find(a => same(a, p)) : undefined
-      if (mine) {
-        const isin = ownIsin(p) || p.costIsin || isinOf(e, mine), how = stated(p, isin)
-        touched = true
-        if (how === 'no') { gone.push(p.symbol); const { costCarried: _c, costIsin: _i, costUncertain: _u, ...rest } = p; return { ...rest, cost: null } }
-        return carried(p, p.cost!, isin, how)
-      }
-      const got = again.get(p)
-      if (got) touched = true
-      return got ?? p
+      const claim = claims.get(p)
+      if (!claim) return p
+      const { costCarried: _c, costIsin: _i, costUncertain: _u, ...rest } = p
+      const how = stated.get(p)
+      if (!how) { gone.push(p.symbol); return { ...rest, cost: null } }
+      if (how === 'unsure') unsure.push(p.symbol)
+      return { ...rest, cost: claim.cost, costCarried: true, ...(how === 'yes' ? { costIsin: claim.isin } : { costUncertain: true }) }
     })
-    if (touched) costs.push({ ...snap, positions })
+    if (claims.size) costs.push({ ...snap, positions })
     if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
     if (unsure.length) restore.push(`koszt nabycia zostaje, ale nie wiadomo, czy dotyczy tego papieru (trafi do „Kosztów do sprawdzenia”): ${unsure.join(', ')}`)
   }
