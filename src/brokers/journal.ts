@@ -138,7 +138,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const confirm = (await db.tx.bulkGet(r.recognised)).filter((t): t is Tx => !!t?.imports && !t.imports.includes(id))
   if (confirm.length) await db.tx.bulkPut(confirm.map(t => ({ ...t, imports: [...t.imports!, id] })))
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
-  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(r.bare?.length ? { bare: r.bare } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
+  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(r.bare ? { bare: r.bare } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
   if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }

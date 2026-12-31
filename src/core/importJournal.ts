@@ -35,7 +35,8 @@ export interface JournalEntry {
   echo?: [JournalTable, unknown, string][]
   /** Koszty nabycia, które podał raport z tego pliku: [symbol, liczba, koszt]. */
   costs?: [string, number, number, string?][]
-  /** Wiersze raportu bez kosztu: [symbol, liczba, ISIN z pliku]. Starsze wpisy ich nie mają. */
+  /** Wiersze raportu bez kosztu: [symbol, liczba, ISIN z pliku]; przy raporcie zapisywane zawsze, także puste. Brak pola (starsze
+   * wpisy) = nie wiadomo, czy takie były, więc wpis nie potwierdza kosztu na pewno. */
   bare?: [string, number, string][]
   /** Starszy raport (i jego ceny) pominięty, bo był już nowszy – wraca po cofnięciu nowszego. */
   shadow?: ShadowRow[]

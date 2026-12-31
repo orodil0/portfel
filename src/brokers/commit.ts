@@ -282,7 +282,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     // koszty z samego pliku – zanim zapis uzupełni je z innego raportu
     const costs = main ? (draft.snapshot?.positions ?? []).filter(p => p.cost !== null && !p.costCarried).map(p => [p.symbol, p.quantity, p.cost!, ownIsin(p)] as [string, number, number, string]) : []
     // wiersze bez kosztu też: przy cofaniu pokazują, że raport miał drugą partię tego papieru (#309)
-    const bare = main ? (draft.snapshot?.positions ?? []).filter(p => p.cost === null).map(p => [p.symbol, p.quantity, ownIsin(p)] as [string, number, string]) : []
+    const bare = main && draft.snapshot ? draft.snapshot.positions.filter(p => p.cost === null).map(p => [p.symbol, p.quantity, ownIsin(p)] as [string, number, string]) : undefined
     const shadow = draft.snapshot && main ? await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main }) : []
     for (const p of draft.prices ?? []) shadow.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
     if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))
