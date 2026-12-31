@@ -116,3 +116,16 @@ it('cofnięcie importu: jeden przejęty koszt nie zasila drugiego wiersza', asyn
   await undo('k.pdf')
   expect((await costs()).filter(c => c !== null)).toEqual([250])
 })
+
+it('#309: druga partia tego samego papieru w pozostałym raporcie – po cofnięciu koszt do sprawdzenia', async () => {
+  for (const second of [W(150, I, 70), W(150, I)]) {
+    await wipe(); await load(rep('2026-02-09', 'l', W(150, I, 250), second)); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
+    await undo('m.pdf')
+    expect(await view()).toEqual([150, true])
+  }
+})
+it('#309: jeden wiersz bez ISIN nie podtrzymuje dwóch papierów naraz', async () => {
+  await load(rep('2026-02-09', 'l', W(150, undefined, 250))); await load(rep('2026-03-09', 'm', W(150, I, 250), W(150, J, 250))); await load(rep('2026-04-09', 'k', W(200, I), W(200, J)))
+  await undo('m.pdf')
+  expect((await costs()).filter(c => c !== null)).toEqual([250])
+})
