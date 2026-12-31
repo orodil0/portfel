@@ -305,12 +305,17 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       return fits.length === 1 ? fits[0] : undefined
     }
     const sure = (q: SnapshotPos) => !q.costUncertain && !!q.costIsin && !q.isinCarried && q.costIsin === ownIsin(q)
-    const gone: string[] = [], unsure: string[] = []
+    const gone: string[] = [], unsure: string[] = [], changed: string[] = []
+    const amount = (x: number) => `${x.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`
     snap.positions.forEach((p, i) => {
-      const was = shown(p), now = next.positions[i]!
+      // ten sam raport: wiersz po miejscu (dwie partie tego samego papieru mają różne kwoty)
+      const at = cur?.asOf === snap.asOf ? cur.positions[i] : undefined
+      const was = at && at.costCarried && at.cost !== null && at.symbol === p.symbol && Math.abs(at.quantity - p.quantity) < 1e-9 && ownIsin(at) === ownIsin(p) ? at : shown(p), now = next.positions[i]!
       if (was && now.cost === null) gone.push(p.symbol)
+      else if (was && now.costCarried && now.cost !== was.cost) changed.push(`${p.symbol} z ${amount(was.cost!)} na ${amount(now.cost!)} (${now.costUncertain ? 'do sprawdzenia' : 'pewny'})`)
       else if (was && sure(was) && !sure(now)) unsure.push(p.symbol)
     })
+    if (changed.length) restore.push(`koszt nabycia przejęty z innych raportów zmieni się: ${changed.join('; ')}`)
     if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
     if (unsure.length) restore.push(`koszt nabycia zostaje, ale nie wiadomo, czy dotyczy tego papieru (trafi do „Kosztów do sprawdzenia”): ${unsure.join(', ')}`)
   }

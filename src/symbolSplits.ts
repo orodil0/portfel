@@ -16,7 +16,7 @@ import { SPLITS_KEY, addedInApp, fileSymbols, entryKey, openingPlan, partId, pos
 import type { Price, Snapshot, Tx } from './core/types'
 import { ACCOUNT_KEYED, SYMBOL_KEYED } from './core/assetId'
 import { BOND_NOMINAL, bondInfo } from './core/bonds'
-import { compositionOf, sameBasis, type CostBasis } from './core/reports'
+import { compositionOf, doubtable, sameBasis, type CostBasis } from './core/reports'
 import { BASIS_KEY } from './costBasis'
 import { PART_MARK } from './core/paperId'
 import { hash } from './brokers/hash'
@@ -58,7 +58,7 @@ async function cleanupPlan(symbol: string, before: SymbolSplits, change: Change,
   const basis = (await getMeta<Record<string, CostBasis>>(BASIS_KEY, {}))
   /** Czy ręczny koszt pod `key` dotyczy tego składu (bez zapisanego składu: tak). */
   const fits = (key: string, positions: Snapshot['positions']) => !basis[key] || sameBasis(basis[key]!, compositionOf(positions))
-  const carried = (positions: Snapshot['positions']) => positions.some(p => p.costCarried)
+  const carried = (positions: Snapshot['positions']) => positions.some(doubtable)
   const stored = (account: string) => (id: string) => manual.has(account) && !own.has(`stan:${account}§${id}`)
   const values = new Map<(typeof CLEANED)[number], Record<string, unknown>>()
   for (const k of CLEANED) { const v = (await db.meta.get(k))?.value; values.set(k, v && typeof v === 'object' ? v as Record<string, unknown> : {}) }

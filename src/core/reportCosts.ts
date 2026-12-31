@@ -7,6 +7,8 @@
  * 2. Źródłem jest raport tego samego rachunku z tym samym papierem i liczbą sztuk, o ile między nim a raportem bieżącym żaden
  *    raport nie pokazuje zmiany: brak papieru, inna liczba sztuk albo wiersze, których nie da się przypisać, przerywają ciągłość.
  * 3. Zgodne źródła dają koszt pewny (do sprawdzenia tylko, gdy wiersz ma numer ISIN, a żadne źródło go nie podaje). Rozbieżne: kwota z najnowszego, do sprawdzenia. Dwie różne kwoty z tej samej chwili: brak kosztu.
+ *    Do sprawdzenia także, gdy obok źródła stoi wiersz bez numeru o tej samej liczbie sztuk i innym koszcie (`rival`), oraz własny
+ *    koszt, dla którego raport z tej samej chwili podaje inną kwotę (`clashes`).
  * 4. Wiersze dopasowujemy jeden do jednego w obrębie jednego raportu: po numerze ISIN, a bez numeru tylko wtedy, gdy symbol
  *    w całym zestawie oznacza jeden papier (jeden numer ISIN i w żadnym raporcie dwóch wierszy, które mogłyby być różnymi papierami).
  * 5. Koszt 0 jest kosztem, nie brakiem.
@@ -49,6 +51,18 @@ function singlePaper(reports: ReportRow[][]): (symbol: string) => boolean {
 }
 
 /**
+ * Wiersz bieżący z numerem ISIN przy raporcie, w którym obok jego odpowiednika stoi wiersz bez numeru o tej samej liczbie sztuk
+ * i innym koszcie (albo bez kosztu), a raport bieżący tego wiersza nie wyjaśnia: to on mógł być tym papierem. Wiersz z innym,
+ * znanym numerem niczego nie podważa.
+ */
+function rival(mine: ReportRow[], theirs: ReportRow[], p: ReportRow, q: ReportRow): boolean {
+  if (!p[3]) return false
+  const blank = (rows: ReportRow[]) => rows.filter(r => !r[3] && sameQty(r[1], p[1]))
+  const other = blank(theirs).filter(r => r !== q && r[2] !== q[2])
+  return other.length > blank(mine).length
+}
+
+/**
  * Dopasowanie wierszy jednego symbolu: raport bieżący ↔ jeden inny raport. Zwraca wiersz źródła dla każdego dopasowanego wiersza
  * bieżącego; wiersz bez wpisu w wyniku nie ma w tym raporcie odpowiednika (ciągłość przerwana).
  */
@@ -84,14 +98,17 @@ export function deriveCosts(asOf: string, current: ReportRow[], sources: ReportS
   const single = singlePaper([current, ...older.map(s => s.rows)])
   for (const symbol of new Set(current.filter(r => r[2] === null).map(r => r[0]))) {
     const mine = current.filter(r => r[0] === symbol)
-    const pairs = older.map(s => ({ s, m: pair(mine, s.rows.filter(r => r[0] === symbol), single(symbol)) }))
+    const pairs = older.map(s => { const rows = s.rows.filter(r => r[0] === symbol); return { s, rows, m: pair(mine, rows, single(symbol)) } })
     for (const p of mine) {
       if (p[2] !== null) continue
       // od najnowszego raportu wstecz, do pierwszego, w którym tego wiersza nie da się wskazać
       const found: { at: string; id: string; cost: number; isin: string }[] = []
-      for (const { s, m } of pairs) {
+      // konkurencyjny wiersz bez numeru liczy się do pierwszego raportu z kosztem włącznie
+      let rivals = false
+      for (const { s, rows, m } of pairs) {
         const q = m.get(p)
         if (!q) break
+        if (!found.length && rival(mine, rows, p, q)) rivals = true
         if (q[2] !== null) found.push({ at: s.asOf, id: s.id, cost: q[2], isin: q[3] })
       }
       if (!found.length) continue
@@ -99,11 +116,30 @@ export function deriveCosts(asOf: string, current: ReportRow[], sources: ReportS
       const isinOf = (list: typeof found) => list.find(f => f.isin)?.isin ?? ''
       // wiersz z własnym numerem, a żadne źródło numeru nie podaje: tożsamości nie da się potwierdzić – kwota do sprawdzenia
       const blind = (list: typeof found) => !!p[3] && !isinOf(list)
-      if (found.every(f => f.cost === found[0]!.cost)) { out.set(p, { cost: found[0]!.cost, isin: isinOf(found), check: blind(found) }); continue }
+      if (found.every(f => f.cost === found[0]!.cost)) { out.set(p, { cost: found[0]!.cost, isin: isinOf(found), check: rivals || blind(found) }); continue }
       const newest = found.filter(f => f.at === found[0]!.at)
       if (!newest.every(f => f.cost === newest[0]!.cost)) continue
       out.set(p, { cost: newest[0]!.cost, isin: isinOf(newest), check: true })
     }
+  }
+  return out
+}
+
+/**
+ * Raport z tej samej chwili co bieżący podaje dla tego samego papieru i liczby sztuk inny własny koszt: który jest prawdziwy,
+ * zależałoby od kolejności wczytania. Porównujemy komplety kwot, więc dwa identyczne raporty nie dają znaku.
+ */
+function clashes(asOf: string, current: ReportRow[], sources: ReportSource[]): Set<ReportRow> {
+  const out = new Set<ReportRow>(), same = sources.filter(s => s.asOf === asOf)
+  if (!same.length) return out
+  const single = singlePaper([current, ...same.map(s => s.rows)])
+  const costsOf = (rows: ReportRow[], p: ReportRow) => rows
+    .filter(r => r[0] === p[0] && sameQty(r[1], p[1]) && r[2] !== null && (r[3] === p[3] || (single(p[0]) && (!r[3] || !p[3]))))
+    .map(r => r[2]!).sort((a, b) => a - b).join(' ')
+  for (const p of current) {
+    if (p[2] === null) continue
+    const mine = costsOf(current, p)
+    if (same.some(s => { const theirs = costsOf(s.rows, p); return !!theirs && theirs !== mine })) out.add(p)
   }
   return out
 }
@@ -150,6 +186,7 @@ export function withCosts(snap: Snapshot, sources: ReportSource[], kept: KeptCos
     }
   }
   const isin = isinFor(rows, sources, isins)
+  const clash = clashes(snap.asOf, rows, sources)
   // kwoty ze starszych danych: jeden do jednego, tylko jednoznacznie
   const old = new Map<number, KeptCost>(), free = new Set(kept)
   const need = positions.map((p, i) => ({ p, i })).filter(x => x.p.cost === null)
@@ -166,7 +203,7 @@ export function withCosts(snap: Snapshot, sources: ReportSource[], kept: KeptCos
   return { ...snap, positions: positions.map((p, i) => {
     let next = p
     if (!next.isin) { const found = isin(p.symbol); if (found) next = { ...next, isin: found, isinCarried: true } }
-    if (p.cost !== null) return next
+    if (p.cost !== null) return clash.has(rows[i]!) ? { ...next, costUncertain: true } : next
     const d = derived.get(rows[i]!), k = old.get(i)
     if (k && !(d && !d.check && d.cost === k[2])) return { ...next, cost: k[2], costCarried: true, costUncertain: true }
     if (!d) return next
