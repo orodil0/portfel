@@ -1,9 +1,10 @@
 import { db, getMeta } from '../db'
 import { hash } from './hash'
-import type { Account, ImportIssue, ImportProblem, Snapshot, SnapshotPos } from '../core/types'
+import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/types'
 import { ledger, openingFor, type Reading } from '../core/ledger'
 import { rowProposal } from '../core/issues'
 import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
+import { olderOf, ownIsin, rowsOf, settle, sourcesOf, type ReportEntry } from '../core/reportCosts'
 import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
 
 /** Zapis do bazy wspólny dla modułów domów maklerskich. */
@@ -99,19 +100,26 @@ export async function putPrice(symbol: string, price: number, currency: string, 
   return []
 }
 
-export async function saveSnapshot(s: Snapshot): Promise<ShadowRow[]> {
+/**
+ * Zapis raportu rachunku. Obowiązuje najnowszy; koszt nabycia, którego on nie podaje, wynika z całego zestawu obowiązujących
+ * raportów rachunku (#318, `core/reportCosts`) – tak samo bez względu na kolejność wczytania. `id` – odcisk wczytywanego pliku.
+ */
+export async function saveSnapshot(s: Snapshot, id = ''): Promise<ShadowRow[]> {
   const old = await db.snapshots.get(s.account)
+  const journal = await getMeta<{ entries: (ReportEntry & { accounts?: string[] })[] }>(JOURNAL_KEY, { entries: [] })
+  const older = olderOf(journal.entries ?? [], s.account)
+  const before = sourcesOf(journal.entries ?? [], s.account), sources = [...before, { id: id || `?${s.asOf}`, asOf: s.asOf, rows: rowsOf(s.positions) }]
   if (old && old.asOf > s.asOf) {
     // starszy raport może mieć koszt nabycia, którego brak w nowszym (PKO: „raport instrumentów” vs „wycena na dzień”)
     // zapis tylko, gdy coś doszło: pusty zapis udawałby w dzienniku, że ten plik podaje nowszy stan
-    const was = JSON.stringify(old)
-    fillCosts(old, s); if (JSON.stringify(old) !== was) await db.snapshots.put(old)
+    const next = settle(old, sources, { before, base: [old], keep: old, older })
+    if (JSON.stringify(next) !== JSON.stringify(old)) await db.snapshots.put(next)
     return [{ table: 'snapshots', key: s.account, row: s }, ...pricesOf(s).map(p => ({ table: 'prices' as const, key: p.symbol, row: p }))]
   }
-  if (old) fillCosts(s, old)
-  await db.snapshots.put(s)
+  const next = settle(s, sources, { before, base: old ? [old] : [], keep: old, older })
+  await db.snapshots.put(next)
   const skipped: ShadowRow[] = []
-  for (const p of pricesOf(s)) skipped.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
+  for (const p of pricesOf(next)) skipped.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
   return skipped
 }
 /** Ceny, które wynikają z raportu rachunku. */
@@ -124,56 +132,7 @@ function pricesOf(s: Snapshot) {
   // pozycja bez wyceny w raporcie nie tworzy ceny 0 i nie zastępuje ceny już znanej (#9)
   return [...agg].filter(([, a]) => a.q && !a.unknown).map(([symbol, a]) => ({ symbol, price: a.v / a.q, currency: a.c, asOf: s.asOf, source: s.broker }))
 }
-/** Dwa różne znane numery ISIN to dwa papiery; brak numeru (PKO „wycena na dzień”) niczego nie wyklucza. */
-export const isinClash = (a: SnapshotPos, b: SnapshotPos) => !!a.isin && !!b.isin && a.isin.trim().toUpperCase() !== b.isin.trim().toUpperCase()
-/** ISIN, który pozycja ma z własnego pliku (przeniesiony z innego raportu nim nie jest). */
-export const ownIsin = (p: SnapshotPos) => (p.isinCarried ? '' : (p.isin ?? '').trim().toUpperCase())
-/**
- * Przypisuje wierszom źródła kosztu jeden do jednego: najpierw przy zgodnym ISIN, potem tylko gdy dla symbolu i ilości
- * został łącznie jeden wiersz i jedno źródło (także bez kosztu) bez sprzecznych ISIN. Kolejność wierszy nie ma znaczenia (#308).
- */
-export function pairCosts(into: SnapshotPos[], from: SnapshotPos[], take: (p: SnapshotPos, q: SnapshotPos) => void) {
-  const same = (a: SnapshotPos, b: SnapshotPos) => a.symbol === b.symbol && Math.abs(a.quantity - b.quantity) < 1e-9
-  const rows = new Set(into), sources = new Set(from)
-  for (const p of into) {
-    const isin = ownIsin(p)
-    if (!isin || !rows.has(p)) continue
-    const mine = [...rows].filter(x => same(x, p) && ownIsin(x) === isin), theirs = [...sources].filter(x => same(x, p) && ownIsin(x) === isin)
-    // mniej źródeł niż wierszy: nie wiadomo, który je dostaje – wszystko zostaje w porównaniu i blokuje eliminację
-    if (theirs.length < mine.length) continue
-    const equal = theirs.every(x => x.cost === theirs[0]!.cost)
-    // różne kwoty: tylko gdy źródeł jest tyle co wierszy, żaden wiersz nie ma kosztu, a każde źródło ma – suma jest wtedy pewna
-    if (!equal && !(theirs.length === mine.length && mine.every(x => x.cost === null) && theirs.every(x => x.cost !== null))) continue
-    const doubt = theirs.find(x => x.costUncertain)
-    const sorted = [...theirs].sort((a, b) => a.cost! - b.cost!)
-    // niepewność jednego ze źródeł dotyczy całej grupy – inaczej o tym, który wiersz ją dostanie, decydowałaby kolejność
-    mine.forEach((x, i) => { take(x, doubt ? { ...sorted[i]!, costCarried: true, costUncertain: true, costIsin: undefined } : sorted[i]!); rows.delete(x); sources.delete(sorted[i]!) })
-  }
-  for (const p of rows) {
-    const left = [...sources].filter(x => same(x, p))
-    if (left.length === 1 && [...rows].filter(x => same(x, p)).length === 1 && !isinClash(p, left[0]!)) take(p, left[0]!)
-  }
-}
-/**
- * Uzupełnia z innego raportu tego rachunku brakujący ISIN (gdy dla symbolu jest jeden) i koszt nabycia; przy
- * niejednoznaczności koszt zostaje nieznany.
- */
-function fillCosts(into: Snapshot, from: Snapshot) {
-  for (const p of into.positions) if (!p.isin) {
-    const isins = new Set(from.positions.filter(x => x.symbol === p.symbol && x.isin).map(x => x.isin))
-    if (isins.size === 1) { p.isin = [...isins][0]; p.isinCarried = true }
-  }
-  pairCosts(into.positions, from.positions, (p, q) => {
-    // ponowne wczytanie raportu z kosztem tego samego papieru rozstrzyga niepewność po cofnięciu importu
-    if (p.costUncertain && q.cost === p.cost && !q.costCarried && ownIsin(q) && ownIsin(q) === ownIsin(p)) { p.costIsin = ownIsin(q); delete p.costUncertain }
-    if (p.cost !== null || q.cost === null) return
-    p.cost = q.cost; p.costCarried = true
-    // niepewny koszt zostaje niepewny, dopóki nie potwierdzi go raport z własnym kosztem tego papieru
-    if (q.costCarried && q.costUncertain) { p.costUncertain = true; return }
-    const isin = q.costCarried ? q.costIsin : ownIsin(q)
-    if (isin) p.costIsin = isin
-  })
-}
+export { ownIsin }
 
 /**
  * #72: bilans otwarcia rachunków `targets` liczony i zapisywany wewnątrz transakcji importu (te same reguły co „Utwórz bilans”:

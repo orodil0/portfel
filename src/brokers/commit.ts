@@ -283,7 +283,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
     const costs = main ? (draft.snapshot?.positions ?? []).filter(p => p.cost !== null && !p.costCarried).map(p => [p.symbol, p.quantity, p.cost!, ownIsin(p)] as [string, number, number, string]) : []
     // wiersze bez kosztu też: przy cofaniu pokazują, że raport miał drugą partię tego papieru (#309)
     const bare = main && draft.snapshot ? draft.snapshot.positions.filter(p => p.cost === null).map(p => [p.symbol, p.quantity, ownIsin(p)] as [string, number, string]) : undefined
-    const shadow = draft.snapshot && main ? await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main }) : []
+    const shadow = draft.snapshot && main ? await saveSnapshot(draft.snapshot.account === main ? draft.snapshot : { ...draft.snapshot, account: main }, filePrint || jid) : []
     for (const p of draft.prices ?? []) shadow.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))
     if (draft.valuations?.length && main) await db.valuations.bulkPut(draft.valuations.map(d => ({ ...d, account: main })))
     if (main) out.state = await stateOf(main, !!draft.check?.needsTx, !!ctx.batch)
@@ -312,7 +312,7 @@ export async function commit(draft: Draft, ctx: ImportContext, filePrint = draft
       if (links.some(mark)) await setMeta('importLinks', links.map(l => (mark(l) ? { ...l, opening: true } : l)))
     }
     if (main && draft.routing !== 'file' && draft.routing !== 'ask') out.label = (await db.accounts.get(main))?.label ?? main
-    await record(journal, { id: jid, file: file.name, print: filePrint, broker: draft.broker, accounts: [...new Set(draft.accounts.map(a => route.target(keyOf(a))))], same: out.same, recognised, facts, shadow, costs, bare,
+    await record(journal, { id: jid, file: file.name, print: filePrint, broker: draft.broker, accounts: [...new Set(draft.accounts.map(a => route.target(keyOf(a))))], same: out.same, recognised, facts, shadow, costs, bare, ...(draft.snapshot && main ? { report: [main, draft.snapshot.asOf] as [string, string] } : {}),
       ...(out.replaced && (out.replaced.removed || out.replaced.raw) ? { noUndo: 'import zastąpił wcześniejszą historię rachunku – nie da się jej bezpiecznie przywrócić' } : {}) })
   }).finally(() => journal?.stop())
   const later = draft.check?.deferred
