@@ -7,9 +7,10 @@ import type { Holding, TaxEngine } from './tax'
  *  Pozycja bez ceny w raporcie bierze cenę z tabeli cen (np. wpisaną ręcznie), gdy jest podana. */
 export const costKey = (account: string, symbol: string) => `${account}§${symbol}`
 
-/** #301: skład pozycji, którego dotyczy ręczny koszt: liczba sztuk łącznie i na ISIN. Wycena do niego nie należy. */
 /** Koszt, który może wymagać potwierdzenia: przejęty z innego raportu albo własny, sprzeczny z raportem z tej samej chwili. */
 export const doubtable = (p: { costCarried?: boolean; costUncertain?: boolean }) => !!(p.costCarried || p.costUncertain)
+
+/** #301: skład pozycji, którego dotyczy ręczny koszt: liczba sztuk łącznie i na ISIN. Wycena do niego nie należy. */
 export interface CostBasis { quantity: number; isins: Record<string, number>; /** użytkownik wpisał albo potwierdził kwotę (skład dopisany przez aplikację tego nie ma) */ checked?: boolean; /** kwota wpisana w miejsce przejętej z innego raportu – zastępuje ją */ over?: boolean }
 export function compositionOf(positions: { quantity: number; isin?: string }[]): CostBasis {
   const out: CostBasis = { quantity: 0, isins: {} }

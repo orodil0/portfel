@@ -295,9 +295,8 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     }
     const next = settle(snap, sourcesOf(live, account), { before: sourcesOf([...live, e], account), base: [snap], keep: cur ?? undefined, older: olderOf(live, account),
       drop: (k, same, alike) => rows(e, k).some(a => !up(a[3]) || !k[3] || up(a[3]) === k[3]) && !others.some(l => holds(l, k, same, alike)) })
-    if (stable(next) === stable(snap)) continue
-    costs.push(next)
-    // komunikaty: co użytkownik widzi teraz, a czego po cofnięciu nie będzie
+    if (stable(next) !== stable(snap)) costs.push(next)
+    // komunikaty: co użytkownik widzi teraz, a czego po cofnięciu nie będzie – także gdy sam stan „sprzed” z dziennika jest już właściwy
     const shown = (p: SnapshotPos) => {
       if (p.costCarried && p.cost !== null) return p
       if (p.cost !== null || !cur || cur === snap) return undefined
@@ -309,10 +308,14 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const amount = (x: number) => `${x.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`
     snap.positions.forEach((p, i) => {
       // ten sam raport: wiersz po miejscu (dwie partie tego samego papieru mają różne kwoty)
-      const at = cur?.asOf === snap.asOf ? cur.positions[i] : undefined
-      const was = at && at.costCarried && at.cost !== null && at.symbol === p.symbol && Math.abs(at.quantity - p.quantity) < 1e-9 && ownIsin(at) === ownIsin(p) ? at : shown(p), now = next.positions[i]!
+      const same = (q: SnapshotPos) => q.symbol === p.symbol && Math.abs(q.quantity - p.quantity) < 1e-9 && (!ownIsin(p) || !ownIsin(q) || ownIsin(p) === ownIsin(q))
+      const at = cur?.asOf === snap.asOf && cur.positions[i] && same(cur.positions[i]!) ? cur.positions[i] : undefined
+      const fits = at ? [at] : (cur?.positions.filter(same) ?? [])
+      // przejęta kwota, którą użytkownik widzi teraz przy tym wierszu (tylko gdy wiadomo, który to wiersz)
+      const seen = fits.length === 1 && fits[0]!.costCarried && fits[0]!.cost !== null ? fits[0] : undefined
+      const was = seen ?? shown(p), now = next.positions[i]!
       if (was && now.cost === null) gone.push(p.symbol)
-      else if (was && now.costCarried && now.cost !== was.cost) changed.push(`${p.symbol} z ${amount(was.cost!)} na ${amount(now.cost!)} (${now.costUncertain ? 'do sprawdzenia' : 'pewny'})`)
+      else if (seen && now.costCarried && now.cost !== seen.cost) changed.push(`${p.symbol} z ${amount(seen.cost!)} na ${amount(now.cost!)} (${now.costUncertain ? 'do sprawdzenia' : 'pewny'})`)
       else if (was && sure(was) && !sure(now)) unsure.push(p.symbol)
     })
     if (changed.length) restore.push(`koszt nabycia przejęty z innych raportów zmieni się: ${changed.join('; ')}`)

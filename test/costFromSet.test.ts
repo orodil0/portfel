@@ -262,6 +262,13 @@ describe('po #320: konkurencyjny wiersz bez numeru, ta sama chwila, podgląd', (
     await saveReportCost(s.account, 'ETFX', 70)
     expect(await gain()).toEqual([[30, false]])
   })
+  it('podgląd mówi o zmianie i zniknięciu kwoty także, gdy stan sprzed importu jest już właściwy', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 120]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]]))
+    expect((await undo('r4.pdf')).restore).toContain('koszt nabycia przejęty z innych raportów zmieni się: ETFX z 90,00 zł na 120,00 zł (pewny)')
+    await wipe()
+    await load(rep('r5', DAYS[2]!, [[I, 1, null]])); await load(rep('r3', DAYS[0]!, [[I, 1, 70]]))
+    expect((await undo('r3.pdf')).restore).toContain('koszt nabycia przejęty z tego raportu zostanie usunięty: ETFX')
+  })
   it('podgląd cofnięcia mówi o zmianie przejętej kwoty', async () => {
     await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
     expect((await undo('r4.pdf')).restore).toContain('koszt nabycia przejęty z innych raportów zmieni się: ETFX z 90,00 zł na 70,00 zł (pewny)')
