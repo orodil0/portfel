@@ -77,6 +77,7 @@ export interface Recorded { id: string; file: string; print: string; broker: str
   facts: Observation[]
   /** Koszty nabycia podane przez raport z pliku (symbol, ilość, koszt, ISIN z pliku – '' gdy go nie podawał). */
   costs?: [string, number, number, string?][]
+  bare?: [string, number, string][]
   /** Starszy raport pominięty przy zapisie. */
   shadow?: ShadowRow[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */
@@ -137,7 +138,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const confirm = (await db.tx.bulkGet(r.recognised)).filter((t): t is Tx => !!t?.imports && !t.imports.includes(id))
   if (confirm.length) await db.tx.bulkPut(confirm.map(t => ({ ...t, imports: [...t.imports!, id] })))
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
-  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
+  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(r.bare ? { bare: r.bare } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
   if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }
