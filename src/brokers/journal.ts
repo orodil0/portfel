@@ -78,6 +78,7 @@ export interface Recorded { id: string; file: string; print: string; broker: str
   /** Koszty nabycia podane przez raport z pliku (symbol, ilość, koszt, ISIN z pliku – '' gdy go nie podawał). */
   costs?: [string, number, number, string?][]
   bare?: [string, number, string][]
+  report?: [string, string]
   /** Starszy raport pominięty przy zapisie. */
   shadow?: ShadowRow[]
   /** Powód, dla którego importu nie da się cofnąć (np. zastąpił wcześniejszą historię). */
@@ -126,6 +127,9 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const j = await readJournal()
   // ten sam plik = ta sama treść, także pod inną nazwą
   const again = j.entries.some(e => e.print === r.print && !e.undone)
+  // #318: ten sam plik wczytany ponownie uzupełnia starszy wpis o pełny raport – od tej chwili jest on źródłem kosztu
+  const older = j.entries.find(e => e.print === r.print && !e.undone && !e.report && !!r.report && e.accounts.includes(r.report[0]))
+  if (older && r.report) { older.report = r.report; if (r.costs?.length) older.costs = r.costs; if (r.bare) older.bare = r.bare; await setMeta(JOURNAL_KEY, j) }
   const registry = await readRegistry()
   // fakt, którego spis jeszcze nie ma, to też zmiana – także przy ponownym imporcie pliku sprzed spisu
   if (!w.added && !changes.length && !removed && !bringsNew(registry, r.facts) && (again || (!r.recognised.length && !echo.length && !shadow.length))) return
@@ -138,7 +142,7 @@ export async function record(w: Watch, r: Recorded): Promise<void> {
   const confirm = (await db.tx.bulkGet(r.recognised)).filter((t): t is Tx => !!t?.imports && !t.imports.includes(id))
   if (confirm.length) await db.tx.bulkPut(confirm.map(t => ({ ...t, imports: [...t.imports!, id] })))
   const noUndo = r.noUndo ?? (removed ? 'import usunął wcześniejsze wpisy – nie da się ich bezpiecznie przywrócić' : undefined)
-  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(r.bare ? { bare: r.bare } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
+  j.entries.push({ id, at: new Date().toISOString(), file: r.file, print: r.print, broker: r.broker, accounts: r.accounts, added: w.added, same: r.same, marked: true, ...(costs.length ? { costs } : {}), ...(r.bare ? { bare: r.bare } : {}), ...(r.report ? { report: r.report } : {}), ...(echo.length ? { echo } : {}), ...(shadow.length ? { shadow } : {}), ...(noUndo ? { noUndo } : { changes }) })
   await setMeta(JOURNAL_KEY, trim(j))
   if (r.facts.length) await writeRegistry(confirmFacts(registry, r.facts, id))
 }

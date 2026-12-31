@@ -36,10 +36,10 @@ it('#308: dwa wiersze bez ISIN albo jeden na dwa źródła – koszt nieznany, n
     expect((await costs()).every(c => c === null)).toBe(true)
   }
 })
-it('#308: zgodny ISIN najpierw, pozostały wiersz dostaje pozostałe źródło w każdej kolejności', async () => {
+it('#308/#318: zgodny ISIN dostaje swój koszt; wiersz bez numeru nie dostaje kosztu przez eliminację, gdy raport ma dwa papiery', async () => {
   for (const march of [[A, B], [B, A]]) for (const april of [[W(400, I), W(150)], [W(150), W(400, I)]]) {
     await wipe(); await load(rep('2026-03-09', 'm', ...march)); await load(rep('2026-04-09', 'k', ...april))
-    expect(await costs()).toEqual([250, 70].sort())
+    expect(await costs()).toEqual([250, null])
   }
 })
 it('#308: źródło z inną liczbą sztuk nie konkuruje; koszt przy zgodnym ISIN nie jest oznaczany', async () => {
@@ -117,11 +117,12 @@ it('cofnięcie importu: jeden przejęty koszt nie zasila drugiego wiersza', asyn
   expect((await costs()).filter(c => c !== null)).toEqual([250])
 })
 
-it('#309: druga partia tego samego papieru w pozostałym raporcie – po cofnięciu koszt do sprawdzenia', async () => {
+it('#309: druga partia tego samego papieru w pozostałym raporcie – po cofnięciu kosztu nie ma', async () => {
   for (const second of [W(150, I, 70), W(150, I)]) {
     await wipe(); await load(rep('2026-02-09', 'l', W(150, I, 250), second)); await load(rep('2026-03-09', 'm', W(300, I, 250))); await load(rep('2026-04-09', 'k', W(400, I)))
     await undo('m.pdf')
-    expect(await view()).toEqual([150, true])
+    // #318: jak po wczytaniu samych pozostałych plików – w lutym były dwie partie, w kwietniu jest jedna, więc kosztu nie ma
+    expect(await view()).toEqual([null, false])
   }
 })
 
@@ -135,8 +136,8 @@ it('#309: wpis bez listy wierszy bez kosztu podtrzymuje kwotę tylko do sprawdze
   await undo('m.pdf')
   expect(await view()).toEqual([90, true])
 })
-it('#309: jeden wiersz bez ISIN pasujący do dwóch papierów nie podtrzymuje żadnego, dwa takie podtrzymują oba', async () => {
-  for (const [rows, left] of [[1, []], [2, [110, 110]]] as const) for (const pair of [[I, J], [J, I]]) {
+it('#309/#318: wiersze bez ISIN przy dwóch papierach pod symbolem nie podtrzymują żadnego kosztu', async () => {
+  for (const [rows, left] of [[1, []], [2, []]] as const) for (const pair of [[I, J], [J, I]]) {
     await wipe(); await load(rep('2026-02-09', 'l', ...Array.from({ length: rows }, () => W(150, undefined, 110))))
     await load(rep('2026-03-09', 'm', ...pair.map(x => W(150, x, 110)))); await load(rep('2026-04-09', 'k', ...pair.map(x => W(200, x))))
     await undo('m.pdf')
