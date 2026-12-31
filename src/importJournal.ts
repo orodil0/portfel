@@ -117,25 +117,34 @@ const sameCost = (a: CostRow, p: SnapshotPos, cost = p.cost) => a[0] === p.symbo
  * tego papieru o innym koszcie); braku w wyniku – nikt. Jeden wiersz raportu pokrywa jeden wiersz pozycji, a wierszy
  * z różnych raportów nie sumujemy, bo mogą opisywać tę samą sztukę – liczy się raport, który pokrywa najwięcej (#309).
  */
-function covered(positions: SnapshotPos[], claims: Map<SnapshotPos, Claim>, reports: { costs: CostRow[]; bare: NonNullable<JournalEntry['bare']> }[]) {
+function covered(positions: SnapshotPos[], claims: Map<SnapshotPos, Claim>, reports: { costs: CostRow[]; bare: JournalEntry['bare'] }[]) {
   const out = new Map<SnapshotPos, 'yes' | 'unsure'>()
   const take = <T,>(list: T[], fits: (x: T) => boolean) => { const i = list.findIndex(fits); if (i >= 0) list.splice(i, 1); return i >= 0 }
   const use = (left: CostRow[], p: SnapshotPos, cost: number, fits: (isin: string) => boolean) => take(left, a => sameCost(a, p, cost) && fits(a[3] ?? ''))
   for (const [symbol, all] of groupBy(claims, ([p]) => p.symbol)) {
     // z każdego raportu najpierw znikają wiersze, które mają już swoje pozycje: z własnym kosztem i bez kosztu
     const pools = reports.map(r => {
-      const left = r.costs.filter(a => a[0] === symbol), bare = r.bare.filter(a => a[0] === symbol)
+      let left = r.costs.filter(a => a[0] === symbol)
+      const bare = (r.bare ?? []).filter(a => a[0] === symbol)
       for (const p of positions) if (p.symbol === symbol && !claims.has(p)) {
         if (p.cost === null) take(bare, a => Math.abs(a[1] - p.quantity) < 1e-9 && (!a[2] || !ownIsin(p) || a[2] === ownIsin(p)))
         else if (!p.costCarried && !use(left, p, p.cost, x => !!x && x === ownIsin(p))) use(left, p, p.cost, x => !x || !ownIsin(p))
       }
       // do szukania drugiej partii znikają tylko wiersze przypisane pewnie (po ISIN) – wiersz bez numeru nie wie, który jest jego
-      const other = r.costs.filter(a => a[0] === symbol), empty = r.bare.filter(a => a[0] === symbol)
+      const other = r.costs.filter(a => a[0] === symbol), empty = (r.bare ?? []).filter(a => a[0] === symbol)
       for (const p of positions) if (p.symbol === symbol && !claims.has(p) && ownIsin(p)) {
         if (p.cost === null) take(empty, a => Math.abs(a[1] - p.quantity) < 1e-9 && a[2] === ownIsin(p))
         else if (!p.costCarried) use(other, p, p.cost, x => x === ownIsin(p))
       }
-      return { left, bare, other, empty }
+      // wiersz bez numeru pasujący do dwóch różnych papierów nie podtrzymuje żadnego – chyba że starczy takich wierszy dla obu
+      const rows = [...left]
+      const open = all.filter(([p, c]) => !(c.isin && use(rows, p, c.cost, x => x === c.isin)))
+      left = left.filter(a => {
+        if (a[3]) return true
+        const papers = new Set(open.filter(([p, c]) => c.isin && sameCost(a, p, c.cost)).map(([, c]) => c.isin))
+        return papers.size <= left.filter(b => !b[3] && b[1] === a[1] && b[2] === a[2]).length
+      })
+      return { left, bare, other, empty, complete: r.bare !== undefined }
     })
     // dwa znane różne ISIN to na pewno różne sztuki; wiersz bez numeru łączy całą grupę
     const groups = all.every(([, c]) => c.isin) ? [...groupBy(all, ([, c]) => c.isin)].sort(([a], [b]) => a.localeCompare(b)).map(([, g]) => g) : [all]
@@ -154,6 +163,8 @@ function covered(positions: SnapshotPos[], claims: Map<SnapshotPos, Claim>, repo
           const rival = (q: number, isin: string) => Math.abs(q - p.quantity) < 1e-9 && isin === c.isin
           if (other.some(a => rival(a[1], a[3] ?? '') && a[2] !== c.cost) || pool.empty.some(a => rival(a[1], a[2]))) got.set(p, 'unsure')
         }
+        // niepełny wpis mógł mieć drugą partię bez kosztu, o której nie wiemy
+        if (!pool.complete) for (const p of got.keys()) got.set(p, 'unsure')
         const value = got.size * (group.length + 1) + [...got.values()].filter(x => x === 'yes').length
         if (value > score) { best = got; score = value; from = at; rest = left }
       })
@@ -350,7 +361,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     if (back && cur) pairCosts(snap.positions, cur.positions, (p, q) => {
       if (p.cost === null && q.cost !== null && q.costCarried) claims.set(p, { cost: q.cost, isin: ownIsin(p) || q.costIsin || '' })
     })
-    const stated = covered(snap.positions, claims, live.filter(l => l.accounts.includes(account)).map(l => ({ costs: l.costs ?? [], bare: l.bare ?? [] })))
+    const stated = covered(snap.positions, claims, live.filter(l => l.accounts.includes(account)).map(l => ({ costs: l.costs ?? [], bare: l.bare })))
     const gone: string[] = [], unsure: string[] = []
     const positions = snap.positions.map(p => {
       const claim = claims.get(p)

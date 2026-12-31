@@ -124,8 +124,27 @@ it('#309: druga partia tego samego papieru w pozostałym raporcie – po cofnię
     expect(await view()).toEqual([150, true])
   }
 })
-it('#309: jeden wiersz bez ISIN nie podtrzymuje dwóch papierów naraz', async () => {
-  await load(rep('2026-02-09', 'l', W(150, undefined, 250))); await load(rep('2026-03-09', 'm', W(150, I, 250), W(150, J, 250))); await load(rep('2026-04-09', 'k', W(200, I), W(200, J)))
+
+const dropBare = async () => {
+  const j = (await db.meta.get('importJournal'))!.value as any
+  await db.meta.put({ key: 'importJournal', value: { ...j, entries: j.entries.map(({ bare: _b, ...e }: any) => e) } })
+}
+it('#309: wpis bez listy wierszy bez kosztu podtrzymuje kwotę tylko do sprawdzenia', async () => {
+  await load(rep('2026-02-09', 'l', W(150, I, 110), W(150, I))); await load(rep('2026-03-09', 'm', W(150, I, 110))); await load(rep('2026-04-09', 'k', W(200, I)))
+  await dropBare()
   await undo('m.pdf')
-  expect((await costs()).filter(c => c !== null)).toEqual([250])
+  expect(await view()).toEqual([90, true])
+})
+it('#309: jeden wiersz bez ISIN pasujący do dwóch papierów nie podtrzymuje żadnego, dwa takie podtrzymują oba', async () => {
+  for (const [rows, left] of [[1, []], [2, [110, 110]]] as const) for (const pair of [[I, J], [J, I]]) {
+    await wipe(); await load(rep('2026-02-09', 'l', ...Array.from({ length: rows }, () => W(150, undefined, 110))))
+    await load(rep('2026-03-09', 'm', ...pair.map(x => W(150, x, 110)))); await load(rep('2026-04-09', 'k', ...pair.map(x => W(200, x))))
+    await undo('m.pdf')
+    expect((await costs()).filter(c => c !== null)).toEqual(left)
+  }
+})
+it('#309: każdy papier ze swoim wierszem pozostaje pewny', async () => {
+  await load(rep('2026-02-09', 'l', W(150, I, 110), W(150, J, 110))); await load(rep('2026-03-09', 'm', W(150, I, 110), W(150, J, 110))); await load(rep('2026-04-09', 'k', W(200, I), W(200, J)))
+  await undo('m.pdf')
+  expect(await view()).toEqual([180, false])
 })
