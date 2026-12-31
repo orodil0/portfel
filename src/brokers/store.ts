@@ -4,7 +4,7 @@ import type { Account, ImportIssue, ImportProblem, Snapshot } from '../core/type
 import { ledger, openingFor, type Reading } from '../core/ledger'
 import { rowProposal } from '../core/issues'
 import { JOURNAL_KEY, type ShadowRow } from '../core/importJournal'
-import { ownIsin, rowsOf, settle, sourcesOf, type ReportEntry } from '../core/reportCosts'
+import { olderOf, ownIsin, rowsOf, settle, sourcesOf, type ReportEntry } from '../core/reportCosts'
 import { resolvedByReimport, reimportClose, closedByReimport, isFallbackPrint, type Cover } from '../core/issueClose'
 
 /** Zapis do bazy wspólny dla modułów domów maklerskich. */
@@ -106,16 +106,17 @@ export async function putPrice(symbol: string, price: number, currency: string, 
  */
 export async function saveSnapshot(s: Snapshot, id = ''): Promise<ShadowRow[]> {
   const old = await db.snapshots.get(s.account)
-  const journal = await getMeta<{ entries: ReportEntry[] }>(JOURNAL_KEY, { entries: [] })
+  const journal = await getMeta<{ entries: (ReportEntry & { accounts?: string[] })[] }>(JOURNAL_KEY, { entries: [] })
+  const older = olderOf(journal.entries ?? [], s.account)
   const before = sourcesOf(journal.entries ?? [], s.account), sources = [...before, { id: id || `?${s.asOf}`, asOf: s.asOf, rows: rowsOf(s.positions) }]
   if (old && old.asOf > s.asOf) {
     // starszy raport może mieć koszt nabycia, którego brak w nowszym (PKO: „raport instrumentów” vs „wycena na dzień”)
     // zapis tylko, gdy coś doszło: pusty zapis udawałby w dzienniku, że ten plik podaje nowszy stan
-    const next = settle(old, sources, { before, base: [old], keep: old })
+    const next = settle(old, sources, { before, base: [old], keep: old, older })
     if (JSON.stringify(next) !== JSON.stringify(old)) await db.snapshots.put(next)
     return [{ table: 'snapshots', key: s.account, row: s }, ...pricesOf(s).map(p => ({ table: 'prices' as const, key: p.symbol, row: p }))]
   }
-  const next = settle(s, sources, { before, base: old ? [old] : [], keep: old })
+  const next = settle(s, sources, { before, base: old ? [old] : [], keep: old, older })
   await db.snapshots.put(next)
   const skipped: ShadowRow[] = []
   for (const p of pricesOf(next)) skipped.push(...await putPrice(p.symbol, p.price, p.currency, p.asOf, p.source))

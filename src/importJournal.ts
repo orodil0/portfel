@@ -26,7 +26,7 @@ import { confirmedBy, keepImports } from './core/instruments'
 import { readRegistry, writeRegistry } from './brokers/instruments'
 import { reportDay } from './core/staleState'
 import { UNDONE_FIXED } from './brokers/store'
-import { ownIsin, settle, sourcesOf, type KeptCost } from './core/reportCosts'
+import { olderOf, ownIsin, settle, sourcesOf, type KeptCost } from './core/reportCosts'
 import { ECHO_TABLES } from './core/importJournal'
 import { JOURNAL_KEY, beforeFits, readJournal, rowHash, stable, type JournalChange, type JournalEntry, type JournalTable } from './brokers/journal'
 
@@ -138,7 +138,8 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
     const fills = (l: JournalEntry) => !!l.shadow?.some(x => x.table === c.table && stable(x.key) === stable(c.key))
     // wiersz bez zmian: dane przejmuje tylko import PÓŹNIEJSZY; wcześniejszy, który przypadkiem zastał tę samą treść, nie jest spadkobiercą.
     // Także tu łańcuch samych uzupełnień (#318: starszy raport dodał koszt, kolejny go zdjął) nie zabiera raportu cofanemu importowi
-    let after = same ? heir(c, later.filter(l => newer.has(l))) : heir(c)
+    // (spadkobiercą jest najpierw import późniejszy: wcześniejszy mógł zastać tę samą treść przypadkiem, np. po zdjętym uzupełnieniu)
+    let after = heir(c, later.filter(l => newer.has(l))) ?? (same ? undefined : heir(c))
     for (const seen = new Set<JournalEntry>(); after && fills(after) && !seen.has(after);) {
       seen.add(after)
       const own = after.changes!.find(x => x.table === c.table && stable(x.key) === stable(c.key))
@@ -292,7 +293,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       const all = rows(l, k), exact = all.filter(a => !!k[3] && up(a[3]) === k[3]).length, open = all.filter(a => !up(a[3]) || !k[3]).length
       return exact >= same || (open > 0 && open >= alike)
     }
-    const next = settle(snap, sourcesOf(live, account), { before: sourcesOf([...live, e], account), base: [snap], keep: cur ?? undefined,
+    const next = settle(snap, sourcesOf(live, account), { before: sourcesOf([...live, e], account), base: [snap], keep: cur ?? undefined, older: olderOf(live, account),
       drop: (k, same, alike) => rows(e, k).some(a => !up(a[3]) || !k[3] || up(a[3]) === k[3]) && !others.some(l => holds(l, k, same, alike)) })
     if (stable(next) === stable(snap)) continue
     costs.push(next)
@@ -424,6 +425,9 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
       const cur = await db.snapshots.get(c.key as string)
       if (cur && cur.asOf !== (c.before as Snapshot | null)?.asOf) swapped.set(c.key as string, cur.asOf)
     }
+    // to samo, gdy raport cofanego importu zastąpił już nowszy (zmianę przejmuje spadkobierca), a żaden inny wpis tego raportu nie podaje
+    if (e.report) for (const h of p.pass) if (h.change.table === 'snapshots' && h.change.key === e.report[0]
+      && !j.entries.some(l => l !== e && !l.undone && l.report?.[0] === e.report![0] && l.report[1] === e.report![1])) swapped.set(e.report[0], e.report[1])
     for (const c of p.revert) {
       const t = table(c.table)
       if (c.table === 'meta') { if (c.before === null) await t.delete(c.key as string); else await setMeta(c.key as string, c.before); continue }
@@ -473,7 +477,8 @@ export async function undoImport(id: string, print: string, keep?: number[]): Pr
     })
     if (swapped.size) for (const x of entries as JournalEntry[])
       if (x.id !== id && x.changes) x.changes = x.changes.filter(c => !(c.table === 'snapshots' && !!c.before && swapped.get(c.key as string) === (c.before as Snapshot).asOf
-        && !p.take.some(h => h.from === x.id && h.change.table === 'snapshots' && h.change.key === c.key && h.change.after === c.after)))
+        && !p.take.some(h => h.from === x.id && h.change.table === 'snapshots' && h.change.key === c.key && h.change.after === c.after)
+        && !p.pass.some(h => h.to === x.id && h.change.table === 'snapshots' && h.change.key === c.key)))
     for (const r of rewritten) for (const x of entries as JournalEntry[]) {
       const mine = (t: JournalTable, k: unknown) => t === r.table && stable(k) === stable(r.key)
       if (x.changes) x.changes = x.changes.map(c => (mine(c.table, c.key) && c.after === r.was ? { ...c, after: r.now } : c))

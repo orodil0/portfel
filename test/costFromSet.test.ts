@@ -122,6 +122,19 @@ it('losowo: kolejność wczytania i cofnięcia nie zmienia wyniku', async () => 
   expect(bad.length).toBe(0)
 }, 200_000)
 
+describe('cofanie, gdy raport cofanego importu był uzupełniany przez starsze', () => {
+  it('raport zastąpiony nowszym: cofnięcie jego i potem starszego nie przywraca go', async () => {
+    const f0 = () => rep('f0', '2026-02-09', [['', 2, null], [I, 1, 70]]), f1 = () => rep('f1', '2026-03-09', [['', 1, 70], [J, 1, null]])
+    const f2 = () => rep('f2', '2026-04-09', [[I, 1, null], ['', 1, null], [J, 1, null]]), f3 = () => rep('f3', '2026-05-09', [[I, 2, 90], [I, 2, null], ['', 1, null]])
+    await load(f1()); await load(f3())
+    const want = await state()
+    await wipe()
+    await load(f2()); await load(f0()); await load(f1()); await load(f3())
+    await undo('f2.pdf'); await undo('f0.pdf')
+    expect(await state()).toBe(want)
+  })
+})
+
 describe('reguła', () => {
   const src = (id: string, asOf: string, ...rows: [string, number, number | null, string][]) => ({ id, asOf, rows })
   it('dwie różne kwoty z tej samej chwili: kosztu nie ma', () => {
@@ -183,6 +196,25 @@ describe('starsze dane', () => {
     await legacy()
     await undo('r3.pdf')
     expect(await gain()).toEqual([[30, true]])
+  })
+  for (const dropBare of [true, false]) it(`sprzeczny starszy wpis: ponowne wczytanie jednego raportu nie daje kwoty pewnej (${dropBare ? 'bez' : 'z'} listą wierszy)`, async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
+    // stan, jaki zostawiała dawna wersja przy kolejności 3, 5, 4: zapisane 70 bez oznaczenia
+    const s = (await db.snapshots.toArray())[0]!
+    await db.snapshots.put({ ...s, positions: s.positions.map(({ costUncertain: _u, ...q }) => ({ ...q, cost: 70, costIsin: I })) })
+    await legacy(dropBare)
+    expect(await gain()).toEqual([[30, false]])
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]]))
+    expect(await gain()).toEqual([[30, true]])
+    // wszystkie raporty wczytane ponownie: jak od zera
+    await load(rep('r4', DAYS[1]!, [[I, 1, 90]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
+    expect(await gain()).toEqual([[10, true]])
+  })
+  it('zgodny starszy wpis niczego nie oznacza', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, 70]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
+    await legacy()
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r6', DAYS[3]!, [[I, 1, null]]))
+    expect(await gain()).toEqual([[30, false]])
   })
   it('źródło starsze niż 50 importów (bez „stanu sprzed”) nadal jest źródłem', async () => {
     await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, null]]))

@@ -130,9 +130,25 @@ export type KeptCost = [symbol: string, quantity: number, cost: number, isin: st
  * Nie przeliczamy ich: kwota zostaje przy swoim wierszu, oznaczona do sprawdzenia – chyba że zestaw daje dokładnie tę samą kwotę.
  * `isins` – pozycje, których numery ISIN wolno przenieść jak dawniej (poprzedni stan rachunku ze starszych danych).
  */
-export function withCosts(snap: Snapshot, sources: ReportSource[], kept: KeptCost[] = [], isins: SnapshotPos[] = []): Snapshot {
+export function withCosts(snap: Snapshot, sources: ReportSource[], kept: KeptCost[] = [], isins: SnapshotPos[] = [], older: ReportRow[][] = []): Snapshot {
   const positions = bare(snap.positions), rows = rowsOf(positions)
   const derived = deriveCosts(snap.asOf, rows, sources)
+  // starszy wpis dziennika (bez chwili raportu) nie jest źródłem, ale gdy podaje dla symbolu coś innego niż wyznaczona kwota
+  // – inny koszt, inną liczbę sztuk, inny albo niejednoznaczny papier – kwota jest najwyżej do sprawdzenia (nigdy cicho)
+  if (older.length) {
+    const single = singlePaper([rows, ...sources.map(x => x.rows), ...older])
+    for (const [row, d] of derived) {
+      if (d.check) continue
+      const mine = rows.filter(r => r[0] === row[0])
+      const against = older.some(list => {
+        const theirs = list.filter(r => r[0] === row[0])
+        if (!theirs.length) return false
+        const q = pair(mine, theirs, single(row[0])).get(row)
+        return !q || (q[2] !== null && q[2] !== d.cost)
+      })
+      if (against) derived.set(row, { ...d, check: true })
+    }
+  }
   const isin = isinFor(rows, sources, isins)
   // kwoty ze starszych danych: jeden do jednego, tylko jednoznacznie
   const old = new Map<number, KeptCost>(), free = new Set(kept)
@@ -165,6 +181,12 @@ export const sourcesOf = (entries: ReportEntry[], account: string): ReportSource
   .filter(e => !e.undone && e.report?.[0] === account && e.bare !== undefined)
   .map(e => ({ id: e.print || e.id, asOf: e.report![1], rows: [...(e.costs ?? []).map(c => [c[0], c[1], c[2], up(c[3])] as ReportRow), ...e.bare!.map(b => [b[0], b[1], null, up(b[2])] as ReportRow)] }))
 
+/** Wiersze, które podają obowiązujące starsze wpisy dziennika (bez chwili raportu albo bez listy wierszy bez kosztu). */
+export const olderOf = (entries: (ReportEntry & { accounts?: string[] })[], account: string): ReportRow[][] => entries
+  .filter(e => !e.undone && !(e.report && e.bare !== undefined) && (e.report ? e.report[0] === account : !!e.accounts?.includes(account)))
+  .map(e => [...(e.costs ?? []).map(c => [c[0], c[1], c[2], up(c[3])] as ReportRow), ...(e.bare ?? []).map(b => [b[0], b[1], null, up(b[2])] as ReportRow)])
+  .filter(rows => rows.length > 0)
+
 const key = (rows: ReportRow[]) => JSON.stringify([...rows].map(r => [r[0], r[1], r[2], r[3]]).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))))
 
 /** Zestaw źródeł uzupełniony o raporty, których dziennik nie zna (starsze dane): taki raport sam jest źródłem. */
@@ -191,11 +213,11 @@ function unexplained(state: Snapshot, before: ReportSource[]): KeptCost[] {
 /**
  * Raport rachunku po zmianie zestawu. `snap` – raport, który obowiązuje; `sources` – raporty z dziennika po zmianie; `before` –
  * przed zmianą; `base` – raporty, które obowiązują lub obowiązywały, a dziennik może ich nie znać; `keep` – dotychczasowy stan,
- * z którego zostają kwoty niewytłumaczone zestawem; `drop` – kwoty, które znikają razem z cofanym plikiem (`same` – ile jest takich samych kwot tego papieru, `alike` – ile bez względu na numer ISIN).
+ * z którego zostają kwoty niewytłumaczone zestawem; `older` – wiersze starszych wpisów dziennika (`olderOf`); `drop` – kwoty, które znikają razem z cofanym plikiem (`same` – ile jest takich samych kwot tego papieru, `alike` – ile bez względu na numer ISIN).
  */
-export function settle(snap: Snapshot, sources: ReportSource[], o: { before: ReportSource[]; base: Snapshot[]; keep?: Snapshot; drop?: (k: KeptCost, same: number, alike: number) => boolean }): Snapshot {
+export function settle(snap: Snapshot, sources: ReportSource[], o: { before: ReportSource[]; base: Snapshot[]; keep?: Snapshot; older?: ReportRow[][]; drop?: (k: KeptCost, same: number, alike: number) => boolean }): Snapshot {
   const { all, extra } = withBase(snap.asOf, sources, o.base)
   const found = o.keep ? unexplained(o.keep, o.before) : []
   const alike = (a: KeptCost, isin: boolean) => found.filter(b => a[0] === b[0] && sameQty(a[1], b[1]) && a[2] === b[2] && (!isin || a[3] === b[3])).length
-  return withCosts(snap, all, found.filter(k => !o.drop?.(k, alike(k, true), alike(k, false))), extra)
+  return withCosts(snap, all, found.filter(k => !o.drop?.(k, alike(k, true), alike(k, false))), extra, o.older)
 }
