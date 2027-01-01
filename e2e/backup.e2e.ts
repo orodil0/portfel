@@ -2,7 +2,7 @@
  * Kopia zapasowa w przeglądarce: znacznik kopii tylko po potwierdzonym zapisie pliku (#135)
  * oraz odtworzenie, które przy złym pliku niczego nie zmienia (#20).
  */
-import { test, expect, start, state, meta, tab, saveMode, written, seed, acc, tx } from './helpers'
+import { test, expect, start, state, meta, tab, saveMode, written, seed, acc, tx, NOW } from './helpers'
 
 const A = acc(1, 'Rachunek testowy')
 const snap = { account: A.key, broker: 'Test', number: '1', asOf: '2026-12-10T23:59:59', manual: true, positions: [{ symbol: 'ABC', name: 'ABC', quantity: 1, price: 5000, currency: 'PLN', value: 5000, valueCurrency: 'PLN', cost: null, category: 'Aktywo (kwota)' }] }
@@ -292,8 +292,8 @@ test.describe('#20: odtworzenie kopii nie zmienia danych, dopóki plik nie przej
   test('pozostałość po przerwanej próbie (zamknięta karta) znika przy następnym uruchomieniu', async ({ page }) => {
     await start(page, data())
     const make = (name: string) => page.evaluate(name => new Promise<void>((res, rej) => { const r = indexedDB.open(name); r.onsuccess = () => { r.result.close(); res() }; r.onerror = () => rej(r.error) }), name)
-    await make(`portfel-proba-${Date.now() - 11 * 60_000}-stara`)
-    await make(`portfel-proba-${Date.now()}-swieza`)
+    await make(`portfel-proba-${NOW.getTime() - 11 * 60_000}-stara`)
+    await make(`portfel-proba-${NOW.getTime()}-swieza`)
     await page.reload()
     await expect(page.locator('.app')).toBeVisible()
     await expect.poll(() => trialDbs(page)).toEqual([expect.stringMatching(/-swieza$/)])
