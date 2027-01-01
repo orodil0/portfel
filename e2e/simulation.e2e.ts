@@ -1,5 +1,5 @@
 /** Audyt #165: symulator sprzedaży odrzuca ujemną cenę i błędną ilość przy polu, bez kwot; po poprawie liczy od razu; nic nie zapisuje. Dane fikcyjne. */
-import { test, expect, start, tab, state, acc, tx } from './helpers'
+import { test, expect, start, tab, state, acc, tx, NOW } from './helpers'
 
 test('symulacja: cena ujemna i błędna ilość dają błąd przy polu i brak kwot; po poprawie 1 × 150 wynik −50 zł bez przeładowania; cena 0 jest opisana', async ({ page }) => {
   await start(page, {
@@ -66,7 +66,7 @@ test('symulacja: błędny zapis (1e999, 1e) z klawiatury i wklejony ma komunikat
 })
 
 /** Audyt #140: symulator pokazuje przy wyniku, jakiego kursu użył (potwierdzony NBP albo zapasowy – wtedy jako szacunek). */
-const day = (back: number) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10)
+const day = (back: number) => new Date(NOW.getTime() - back * 864e5).toISOString().slice(0, 10)
 const eur = (meta: Record<string, unknown>[]) => ({
   accounts: [acc(1, 'Alfa')],
   tx: [tx('Test|1', '2025-01-15', 'BUY', { symbol: 'ABC.EU', quantity: 10, price: 100, currency: 'EUR' })],

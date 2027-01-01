@@ -1,13 +1,13 @@
 /** Nagłe skoki kursu: błędny kurs można ukryć i przywrócić, podział z ostrzeżenia – cofnąć. Dane fikcyjne. */
 import type { Page } from '@playwright/test'
-import { test, expect, start, read, tab, localIso, acc, tx } from './helpers'
+import { test, expect, start, read, tab, localIso, acc, tx, NOW } from './helpers'
 
 async function serve(page: Page, values: number[]) {
   const p = values.map((v, i) => [localIso(values.length - i), v] as [string, number])
   const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   const head = { id: 'ABC.WA', label: 'ABC', kind: 'akcja', currency: 'PLN' }
   await page.route('**/data/q/**', r => r.request().url().includes('index.json')
-    ? r.fulfill(json({ updated: new Date().toISOString(), method: 2, count: 1, items: [{ ...head, last: { date: p.at(-1)![0], value: p.at(-1)![1] } }] }))
+    ? r.fulfill(json({ updated: new Date(NOW).toISOString(), method: 2, count: 1, items: [{ ...head, last: { date: p.at(-1)![0], value: p.at(-1)![1] } }] }))
     : r.request().url().includes('ABC.WA') ? r.fulfill(json({ ...head, source: 'Yahoo', updated: localIso(0), method: 2, p })) : r.fulfill({ status: 404, body: '' }))
 }
 const data = () => ({ accounts: [acc(1, 'Pierwszy')], tx: [tx('Test|1', localIso(30), 'BUY', { symbol: 'ABC', name: 'ABC', quantity: 10, price: 300, amount: -3000 })] })

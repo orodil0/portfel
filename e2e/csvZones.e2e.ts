@@ -1,5 +1,5 @@
 /** #52 w przeglądarce: ten sam plik CSV daje ten sam zapis na urządzeniach w różnych strefach; wykaz z przełomu roku jest tylko do odczytu. */
-import { test, expect, open, state, tab, importFiles, controlNetwork } from './helpers'
+import { test, expect, open, state, tab, importFiles, controlNetwork, shiftClock } from './helpers'
 
 const CSV = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota;isin;nazwa;notatka\n' +
   '2026-01-01 00:30:00;D;A;DIVIDEND;AAA;;;PLN;;10;;;\n2026-06-20;D;A;DEPOSIT;;;;PLN;;500;;;\n'
@@ -9,6 +9,7 @@ test('urządzenia w Warszawie, Tokio i Nowym Jorku: te same chwile, identyfikato
   for (const timezoneId of ['Europe/Warsaw', 'Asia/Tokyo', 'America/New_York']) {
     const ctx = await browser.newContext({ timezoneId })
     await controlNetwork(ctx)
+    await shiftClock(ctx)
     const page = await ctx.newPage()
     await open(page)
     expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId)
