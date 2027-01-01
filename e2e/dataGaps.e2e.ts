@@ -1,5 +1,5 @@
 /** 10: wycena częściowa i brak danych – suma bez części cen jest oznaczona, a brak ma jeden komunikat. Dane fikcyjne. */
-import { test, expect, start, seed, acc, tx } from './helpers'
+import { test, expect, start, seed, acc, tx, NOW } from './helpers'
 
 const A = acc(1, 'A')
 const base = () => ({ accounts: [A], tx: [
@@ -27,7 +27,7 @@ test('10: pozycja bez ceny – „Znana wartość” w karcie głównej i w pask
   await expect(tile).toContainText('brak ceny 1 poz.')
 
   // po dodaniu ceny (i po przeładowaniu): wartość w karcie głównej = koniec wykresu, bez oznaczeń sumy częściowej
-  await seed(page, { prices: [{ symbol: 'AAA', price: 215.37, currency: 'PLN', asOf: new Date().toISOString().slice(0, 10), source: 'ręcznie' }] })
+  await seed(page, { prices: [{ symbol: 'AAA', price: 215.37, currency: 'PLN', asOf: new Date(NOW).toISOString().slice(0, 10), source: 'ręcznie' }] })
   await expect(hero.locator('[data-value-label]')).toHaveText('Wartość · A')
   await expect(hero.locator('[data-value]')).toHaveText('22 351,70 zł')
   await expect(hero.locator('[data-cost-estimate]')).toHaveCount(0)

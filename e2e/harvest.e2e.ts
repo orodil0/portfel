@@ -1,7 +1,7 @@
 /** 14: kafelek podatku, „Optymalizuj” i symulacja sprzedaży pokazują tę samą obniżkę; kafelek ma stały zakres. Dane fikcyjne. */
-import { test, expect, start, tab, acc, tx, open } from './helpers'
+import { test, expect, start, tab, acc, tx, open, NOW } from './helpers'
 
-const Y = new Date().getFullYear()
+const Y = new Date(NOW).getFullYear()
 const Z = acc(1, 'Zwykły'), IKE = acc(2, 'Moje IKE', { wrapper: 'IKE' })
 const data = () => ({
   accounts: [Z, IKE],
