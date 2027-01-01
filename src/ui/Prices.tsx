@@ -224,8 +224,9 @@ export function MissingCosts({ holdings }: { holdings: Holding[] }) {
       </>}
       {unchecked.length > 0 && <div id="niesprawdzone-koszty">
         {unchecked.some(h => !h.costDoubt) && <p className="small">Kwoty wpisane ręcznie zanim aplikacja zaczęła pilnować, ilu sztuk dotyczą. Zysk jest z nich liczony jak dotąd. Sprawdź, czy każda to koszt wszystkich obecnych sztuk, i potwierdź ją albo wpisz nową.</p>}
-        {unchecked.some(h => h.costDoubt) && <p className="small">Koszty przejęte z innego raportu, których nie da się potwierdzić numerem ISIN, więc mogą dotyczyć innego papieru. Potwierdź kwotę albo wpisz właściwą.</p>}
-        {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.{h.costDoubt && ' (przejęty z innego raportu)'}</span>
+        {unchecked.some(h => h.costClash) && <p className="small">Dwa raporty z tej samej chwili podają różne koszty. Pokazany jest koszt z później wczytanego. Potwierdź kwotę albo wpisz właściwą.</p>}
+        {unchecked.some(h => h.costDoubt && !h.costClash) && <p className="small">Koszty przejęte z innego raportu, których nie da się potwierdzić numerem ISIN, więc mogą dotyczyć innego papieru. Potwierdź kwotę albo wpisz właściwą.</p>}
+        {unchecked.map(h => <div key={k(h)} className="row small" data-cost-unchecked={h.symbol}><span><b>{symLabel(h.symbol)}</b> · {h.label}: {zl(h.cost)} za {qty(h.quantity)} szt.{h.costClash ? ' (raporty podają różne kwoty)' : h.costDoubt && ' (przejęty z innego raportu)'}</span>
           <span><button onClick={() => saveReportCost(h.account, h.symbol, h.cost)}>Potwierdź</button>{' '}
             <input type="text" inputMode="decimal" aria-label={`Nowy koszt ${symLabel(h.symbol)}`} placeholder="nowa kwota" value={val[k(h)] ?? ''}
               onChange={e => setVal({ ...val, [k(h)]: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') save(h) }} style={{ width: 110 }} />{' '}

@@ -1,7 +1,7 @@
 /** 09: wartość, jej zmiana i wynik – nazwy z docs/slownik-miar.md, procent przy wyniku, rozkład z groszami. Dane fikcyjne. */
-import { test, expect, start, acc, tx } from './helpers'
+import { test, expect, start, acc, tx, NOW } from './helpers'
 
-const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+const ago = (days: number) => new Date(NOW.getTime() - days * 86400000).toISOString().slice(0, 10)
 const data = () => ({
   accounts: [acc(1, 'A'), acc(2, 'B')],
   tx: [tx('Test|1', ago(400), 'DEPOSIT', { amount: 10000 }), tx('Test|1', ago(10), 'DEPOSIT', { amount: 1000 }), tx('Test|1', ago(5), 'FEE', { amount: -41.64 })],

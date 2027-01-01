@@ -3,7 +3,7 @@
  * w ustawieniu `reportCostBasis` pod tym samym kluczem co koszt; format `reportCosts` się nie zmienia.
  */
 import { db, getMeta } from './db'
-import { compositionOf, costKey, type CostBasis } from './core/reports'
+import { compositionOf, costKey, doubtable, type CostBasis } from './core/reports'
 import { reports } from './core/ledger'
 import { SPLITS_KEY, paperAccountSettings, type SymbolSplits } from './core/symbolSplit'
 
@@ -20,7 +20,7 @@ async function view() {
   }
   const of = (key: string): CostBasis => compositionOf(at(key))
   /** Czy pod kluczem stoi koszt przejęty z innego raportu – wpisana kwota go wtedy zastępuje. */
-  const carried = (key: string) => at(key).some(p => p.costCarried)
+  const carried = (key: string) => at(key).some(doubtable)
   return { of, carried, splits, snapshots }
 }
 

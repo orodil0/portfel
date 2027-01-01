@@ -233,3 +233,92 @@ describe('starsze dane', () => {
     expect(await gain()).toEqual([[30, true]])
   })
 })
+
+describe('po #320: konkurencyjny wiersz bez numeru, ta sama chwila, podgląd', () => {
+  for (const [name, c] of [['z innym kosztem', 130], ['bez kosztu', null]] as const) it(`A 90 i wiersz bez ISIN ${name}: 90 do sprawdzenia`, async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 90], ['', 1, c]])); await load(rep('r4', DAYS[1]!, [[I, 1, null]]))
+    expect(await gain()).toEqual([[10, true]])
+  })
+  it('A 90 i B 130: koszt pewny', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 90], [J, 1, 130]])); await load(rep('r4', DAYS[1]!, [[I, 1, null]]))
+    expect(await gain()).toEqual([[10, false]])
+  })
+  it('dwa raporty z tej samej chwili z różnym kosztem: do sprawdzenia w obu kolejnościach, identyczne bez znaku', async () => {
+    const a = () => rep('a', DAYS[0]!, [[I, 1, 70]]), b = () => rep('b', DAYS[0]!, [[I, 1, 90]]), c = () => rep('c', DAYS[0]!, [[I, 1, 70]])
+    await load(a()); await load(b())
+    expect(await gain()).toEqual([[10, true]])
+    await undo('b.pdf')
+    expect(await gain()).toEqual([[30, false]])
+    await wipe(); await load(b()); await load(a())
+    expect(await gain()).toEqual([[30, true]])
+    await wipe(); await load(a()); await load(c())
+    expect(await gain()).toEqual([[30, false]])
+  })
+  it('potwierdzenie spornej kwoty własnej zdejmuje znak', async () => {
+    await load(rep('a', DAYS[0]!, [[I, 1, 70]])); await load(rep('b', DAYS[0]!, [[I, 1, 90]]))
+    await state()
+    const { saveReportCost } = await import('../src/costBasis')
+    const s = (await db.snapshots.toArray())[0]!
+    await saveReportCost(s.account, 'ETFX', 70)
+    expect(await gain()).toEqual([[30, false]])
+  })
+  it('podgląd mówi o zmianie i zniknięciu kwoty także, gdy stan sprzed importu jest już właściwy', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 120]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]]))
+    expect((await undo('r4.pdf')).restore).toContain('koszt nabycia przejęty z innych raportów zmieni się: ETFX z 90,00 zł na 120,00 zł (pewny)')
+    await wipe()
+    await load(rep('r5', DAYS[2]!, [[I, 1, null]])); await load(rep('r3', DAYS[0]!, [[I, 1, 70]]))
+    expect((await undo('r3.pdf')).restore).toContain('koszt nabycia przejęty z tego raportu zostanie usunięty: ETFX')
+  })
+  it('#309: powrót własnego kosztu z pliku nie jest zapowiadany jako „do sprawdzenia”', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, null]]))
+    expect((await undo('r4.pdf')).restore.join(' ')).not.toMatch(/sprawdzenia|zmieni się/)
+  })
+  it('podgląd zapowiada znak, którego wcześniej nie było (z własnego kosztu na przejęty)', async () => {
+    await load(rep('r5', DAYS[1]!, [[I, 1, null]])); await load(rep('r4', DAYS[0]!, [['', 1, 70]])); await load(rep('r6', DAYS[2]!, [[I, 1, 90]]))
+    const p = await undo('r6.pdf')
+    expect(await gain()).toEqual([[30, true]])
+    expect(p.restore.join(' ')).toContain('nie wiadomo, czy dotyczy tego papieru')
+  })
+  it('#318: raporty z jednej chwili liczą się jako grupa – brak ciągłości w jednym zabiera koszt niezależnie od treści pliku', async () => {
+    for (const pad of ['', ' ', '  ', '   ']) for (const flip of [false, true]) {
+      await wipe()
+      const a = () => rep('a', DAYS[0]!, [[I, 1, 70]]), padded = async () => text('a.pdf', (await a().text()) + pad), b = () => rep('b', DAYS[0]!, [[I, 2, 150]])
+      if (flip) { await load(b()); await load(await padded()) } else { await load(await padded()); await load(b()) }
+      await load(rep('c', DAYS[1]!, [[I, 1, null]]))
+      expect(await gain(), `spacje ${pad.length}, odwrotnie ${flip}`).toEqual([[null, false]])
+    }
+  })
+  it('podgląd cofnięcia mówi o zmianie przejętej kwoty', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
+    expect((await undo('r4.pdf')).restore).toContain('koszt nabycia przejęty z innych raportów zmieni się: ETFX z 90,00 zł na 70,00 zł (pewny)')
+  })
+})
+
+it('losowo, raporty z jednej chwili: cofnięcie = wczytanie pozostałych w tej samej kolejności', async () => {
+  let x = 320; const r = () => { x = (x * 1103515245 + 12345) & 0x7fffffff; return x / 0x7fffffff }
+  const pick = <T,>(a: T[]) => a[Math.floor(r() * a.length)]!
+  const mix = <T,>(a: T[]) => a.map(f => [r(), f] as const).sort((a, b) => a[0] - b[0]).map(f => f[1])
+  const bad: string[] = []
+  for (let n = 0; n < 400; n++) {
+    // wszystkie raporty z jednej chwili i z tymi samymi papierami, różne tylko koszty. Poza tym układem (nowszy raport nad dwoma z jednej chwili)
+    // cofnięcie przywraca stan z dziennika, który może pochodzić z wcześniej wczytanego z nich; znak „do sprawdzenia” zostaje
+    const count = 3 + Math.floor(r() * 2), shape = r() < 0.3 ? [I, pick([J, ''])] : [I]
+    const all = Array.from({ length: count }, (_, i) => {
+      const rows = shape.map((isin): Row => [isin, 1, pick([null, null, 70, 90])]), day = DAYS[0]!
+      return { name: `r${i + 3}`, rows, day, file: () => rep(`r${i + 3}`, day, rows) }
+    })
+    // dwa pliki o tej samej treści to jeden plik – takie zestawy pomijamy
+    if (new Set(all.map(f => JSON.stringify([f.day, f.rows]))).size < count) continue
+    const order = mix(all), gone = mix(all).slice(0, 1 + Math.floor(r() * (count - 1)))
+    await wipe()
+    for (const f of order.filter(f => !gone.includes(f))) await load(f.file())
+    const want = await state()
+    await wipe()
+    for (const f of order) await load(f.file())
+    for (const f of gone) await undo(`${f.name}.pdf`)
+    const got = await state()
+    if (got !== want) bad.push(`${JSON.stringify(all.map(f => [f.name, f.day, f.rows]))} kolejność ${order.map(f => f.name)} cofnięte ${gone.map(f => f.name)}\n jest   ${got}\n ma być ${want}`)
+  }
+  console.log({ bad: bad.length }, bad.slice(0, 3).join('\n'))
+  expect(bad.length).toBe(0)
+}, 200_000)

@@ -10,6 +10,23 @@ const STORES = ['tx', 'accounts', 'raw', 'snapshots', 'prices', 'losses', 'meta'
 const CACHE = ['fx', 'feedIndex', 'feed:', 'hicp:', 'quotesRefreshed', 'quotesPending']
 const isCache = (k: string) => CACHE.some(c => (c.endsWith(':') ? k.startsWith(c) : k === c))
 
+/**
+ * #323: „dziś” wszystkich testów – jedna data dla strony i dla danych testów, więc wynik nie zależy od dnia uruchomienia.
+ * Zegar strony startuje od tej chwili i biegnie dalej (kolejne zapisy mają kolejne znaczniki czasu). Przesuwamy tylko `Date`:
+ * liczniki i klatki zostają prawdziwe (zegar Playwrighta je zastępuje i testy układu przestają przechodzić). Test, któremu potrzebny inny dzień, ustawia `page.clock` sam; przełom roku sprawdza yearTurn.e2e.ts.
+ */
+export const NOW = new Date('2026-12-30T12:00:00+01:00')
+
+/** Ustawia na stronach tego kontekstu „teraz” = `NOW` + czas od otwarcia. Dla testów, które same tworzą kontekst przeglądarki. */
+export const shiftClock = (ctx: BrowserContext) => ctx.addInitScript(offset => {
+  const Real = Date, now = () => Real.now() + offset
+  window.Date = new Proxy(Real, {
+    construct: (target, args, self) => Reflect.construct(target, args.length ? args : [now()], self),
+    apply: () => new Real(now()).toString(),
+    get: (target, key, self) => (key === 'now' ? now : Reflect.get(target, key, self)),
+  })
+}, NOW.getTime() - Date.now())
+
 export interface Net { /** Żądania poza aplikacją (zablokowane). */ external: string[]; /** Żądania pliku notowań (odpowiedź 404, czyli „brak notowań”). */ feed: string[] }
 
 /** Sieć pod kontrolą: nic nie wychodzi poza serwer testowy, plik notowań odpowiada 404. */
@@ -25,7 +42,8 @@ export const KNOWN_HOSTS = ['api.nbp.pl', 'ec.europa.eu']
 /** Adresy spoza listy znanych źródeł, do których aplikacja próbowała się połączyć. */
 export const unknownHosts = (net: Net) => [...new Set(net.external.map(u => new URL(u).hostname))].filter(h => !KNOWN_HOSTS.includes(h))
 
-export const test = base.extend<{ net: Net; errors: string[] }>({
+export const test = base.extend<{ net: Net; errors: string[]; today: void }>({
+  today: [async ({ context }, use) => { await shiftClock(context); await use() }, { auto: true }],
   net: [async ({ context }, use) => { await use(await controlNetwork(context)) }, { auto: true }],
   errors: [async ({ page }, use) => {
     const errors: string[] = []
@@ -148,4 +166,4 @@ export const acc = (n: number, label: string, extra: Record<string, unknown> = {
 export const tx = (account: string, date: string, type: string, extra: Record<string, unknown> = {}) => ({ account, date: date + 'T10:00:00.000Z', type, quantity: 0, price: 0, currency: 'PLN', fee: 0, amount: 0, source: 'manual', ...extra })
 
 /** Dzień kalendarzowy sprzed `daysAgo` dni w strefie przeglądarki testowej (Europe/Warsaw) – ten sam „dzisiejszy dzień”, który widzi aplikacja (#202). */
-export const localIso = (daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date(Date.now() - daysAgo * 86_400_000))
+export const localIso = (daysAgo: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Warsaw' }).format(new Date(NOW.getTime() - daysAgo * 86_400_000))

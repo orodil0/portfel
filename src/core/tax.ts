@@ -67,6 +67,8 @@ export interface Holding { account: string; broker: string; label: string; wrapp
   costUnchecked?: boolean
   /** Niesprawdzony jest koszt z raportu (przejęty między raportami przy dwóch ISIN), nie kwota wpisana ręcznie. */
   costDoubt?: boolean
+  /** dwa raporty z tej samej chwili podają różne koszty */
+  costClash?: boolean
   /** #68: symbol oznacza różne instrumenty – wspólna cena wstrzymana. 'lots' = dwa ISIN na tym samym rachunku (niepewne też partie). */
   ambiguous?: 'price' | 'lots' }
 /** Wykorzystanie jednej straty z lat ubiegłych w rozliczeniu roku. */

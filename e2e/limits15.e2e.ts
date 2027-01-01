@@ -1,7 +1,7 @@
 /** 15: limity na górze ze źródłem kwoty, efekt dotychczasowych zdarzeń osobno od symulacji, założenia przy kalkulatorach. Dane fikcyjne. */
-import { test, expect, start, tab, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx, NOW } from './helpers'
 
-const Y = new Date().getFullYear()
+const Y = new Date(NOW).getFullYear()
 const IKE = acc(2, 'Moje IKE', { wrapper: 'IKE' }), IKZE = acc(3, 'Moje IKZE', { wrapper: 'IKZE' }), OKI = acc(5, 'Moje OKI', { wrapper: 'OKI' })
 const data = () => ({
   accounts: [IKE, IKZE, OKI],

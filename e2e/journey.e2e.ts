@@ -2,7 +2,7 @@
  * Pełna ścieżka na produkcyjnym buildzie (audyt #74 pkt 1): powitanie, import, formularze, eksport,
  * ponowne otwarcie i odtworzenie kopii na drugim „urządzeniu” (osobny kontekst przeglądarki = pusta baza).
  */
-import { test, expect, open, state, tab, importFiles, saveMode, written, controlNetwork, meta, unknownHosts } from './helpers'
+import { test, expect, open, state, tab, importFiles, saveMode, written, controlNetwork, meta, unknownHosts, shiftClock } from './helpers'
 
 const CSV = 'data;broker;rachunek;typ;symbol;ilosc;cena;waluta;prowizja;kwota\n' +
   '2026-03-10;Fundusz;B;DEPOSIT;;;;PLN;;500\n2026-03-11;Fundusz;B;BUY;ABC;2;100;PLN;1;\n'
@@ -65,6 +65,7 @@ test('powitanie → import → formularze → eksport → ponowne otwarcie → o
   // drugie urządzenie: pusta baza, odtworzenie z pliku
   const other = await browser.newContext()
   const otherNet = await controlNetwork(other)
+  await shiftClock(other)
   const p2 = await other.newPage()
   const errors: string[] = []
   p2.on('pageerror', e => errors.push(String(e)))
