@@ -269,6 +269,25 @@ describe('po #320: konkurencyjny wiersz bez numeru, ta sama chwila, podgląd', (
     await load(rep('r5', DAYS[2]!, [[I, 1, null]])); await load(rep('r3', DAYS[0]!, [[I, 1, 70]]))
     expect((await undo('r3.pdf')).restore).toContain('koszt nabycia przejęty z tego raportu zostanie usunięty: ETFX')
   })
+  it('#309: powrót własnego kosztu z pliku nie jest zapowiadany jako „do sprawdzenia”', async () => {
+    await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, null]]))
+    expect((await undo('r4.pdf')).restore.join(' ')).not.toMatch(/sprawdzenia|zmieni się/)
+  })
+  it('podgląd zapowiada znak, którego wcześniej nie było (z własnego kosztu na przejęty)', async () => {
+    await load(rep('r5', DAYS[1]!, [[I, 1, null]])); await load(rep('r4', DAYS[0]!, [['', 1, 70]])); await load(rep('r6', DAYS[2]!, [[I, 1, 90]]))
+    const p = await undo('r6.pdf')
+    expect(await gain()).toEqual([[30, true]])
+    expect(p.restore.join(' ')).toContain('nie wiadomo, czy dotyczy tego papieru')
+  })
+  it('#318: raporty z jednej chwili liczą się jako grupa – brak ciągłości w jednym zabiera koszt niezależnie od treści pliku', async () => {
+    for (const pad of ['', ' ', '  ', '   ']) for (const flip of [false, true]) {
+      await wipe()
+      const a = () => rep('a', DAYS[0]!, [[I, 1, 70]]), padded = async () => text('a.pdf', (await a().text()) + pad), b = () => rep('b', DAYS[0]!, [[I, 2, 150]])
+      if (flip) { await load(b()); await load(await padded()) } else { await load(await padded()); await load(b()) }
+      await load(rep('c', DAYS[1]!, [[I, 1, null]]))
+      expect(await gain(), `spacje ${pad.length}, odwrotnie ${flip}`).toEqual([[null, false]])
+    }
+  })
   it('podgląd cofnięcia mówi o zmianie przejętej kwoty', async () => {
     await load(rep('r3', DAYS[0]!, [[I, 1, 70]])); await load(rep('r4', DAYS[1]!, [[I, 1, 90]])); await load(rep('r5', DAYS[2]!, [[I, 1, null]]))
     expect((await undo('r4.pdf')).restore).toContain('koszt nabycia przejęty z innych raportów zmieni się: ETFX z 90,00 zł na 70,00 zł (pewny)')

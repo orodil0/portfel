@@ -105,11 +105,14 @@ export function deriveCosts(asOf: string, current: ReportRow[], sources: ReportS
       const found: { at: string; id: string; cost: number; isin: string }[] = []
       // konkurencyjny wiersz bez numeru liczy się do pierwszego raportu z kosztem włącznie
       let rivals = false
-      for (const { s, rows, m } of pairs) {
-        const q = m.get(p)
-        if (!q) break
-        if (!found.length && rival(mine, rows, p, q)) rivals = true
-        if (q[2] !== null) found.push({ at: s.asOf, id: s.id, cost: q[2], isin: q[3] })
+      // #318: raporty z jednej chwili to jedna grupa – najpierw ciągłość w każdym z nich, dopiero potem koszty, więc wynik
+      // nie zależy od tego, który z nich stoi w zestawie pierwszy
+      for (let i = 0; i < pairs.length;) {
+        const group = pairs.filter(x => x.s.asOf === pairs[i]!.s.asOf)
+        i += group.length
+        if (group.some(x => !x.m.has(p))) break
+        if (!found.length && group.some(x => rival(mine, x.rows, p, x.m.get(p)!))) rivals = true
+        for (const { s, m } of group) { const q = m.get(p)!; if (q[2] !== null) found.push({ at: s.asOf, id: s.id, cost: q[2], isin: q[3] }) }
       }
       if (!found.length) continue
       // dopasowanie pilnuje tożsamości, więc numery źródeł są zgodne; wystarczy, że podaje go którekolwiek

@@ -62,6 +62,8 @@ interface Balance {
 }
 
 interface Plan {
+  /** Przejęte kwoty kosztu, które po cofnięciu będą inne. */
+  changed: { account: string; symbol: string; text: string }[]
   /** Operacje usuwane: dodane przez ten import i niepotwierdzone przez żaden inny. */
   remove: Tx[]
   /** Operacje, które zostają, bo jest także w innym imporcie – tracą tylko znacznik tego importu. */
@@ -276,6 +278,8 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   }
   // #318: koszt przejęty z innych raportów liczony od nowa z raportów, które zostają – tą samą regułą co przy imporcie
   const costs: Snapshot[] = []
+  // zmiany przejętych kwot; czy nowa będzie „do sprawdzenia”, wie dopiero model po cofnięciu (`previewImportUndo`)
+  const changed: Plan['changed'] = []
   for (const account of new Set([...e.accounts, ...(e.report ? [e.report[0]] : [])])) {
     const back = revert.find(c => c.table === 'snapshots' && c.key === account)
     const cur = await db.snapshots.get(account)
@@ -303,8 +307,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       const fits = cur.positions.filter(q => q.costCarried && q.cost !== null && q.symbol === p.symbol && Math.abs(q.quantity - p.quantity) < 1e-9 && (!ownIsin(p) || !ownIsin(q) || ownIsin(p) === ownIsin(q)))
       return fits.length === 1 ? fits[0] : undefined
     }
-    const sure = (q: SnapshotPos) => !q.costUncertain && !!q.costIsin && !q.isinCarried && q.costIsin === ownIsin(q)
-    const gone: string[] = [], unsure: string[] = [], changed: string[] = []
+    const gone: string[] = []
     const amount = (x: number) => `${x.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} zł`
     snap.positions.forEach((p, i) => {
       // ten sam raport: wiersz po miejscu (dwie partie tego samego papieru mają różne kwoty)
@@ -315,12 +318,10 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       const seen = fits.length === 1 && fits[0]!.costCarried && fits[0]!.cost !== null ? fits[0] : undefined
       const was = seen ?? shown(p), now = next.positions[i]!
       if (was && now.cost === null) gone.push(p.symbol)
-      else if (seen && now.costCarried && now.cost !== seen.cost) changed.push(`${p.symbol} z ${amount(seen.cost!)} na ${amount(now.cost!)} (${now.costUncertain ? 'do sprawdzenia' : 'pewny'})`)
-      else if (was && sure(was) && !sure(now)) unsure.push(p.symbol)
+      // także zmiana z przejętej kwoty na inną własną (z przywróconego raportu)
+      else if (seen && now.cost !== null && now.cost !== seen.cost) changed.push({ account, symbol: p.symbol, text: `${p.symbol} z ${amount(seen.cost!)} na ${amount(now.cost)}` })
     })
-    if (changed.length) restore.push(`koszt nabycia przejęty z innych raportów zmieni się: ${changed.join('; ')}`)
     if (gone.length) restore.push(`koszt nabycia przejęty z tego raportu zostanie usunięty: ${gone.join(', ')}`)
-    if (unsure.length) restore.push(`koszt nabycia zostaje, ale nie wiadomo, czy dotyczy tego papieru (trafi do „Kosztów do sprawdzenia”): ${unsure.join(', ')}`)
   }
   // #314: gdy nie da się zachować takiego stanu, ostrzegamy przed zatwierdzeniem
   const registry = await readRegistry()
@@ -353,7 +354,7 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
   const print = hash(stable({ id: e.id, facts, remove: remove.map(t => [t.id, rowHash('tx', t)]), unlink: unlink.map(t => [t.id, t.imports]), revert: revert.map(c => [c.table, c.key, c.after, was(c)]),
     pass: pass.map(x => [x.to, x.change.table, x.change.key, was(x.change)]), stays, negative,
     edited: edited.map(t => [t.id, rowHash('tx', t)]), fixes, spared: spared.map(t => [t.id, rowHash('tx', t)]), stale: stale.map(x => [x.id, x.reason]), costs, take: take.map(x => [x.from, x.change.table, x.change.key, x.change.after]), balances: balances.map(b => [b.account, b.kept.map(t => [t.id, rowHash('tx', t)]), b.changes, b.imports]) }))
-  return { stale, costs, remove, unlink, edited, check, spared, take, accounts, revert, pass, balances, restore, stays, negative, print }
+  return { changed, stale, costs, remove, unlink, edited, check, spared, take, accounts, revert, pass, balances, restore, stays, negative, print }
 }
 
 export interface UndoPreview {
@@ -405,7 +406,13 @@ export async function previewImportUndo(id: string, keep?: number[]): Promise<Un
   const names = new Map(data.accounts.map(a => [a.key, a.label]))
   const negative: UndoPreview['negative'] = p.negative.map(n => ({ account: names.get(n.key) ?? n.key, symbol: n.symbol, quantity: n.quantity }))
   const row = (await importJournal()).find(x => x.id === id)!
-  return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.filter(t => t.source !== 'opening').length, restore: p.restore, stays: p.stays, negative,
+  // koszty: znak „do sprawdzenia” bierzemy z modelu po cofnięciu, więc zapowiedź zgadza się z tym, co użytkownik potem zobaczy
+  const marked = (m: typeof ma, account: string, symbol: string) => m.holdings.some(h => h.account === account && h.symbol === symbol && h.costUnchecked)
+  const newly = ma.holdings.filter(h => h.costUnchecked && !marked(mb, h.account, h.symbol) && !p.changed.some(c => c.account === h.account && c.symbol === h.symbol))
+  const costNotes = [
+    ...(p.changed.length ? [`koszt nabycia przejęty z innych raportów zmieni się: ${p.changed.map(c => `${c.text} (${marked(ma, c.account, c.symbol) ? 'do sprawdzenia' : 'pewny'})`).join('; ')}`] : []),
+    ...(newly.length ? [`koszt nabycia trafi do „Kosztów do sprawdzenia” (nie wiadomo, czy dotyczy tego papieru w tej kwocie): ${[...new Set(newly.map(h => h.symbol))].join(', ')}`] : [])]
+  return { entry: row, remove: p.remove.length, edited: p.remove.filter(t => t.extId && edits[t.extId]).length, kept: p.unlink.filter(t => t.source !== 'opening').length, restore: [...p.restore, ...costNotes], stays: p.stays, negative,
     value: { before: valueOf(mb, today), after: valueOf(ma, today) },
     accounts: p.accounts.map(key => ({ key, label: names.get(key) ?? key, before: stateText(mb, key), after: stateText(ma, key) })), print: p.print,
     ...(p.check?.length ? { check: p.check.map(({ tx: t, keep: k, suspect }) => ({ id: t.id!, keep: k, suspect,

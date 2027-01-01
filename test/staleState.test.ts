@@ -64,3 +64,13 @@ it('inny plik z tym samym stanem: podgląd ostrzega przed cofnięciem do starsze
   const p = (await previewImportUndo((await entry('k2.pdf')).id))!
   expect(p.restore.join(' ')).toContain('starszy niż raport z 2026-04-08')
 })
+
+it('#314: wystarczy chwila raportu z dziennika – bez spisu walorów i przy wpisie o kilku rachunkach; zła data i cofnięty wpis się nie liczą', async () => {
+  await broken()
+  const entries = (await getMeta<any>('importJournal', { entries: [] })).entries, snaps = await db.snapshots.toArray()
+  const want = [{ account: 'PKO|11223344', have: '2026-02-08', day: '2026-04-08' }]
+  expect(staleStates(snaps, entries, {})).toEqual(want)
+  expect(staleStates(snaps, entries.map((e: any) => ({ ...e, accounts: [...e.accounts, 'PKO|9'] })), {})).toEqual(want)
+  expect(staleStates(snaps, entries.map((e: any) => ({ ...e, undone: '2026-05-01' })), {})).toEqual([])
+  expect(staleStates(snaps, entries.map((e: any) => ({ ...e, report: e.report && [e.report[0], 'x'] })), {})).toEqual([])
+})
