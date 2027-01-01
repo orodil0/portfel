@@ -105,6 +105,9 @@ const changedCsv = (t: Tx) => {
   return !!m && hash([t.account, t.date, t.type, t.symbol, t.quantity, t.price, t.amount, t.currency, t.fee].join('|')) !== m[1]
 }
 
+/** Skład raportu: papiery, sztuki, wyceny i gotówka (bez kosztów i numerów przejętych z innych raportów). */
+const makeup = (s: Snapshot) => stable([s.positions.map(p => stable([p.symbol, p.quantity, p.value, p.valueCurrency])).sort(), s.cash])
+
 /** Plan cofnięcia na bieżącym stanie bazy. */
 async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalEntry>, undone: Set<string>, keep?: number[]): Promise<Plan> {
   const pass: Plan['pass'] = [], take: Plan['take'] = []
@@ -173,7 +176,9 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       // pominięty wcześniej starszy raport wraca, jeśli po cofnięciu nie ma nowszego; z kilku wygrywa najnowszy
       const skipped = live.flatMap(l => (l.shadow ?? []).filter(x => x.table === c.table && at(x.key)).map(x => ({ l, x })))
         .sort((a, b) => a.x.row.asOf.localeCompare(b.x.row.asOf)).at(-1)
-      if (skipped && (c.before === null || (c.before as { asOf: string }).asOf < skipped.x.row.asOf)) {
+      // #322: przy równej chwili ta sama reguła co przy imporcie – wygrywa raport wczytany później niż ten, który dał stan „sprzed”
+      const had = (c.before as { asOf: string } | null)?.asOf
+      if (skipped && (had === undefined || had < skipped.x.row.asOf || (had === skipped.x.row.asOf && newer.has(skipped.l)))) {
         back = { ...c, before: skipped.x.row }
         if (c.table === 'snapshots') skippedAsOf.set(c.key as string, skipped.x.row.asOf)
         take.push({ from: skipped.l.id, change: { table: c.table, key: c.key, before: c.before, after: rowHash(c.table, skipped.x.row) } })
@@ -192,11 +197,20 @@ async function planOf(e: JournalEntry, live: JournalEntry[], newer: Set<JournalE
       if (x.table !== 'prices' || (e.changes ?? []).some(c => c.table === 'prices' && stable(c.key) === stable(x.key))) continue
       if (x.row.asOf !== skippedAsOf.get(change.key as string)) continue
       const cur = await db.prices.get(x.key as string)
-      if (cur && cur.asOf >= x.row.asOf) continue
+      if (cur && (cur.asOf > x.row.asOf || (cur.asOf === x.row.asOf && !newer.has(live.find(l => l.id === from)!)))) continue
       revert.push({ table: 'prices', key: x.key, before: x.row, after: cur ? rowHash('prices', cur) : '' })
       take.push({ from, change: { table: 'prices', key: x.key, before: cur ?? null, after: rowHash('prices', x.row) } })
       count.prices = (count.prices ?? 0) + 1
     }
+  }
+  // #322: dwa raporty z tej samej chwili o różnym składzie to nierozstrzygnięty konflikt – mówimy, który wraca
+  for (const c of revert) if (c.table === 'snapshots' && c.before) {
+    const back = c.before as Snapshot, key = c.key as string
+    // cofany import pamięta stan „sprzed” – to też drugi raport, jeśli wraca pominięty
+    const others = [e, ...live].flatMap(l => [...(l.shadow ?? []).filter(x => l !== e && x.table === 'snapshots' && x.key === key).map(x => x.row),
+      ...(l.changes ?? []).filter(x => x.table === 'snapshots' && x.key === key && x.before).map(x => x.before)]) as Snapshot[]
+    if (others.some(o => o.asOf === back.asOf && makeup(o) !== makeup(back)))
+      restore.push(`z tej samej chwili są dwa raporty o różnym składzie – wraca wczytany później: ${back.positions.map(p => `${p.symbol} ${p.quantity} szt.`).join(', ') || 'bez pozycji'}; drugi podaje co innego`)
   }
   // rachunek utworzony przez import znika tylko, gdy po cofnięciu jest pusty: bez operacji, raportu i wycen
   for (const c of created) {
