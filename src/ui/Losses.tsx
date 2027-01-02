@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { db } from '../db'
 import { zl, date } from '../fmt'
 import { CARRY_YEARS, ONE_OFF_MAX, lossConflict, lossProblems, normLoss } from '../core/losses'
@@ -26,16 +26,14 @@ export async function deleteLoss(year: number) {
 }
 
 type Edit = { year: number; kind: 'amount' | 'oneOff' | 'filed' | 'settled' } | null
-/** Bieżący rok kalendarzowy: zeznanie za rok R można było złożyć dopiero po jego zakończeniu. */
-const NOW = new Date().getFullYear()
-/** Lata, za które zeznanie mogło już objąć odliczenie tej straty. */
-const filedYears = (lossYear: number) => Array.from({ length: CARRY_YEARS }, (_, i) => lossYear + 1 + i).filter(y => y < NOW)
+/** Lata, za które zeznanie mogło już objąć odliczenie tej straty (zeznanie za rok R można złożyć dopiero po jego zakończeniu). */
+const filedYears = (lossYear: number) => Array.from({ length: CARRY_YEARS }, (_, i) => lossYear + 1 + i).filter(y => y < new Date().getFullYear())
 
 /**
  * A02: karta „Straty z lat ubiegłych” w zakładce Podatek dla roku rozliczenia `year`.
  * Strata z historii obniża podatek dopiero po „Uwzględnij”; „Popraw kwotę” zapisuje kwotę z zeznania, która zastępuje wyliczenie.
  */
-export function LossCard({ m, year, losses }: { m: Model; year: number; losses: Loss[] }) {
+export function LossCard({ m, year, losses, onDraft }: { m: Model; year: number; losses: Loss[]; onDraft: (open: boolean) => void }) {
   const rows = m.engine.lossTable(year)
   const p = m.engine.pit38(year)
   const saved = new Map(losses.map(normLoss).map(l => [l.year, l]))
@@ -43,7 +41,11 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
   const [err, setErr] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [val, setVal] = useState(''), [oy, setOy] = useState(year), [filed, setFiled] = useState<Record<number, string>>({})
-  const [ny, setNy] = useState(String(year - 1)), [na, setNa] = useState('')
+  const [nyOwn, setNy] = useState<string | null>(null), [na, setNa] = useState('')
+  const ny = nyOwn ?? String(year - 1)
+  // #326: otwarty formularz albo zaczęty wpis straty – widok zostaje przy swoim roku
+  const draft = edit !== null || nyOwn !== null || na.trim() !== ''
+  useEffect(() => { onDraft(draft); return () => onDraft(false) }, [draft])
   /** Kwoty z zeznań sprzeczne z zapisywanym „w całości” – pokazane przed zapisem (#213). */
   const [clash, setClash] = useState<[number, number][] | null>(null)
   const done = (e: string | null) => { setErr(e); if (!e) { setEdit(null); setClash(null) } }
@@ -112,7 +114,7 @@ export function LossCard({ m, year, losses }: { m: Model; year: number; losses: 
     const { confirmedAmount: _c, ...kept } = old ?? ({} as Partial<Loss>)
     const e = await saveLoss({ ...kept, year: y, amount: v, origin: 'zeznanie' })
     if (e) return setErr(e)
-    setNa('')
+    setNa(''); setNy(null)
     const marks = old ? [old.settled?.all && `rozliczona w całości${old.settled.year !== undefined ? ` w zeznaniu za ${old.settled.year} r.` : ' wcześniej'}`, old.usedUnknown && 'kwota rozliczona wcześniej', old.filed && Object.keys(old.filed).length && 'odliczenia z zeznań', old.oneOff && 'odliczenie jednorazowe'].filter(Boolean) : []
     setInfo(marks.length ? `Strata za ${y} r. była już zapisana: zmieniono kwotę na ${zl(v)}. Zostały jej ustawienia: ${marks.join(', ')}. Żeby je zmienić, użyj przycisków przy stracie.` : null)
     setErr(null)

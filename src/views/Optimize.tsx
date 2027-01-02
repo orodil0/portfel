@@ -2,12 +2,13 @@ import { symLabel } from '../core/assetId'
 import { useEffect, useState } from 'react'
 import { type Model } from '../model'
 import { zl, zlSigned, qty, date, sign } from '../fmt'
-import { YEAR } from './shared'
+import { useYear } from './shared'
 import { localDay } from '../core/day'
 import { yearEndHint } from '../ui/SettleEdge'
 
 /* ------------------------------------------------------------------ optymalizacja */
 export function Optimize({ m }: { m: Model }) {
+  const YEAR = useYear()
   const p = m.engine.pit38(YEAR)
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.gain !== null && !h.fromReport).sort((a, b) => a.gain! - b.gain!)
   const losses = taxed.filter(h => h.gain! < 0)

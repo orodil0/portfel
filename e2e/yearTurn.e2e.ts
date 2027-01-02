@@ -64,3 +64,72 @@ test('po przełomie roku dane poprzedniego roku są nadal dostępne, także po p
   await expect(page.locator('.app')).toBeVisible()
   await check()
 })
+
+/** #326: ta sama karta przez północ – bez przeładowania. Powrót do karty udajemy zdarzeniem `focus`. */
+const midnight = async (page: Page) => { await at(page, '2027-01-01T00:02:00+01:00'); await page.evaluate(() => window.dispatchEvent(new Event('focus'))) }
+const yearBox = (page: Page) => page.locator('.card', { hasText: 'Rok podatkowy' }).locator('select')
+
+test('#326: po północy w otwartej karcie podatek, symulacja i limity pokazują nowy rok', async ({ page }) => {
+  await at(page, '2026-12-31T23:58:00+01:00')
+  await start(page, data)
+  await tab(page, /^Podatek$/)
+  await expect(yearBox(page)).toHaveValue('2026')
+  await midnight(page)
+  await expect(yearBox(page)).toHaveValue('2027')
+  await expect(yearBox(page).locator('option')).toHaveText(['2027', '2026'])
+  await tab(page, /Optymalizuj/)
+  await expect(page.locator('.app')).toContainText('2027: dochód ze zbycia 0,00 zł')
+  await tab(page, /IKE\/IKZE/)
+  await expect(page.locator('#limity select').first()).toHaveValue('2027')
+})
+
+test('#326: widoki otwarte w chwili północy – ręcznie wybrany rok i zaczęty wpis zostają przy swoim roku', async ({ page }) => {
+  await at(page, '2026-12-31T23:58:00+01:00')
+  await start(page, data)
+  await tab(page, /IKE\/IKZE/)
+  const years = page.locator('#limity select').first()
+  const row = page.locator('table.collapse tr', { has: page.locator('[data-paid="IKE"]') })
+  await row.locator('button.exp').click()
+  await page.getByLabel('Wpłaty IKE 2026').fill('123')
+  await midnight(page)
+  await expect(years).toHaveValue('2026')
+  await expect(page.getByLabel('Wpłaty IKE 2026')).toHaveValue('123')
+  await tab(page, /^Podatek$/)
+  await expect(yearBox(page)).toHaveValue('2027')
+  await yearBox(page).selectOption('2026')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(yearBox(page)).toHaveValue('2026')
+})
+
+test('#326: limity bez żadnego wpisu przechodzą na nowy rok, gdy widok jest otwarty o północy', async ({ page }) => {
+  await at(page, '2026-12-31T23:58:00+01:00')
+  await start(page, data)
+  await tab(page, /IKE\/IKZE/)
+  await expect(page.locator('#limity select').first()).toHaveValue('2026')
+  await midnight(page)
+  await expect(page.locator('#limity select').first()).toHaveValue('2027')
+})
+
+test('#326: otwarty formularz straty i zmieniony plan wpłat zostają przy swoim roku; po zamknięciu widok przechodzi na nowy', async ({ page }) => {
+  await at(page, '2026-12-31T23:58:00+01:00')
+  await start(page, data)
+  await tab(page, /^Podatek$/)
+  await page.locator('[data-loss-new-amount]').fill('500')
+  await midnight(page)
+  await expect(yearBox(page)).toHaveValue('2026')
+  await expect(page.locator('[data-loss-new-amount]')).toHaveValue('500')
+  await page.locator('[data-loss-new-amount]').fill('')
+  await midnight(page)
+  await expect(yearBox(page)).toHaveValue('2027')
+})
+
+test('#326: rok bez limitu – limity i „Gdzie wpłacać” mówią o tym wprost', async ({ page }) => {
+  await at(page, '2027-12-31T23:58:00+01:00')
+  await start(page, data)
+  await tab(page, /IKE\/IKZE/)
+  await at(page, '2028-01-01T00:02:00+01:00')
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.locator('#limity select').first()).toHaveValue('2028')
+  await expect(page.locator('[data-limit-missing]')).toContainText('2028')
+  await expect(page.locator('[data-alloc-missing]')).toContainText('2028')
+})

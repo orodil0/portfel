@@ -10,7 +10,7 @@ import { useLive, type Model } from '../model'
 import { type Wrapper } from '../core/types'
 import { zl, zlSigned, sign, date } from '../fmt'
 import { contributions, paidKey, savings, type ManualPaid, OKI, PIT_RATES, SOURCES, VERIFIED, LIMITS, IKZE_EXIT, okiKind, okiTax, okiRate, simulate, allocate, limitFor, wrapperFlows, RETIRE_YEARS, type FlowMark, type FlowMarks, type OkiKind, paidDetail } from '../core/wrappers'
-import { YEAR } from './shared'
+import { useViewYear, useYear } from './shared'
 
 /* ------------------------------------------------------------------ opakowania */
 /** Oszczędność z opakowań rok po roku – osobny komponent, bo sortowanie ma własny stan. */
@@ -23,11 +23,12 @@ function SavingsYears({ years }: { years: ReturnType<typeof savings>['years'] })
 export function Wrappers({ m }: { m: Model }) {
   const jdg = useLive(() => getMeta('jdg', false))
   const pitRate = useLive(() => getMeta<number>('pitRate', 0.19))
-  const years = [...new Set([YEAR, YEAR + 1, ...Object.keys(LIMITS).map(Number)])].filter(y => LIMITS[y]).sort((a, b) => b - a)
-  const [y, setY] = useState(YEAR)
+  const [edit, setEdit] = useState<Record<string, string>>({})
+  // zaczęty wpis kwoty trzyma rok, dla którego jest wpisywany (#326)
+  const { now, year: y, setYear: setY } = useViewYear(Object.values(edit).some(v => v.trim() !== ''))
+  const years = [...new Set([now, now + 1, y, ...Object.keys(LIMITS).map(Number)])].filter(x => LIMITS[x] || x === y).sort((a, b) => b - a)
   const [fieldErr, setFieldErr] = useState<string | null>(null)
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {}))
-  const [edit, setEdit] = useState<Record<string, string>>({})
   const marks = useLive(() => getMeta<FlowMarks>('wrapperFlows', {})) // A14
   const retire = useLive(() => getMeta<number>('retireYears', RETIRE_YEARS)) // A06
   const refRate = useLive(() => getMeta<number>('okiRefRate', OKI.refRate)) // A17
@@ -60,6 +61,7 @@ export function Wrappers({ m }: { m: Model }) {
       {wrapped.length === 0 && <div className="card warn small">Żaden rachunek nie jest oznaczony jako IKE, IKZE ani OKI. Ustaw typ rachunku w Dane i ustawienia › Rachunki.</div>}
       <div className="card" id="limity"><h3>Limity wpłat</h3>
         <div className="row"><span>Rok</span><select value={y} onChange={e => setY(+e.target.value)}>{years.map(x => <option key={x}>{x}</option>)}</select></div>
+        {!LIMITS[y] && <p className="small warn" data-limit-missing>Limitów wpłat na {y} r. aplikacja jeszcze nie zna – pokazuję same wpłaty.</p>}
         <div className="scroll"><table className="t collapse" data-limits><thead><tr><th>Typ rachunku</th><th>Limit</th><th>Wpłacono</th><th>Zostało albo nadwyżka</th><th>Źródło kwoty</th><th>Wpłaty w {y} wpisane przez Ciebie</th></tr></thead>
           <tbody>{rows.map(r => { const k = paidKey(r.wrapper, y), noCap = r.wrapper === 'OKI'; return <ExpandRow key={r.wrapper} name={r.wrapper} summary={<>{r.limit === null ? `wpłacono ${zl(r.paid)}` : r.over > 0 ? <span className="neg">nadwyżka {zl(r.over)}</span> : `zostało ${zl(r.left)}`}{r.pending > 0 && <span className="warn" data-pending-sum={r.wrapper}> · do potwierdzenia ({r.pending})</span>}{r.limit ? <progress max={r.limit} value={Math.min(r.paid, r.limit)} aria-label={`Wykorzystanie limitu ${r.wrapper}`} /> : null}</>}>
             <td data-label="Limit" data-limit={r.wrapper}>{r.limit === null ? (noCap ? 'bez limitu wpłat' : 'limit nieznany') : zl(r.limit)}</td>
@@ -145,6 +147,7 @@ const ratePct = (x: number) => String(+(x * 100).toFixed(4)).replace('.', ',') +
 
 function Calculator({ m, pitRate, jdg, retire, refRate, okiValue }: { m: Model; pitRate: number; jdg: boolean; retire: number; refRate: number; okiValue: number }) {
   const ov = useOkiOverrides()
+  const now = useYear()
   const taxed = m.holdings.filter(h => h.wrapper === 'Zwykły' && h.value !== null && !h.fromReport)
   const [src, setSrc] = useState(-1)
   const [amount, setAmount] = useState(10000), [yearly, setYearly] = useState(0)
@@ -156,10 +159,10 @@ function Calculator({ m, pitRate, jdg, retire, refRate, okiValue }: { m: Model; 
   const h = src >= 0 ? taxed[src] : null
   useEffect(() => { if (h) { setAmount(Math.round(h.value!)); setQual(okiKind(h, ov[h.symbol]) !== 'niekwalifikowane') } }, [src])
   const exitTaxNow = h ? 0.19 * Math.max(0, h.gain ?? 0) * (amount / (h.value || 1)) : 0
-  const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow, okiNow, refRate, startYear: Math.max(YEAR, OKI.from) })
+  const rows = simulate({ amount, yearly, years, ret: ret / 100, div: div / 100, pitRate, okiQualified: qual, exitTaxNow, okiNow, refRate, startYear: Math.max(now, OKI.from) })
   const z = rows.find(r => r.wrapper === 'Zwykły')!.net
   const num = (v: number, set: (x: number) => void, step = 1) => <input type="number" inputMode="decimal" step={step} value={v} onChange={e => set(e.target.value === '' ? 0 : +e.target.value)} />
-  const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, YEAR, jdg) ?? Infinity))
+  const over = (['IKE', 'IKZE'] as const).filter(w => amount > (limitFor(w, now, jdg) ?? Infinity))
   return (
     <div className="card"><h3>Co jeśli zainwestuję w opakowaniu?</h3>
       <label>Skąd pieniądze<select value={src} onChange={e => setSrc(+e.target.value)}>
@@ -188,8 +191,9 @@ function Calculator({ m, pitRate, jdg, retire, refRate, okiValue }: { m: Model; 
 }
 
 function Allocator({ m, jdg, pitRate, retire, marks }: { m: Model; jdg: boolean; pitRate: number; retire: number; marks: FlowMarks }) {
-  const [y, setY] = useState(new Date().getMonth() === 11 ? YEAR + 1 : YEAR)
   const [total, setTotal] = useState(60000), [pl, setPl] = useState(30)
+  // w grudniu planujemy już następny rok; zmienione kwoty trzymają rok, dla którego je wpisano (#326)
+  const { now, year: y, setYear: setY } = useViewYear(total !== 60000 || pl !== 30, x => (new Date().getMonth() === 11 ? x + 1 : x))
   const manual = useLive(() => getMeta<ManualPaid>('wrapperPaid', {})) ?? {}
   const paid = Object.fromEntries(contributions(m.engine, y, jdg, manual, marks).map(r => [r.wrapper, r.paid]))
   const okiValue = m.holdings.filter(h => h.wrapper === 'OKI').reduce((s, h) => s + (h.value ?? 0), 0)
@@ -197,10 +201,10 @@ function Allocator({ m, jdg, pitRate, retire, marks }: { m: Model; jdg: boolean;
   return (
     <div className="card"><h3>Gdzie wpłacać w {y}?</h3>
       <p className="small" data-alloc-head><b>Po {retire} {retire === 1 ? 'roku' : 'latach'}, 6% + 2% rocznie, stawka {ratePct(pitRate)}</b> <span className="muted">(założenia kolejności IKE i IKZE)</span></p>
-      <div className="three"><label>Rok<select value={y} onChange={e => setY(+e.target.value)}>{[YEAR, YEAR + 1].filter(x => LIMITS[x]).map(x => <option key={x}>{x}</option>)}</select></label>
+      <div className="three"><label>Rok<select value={y} onChange={e => setY(+e.target.value)}>{[...new Set([y, now, now + 1])].sort().filter(x => LIMITS[x] || x === y).map(x => <option key={x}>{x}</option>)}</select></label>
         <label>Kwota na rok (zł)<input type="number" step={1000} value={total} onChange={e => setTotal(+e.target.value)} /></label>
         <label>Część polska %<input type="number" min={0} max={100} value={pl} onChange={e => setPl(+e.target.value)} /></label></div>
-      <div className="list" data-allocation>{a.map((x, i) => <div key={x.wrapper} className="row" data-alloc={x.wrapper}><div><b>{i + 1}. {x.wrapper}</b><div className="muted small">{x.why}</div></div><b>{zl(x.amount)}</b></div>)}</div>
+      {!LIMITS[y] ? <p className="small warn" data-alloc-missing>Limitów IKE i IKZE na {y} r. aplikacja jeszcze nie zna, więc nie podpowiadam podziału.</p> : <div className="list" data-allocation>{a.map((x, i) => <div key={x.wrapper} className="row" data-alloc={x.wrapper}><div><b>{i + 1}. {x.wrapper}</b><div className="muted small">{x.why}</div></div><b>{zl(x.amount)}</b></div>)}</div>}
       <p className="small muted">Kolejność IKE i IKZE wynika z symulacji 1000 zł przy Twojej stawce podatku i latach do emerytury z ustawień (wzrost 6%, dywidenda 2% rocznie, jak w kalkulatorze); IKZE jest pierwsze, gdy daje wynik wyższy o ponad 0,5%. Kwoty po odjęciu tego, co już wpłaciłeś w {y}. Do OKI trafia tylko część polska, do wolnego limitu {zl(OKI.exemptAvg)}.
         IKE i IKZE blokują środki do emerytury – zostaw poza nimi poduszkę finansową.</p>
     </div>
@@ -209,10 +213,11 @@ function Allocator({ m, jdg, pitRate, retire, marks }: { m: Model; jdg: boolean;
 
 function OkiCard({ m, refRate }: { m: Model; refRate: number }) {
   const ov = useOkiOverrides()
+  const now = useYear()
   const rows = m.holdings.filter(h => h.value !== null).map(h => ({ h, kind: okiKind(h, ov[h.symbol]) }))
   const sum = (k: OkiKind, onOki = false) => rows.filter(r => r.kind === k && (!onOki || r.h.wrapper === 'OKI')).reduce((s, r) => s + r.h.value!, 0)
   const onOki = { inwestycyjne: sum('inwestycyjne', true), bezpieczne: sum('bezpieczne', true), niekwalifikowane: sum('niekwalifikowane', true) }
-  const taxYear = Math.max(YEAR, OKI.from), t = okiTax(onOki, okiRate(taxYear, refRate))
+  const taxYear = Math.max(now, OKI.from), t = okiTax(onOki, okiRate(taxYear, refRate))
   const syms = [...new Map(rows.map(r => [r.h.symbol, r])).values()]
   return (
     <div className="card"><h3>OKI: co się kwalifikuje</h3>

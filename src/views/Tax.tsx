@@ -11,13 +11,15 @@ import { UncostedSales } from '../ui/Uncosted'
 import { LossCard } from '../ui/Losses'
 import { SettleEdgeCard } from '../ui/SettleEdge'
 import { csvLine } from '../core/csvOut'
-import { YEAR, download, groupSum } from './shared'
+import { useViewYear, download, groupSum } from './shared'
 
 /* ------------------------------------------------------------------ podatek */
 export function TaxView({ m }: { m: Model }) {
-  const years = m.engine.taxYears(YEAR)
-  const [sel, setY] = useState(YEAR)
-  const y = years.includes(sel) ? sel : YEAR // po przywróceniu kopii albo usunięciu danych wybrany rok może zniknąć
+  const [lossDraft, setLossDraft] = useState(false)
+  const { now, chosen, year, setYear: setY } = useViewYear(lossDraft)
+  const known = m.engine.taxYears(now)
+  const y = chosen !== null && !known.includes(chosen) ? now : year // po przywróceniu kopii albo usunięciu danych wybrany rok może zniknąć
+  const years = [...new Set([...known, y])].sort((a, b) => b - a)
   const p = m.engine.pit38(y)
   /** #160: w roku są sprzedaże bez zakupu w historii – koszt, dochód, podatek i strata do przeniesienia są niepełne. */
   const unc = p.uncosted > 0
@@ -82,7 +84,7 @@ export function TaxView({ m }: { m: Model }) {
         <p className="muted">FIFO w ramach rachunku (w XTB, gdy eksport wskazuje zamykaną pozycję, koszt liczę według niej), kurs NBP z dnia roboczego przed zakupem, a przy sprzedaży przed dniem rozrachunku (od niego zależy też rok sprzedaży), prowizje w kosztach, tylko rachunki zwykłe.
           PIT-8C brokera może się różnić (np. XTB pozwala wybrać zamykany lot). Szacunek, nie doradztwo podatkowe.</p>
       </div>
-      <LossCard m={m} year={y} losses={losses} />
+      <LossCard m={m} year={y} losses={losses} onDraft={setLossDraft} />
       <div className="card"><h3>Wg brokera (oczekiwany PIT-8C)</h3>
         <div className="scroll"><table className="t"><thead><tr>{brSort.th('broker', 'Broker')}{brSort.th('przychod', 'Przychód')}{brSort.th('koszt', 'Koszty')}{brSort.th('dochod', 'Dochód')}</tr></thead>
           <tbody>{brSort.rows.map(b => <tr key={b.broker}><td>{b.broker}{b.uncosted > 0 && <div className="small warn">niepełne: sprzedaż bez znanego kosztu ({b.uncosted})</div>}</td><td>{zl(b.revenue)}</td><td>{zl(b.cost)}{b.uncosted > 0 && ' + ?'}</td><td className={b.uncosted ? '' : sign(b.income)}>{b.uncosted > 0 && '≤ '}{zl(b.income)}</td></tr>)}</tbody></table></div></div>
