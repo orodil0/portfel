@@ -1,10 +1,32 @@
 /** Drobne narzędzia wspólne dla plików widoków. */
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { runBackup } from '../ui/Backup'
 import { newAccountKey } from '../core/accounts'
 import { db } from '../db'
 import type { Account } from '../core/types'
 
-export const YEAR = new Date().getFullYear()
+const thisYear = () => new Date().getFullYear()
+/** #326: karta może być otwarta przez zmianę roku – sprawdzamy przy powrocie do niej i co pół minuty. */
+const watchClock = (changed: () => void) => {
+  const timer = setInterval(changed, 30_000)
+  const events = [[document, 'visibilitychange'], [window, 'focus'], [window, 'pageshow']] as const
+  for (const [at, name] of events) at.addEventListener(name, changed)
+  return () => { clearInterval(timer); for (const [at, name] of events) at.removeEventListener(name, changed) }
+}
+/** Bieżący rok kalendarzowy; widok przelicza się, gdy rok się zmieni. */
+export const useYear = () => useSyncExternalStore(watchClock, thisYear)
+
+/**
+ * Rok w widoku: wybrany przez użytkownika albo bieżący. `busy` = jest otwarty formularz lub zaczęty wpis – wtedy widok
+ * zostaje przy roku, dla którego go otwarto, także gdy w tym czasie zaczął się nowy.
+ */
+export function useViewYear(busy: boolean, byDefault: (now: number) => number = now => now) {
+  const now = useYear()
+  const [chosen, setYear] = useState<number | null>(null)
+  const held = useRef(byDefault(now))
+  if (!busy) held.current = byDefault(now)
+  return { now, chosen, year: chosen ?? held.current, setYear }
+}
 
 export function download(name: string, text: string, type = 'text/plain') {
   const a = document.createElement('a')

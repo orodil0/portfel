@@ -1,7 +1,7 @@
 /** 11: jeden wybór okresu, rzeczywiste daty, nazwy stóp i opis odniesienia. Dane fikcyjne; plik notowań odpowiada 404. */
-import { test, expect, start, acc, tx } from './helpers'
+import { test, expect, start, acc, tx, NOW } from './helpers'
 
-const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+const ago = (days: number) => new Date(NOW.getTime() - days * 86400000).toISOString().slice(0, 10)
 const pl = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`
 const A = acc(1, 'A')
 const data = () => ({ accounts: [A], tx: [{ id: 1, ...tx(A.key, ago(20), 'DEPOSIT', { amount: 5000 }) }, { id: 2, ...tx(A.key, ago(5), 'INTEREST', { amount: 50 }) }] })
@@ -12,7 +12,7 @@ test('11: na pulpicie jest jeden wybór okresu; wykresy pokazują okres z rzeczy
   await expect(page.locator('input[aria-label="Własny początek okresu"]')).toHaveCount(1)
   const hero = page.locator('.hero')
   await hero.getByRole('button', { name: '1T', exact: true }).click()
-  const year = new Date().getFullYear()
+  const year = new Date(NOW).getFullYear()
   const labels = page.locator('[data-period-label]')
   await expect(labels).toHaveCount(2)
   for (const l of await labels.all()) await expect(l).toContainText(new RegExp(`^Okres: 1T · \\d\\d\\.\\d\\d(\\.\\d{4})?–\\d\\d\\.\\d\\d\\.${year}`))

@@ -1,13 +1,13 @@
 /** 13b: ranking „Wpływ na wynik (zł)” liczony z operacji okresu; suma zgadza się z wynikiem okresu. Dane i notowania fikcyjne. */
-import { test, expect, start, tab, acc, tx } from './helpers'
+import { test, expect, start, tab, acc, tx, NOW } from './helpers'
 
-const ago = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+const ago = (days: number) => new Date(NOW.getTime() - days * 86400000).toISOString().slice(0, 10)
 const A = acc(1, 'A')
 /** Notowania schodkowe: cena obowiązuje od podanego dnia (dni wstecz), punkt na każdy dzień. */
 const steps = (id: string, label: string, s: [number, number][]) => {
   const points: { date: string; value: number }[] = []
   for (let d = 400; d >= 0; d--) { const v = [...s].reverse().find(([from]) => d <= from)?.[1]; if (v !== undefined) points.push({ date: ago(d), value: v }) }
-  return { key: 'feed:' + id, value: { id, label, currency: 'PLN', unit: 'price', points, source: 'test', fetchedAt: new Date().toISOString(), method: 2, feedUpdated: 'test' } }
+  return { key: 'feed:' + id, value: { id, label, currency: 'PLN', unit: 'price', points, source: 'test', fetchedAt: new Date(NOW).toISOString(), method: 2, feedUpdated: 'test' } }
 }
 const data = () => ({
   accounts: [A],
@@ -20,7 +20,7 @@ const data = () => ({
     { id: 6, ...tx(A.key, ago(8), 'SELL', { symbol: 'YYY.PL', quantity: 10, price: 45 }) },
     { id: 7, ...tx(A.key, ago(5), 'FEE', { amount: -12 }) },
   ],
-  prices: [{ symbol: 'XXX.PL', price: 125, currency: 'PLN', asOf: new Date().toISOString(), source: 'ręcznie' }],
+  prices: [{ symbol: 'XXX.PL', price: 125, currency: 'PLN', asOf: new Date(NOW).toISOString(), source: 'ręcznie' }],
   meta: [
     { key: 'feedIndex', value: { updated: 'test', count: 2, items: [{ id: 'XXX.WA', label: 'XXX', ticker: 'XXX' }, { id: 'YYY.WA', label: 'YYY', ticker: 'YYY' }] } },
     steps('XXX.WA', 'XXX', [[400, 100], [40, 110], [20, 120], [10, 125]]),
